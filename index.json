@@ -39,11 +39,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798208607,
+          "publishTimestamp": 1798208922,
           "source": {
             "type": "git",
             "url": "https://github.com/OJII3/dsh-plugins",
-            "commit": "18039c55e9402cf7dd684771b4998e5397acd379",
+            "commit": "bd1a038ed104204f0a536030585c3b0e33b8d53b",
             "path": "plugins/prune-comments-and-docs"
           },
           "engines": {
