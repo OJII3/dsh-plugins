@@ -1,89 +1,88 @@
 ---
 name: prune-comments-and-docs
-description: 不要なコメント・docstring・README・docs を削る。実装を言い換えただけの説明、変更履歴、コメントアウトされたコード、型と重複する引数説明、完了済みの計画文書などを削除し、コードやテストから導けない情報だけを残す。実装直後の整理、コメントレビュー、AI が書いた説明過多の文章を削りたいときに使う。
+description: Remove unnecessary comments, docstrings, READMEs, and docs. Delete explanations that only restate the implementation, along with change history, commented-out code, argument descriptions that duplicate types, completed planning documents, and similar material, keeping only information that cannot be derived from code and tests. Use after finishing an implementation, when reviewing comments, or when trimming overly verbose AI-written prose.
 ---
 
 # Prune Comments and Docs
 
-コメントと文書は、コードから導けない情報だけを残す。読者がコードと文書のどちらも信頼できる状態にするのが目的である。
+Keep only the information in comments and documentation that cannot be derived from code. The goal is for readers to be able to trust both the code and the documentation.
 
-判断基準は pstack の no-comments / Comment Sicko を下敷きにし、文書へ拡張した。keep list に当てはまらないものは削る。コメントも文書も迷ったら削る。文書はコードや git から得られない情報を持つ場合だけ残し、残した理由を報告する。
+The criteria are based on pstack's no-comments / Comment Sicko and extended to documentation. Delete anything that does not fit the keep list. When in doubt, delete both comments and documentation. Keep documentation only when it contains information that cannot be obtained from code or git, and report why you kept it.
 
-`MUST KILL` は、コメントを削ったうえで、対象シンボルをコメントなしで意図が分かる形に直す必須項目である。自コードの非自明な挙動はコメントで説明せず、`MUST KILL` として扱う。
+`MUST KILL` is a mandatory item: remove the comment and then rewrite the target symbol so its intent is clear without the comment. Do not explain non-obvious behavior in our own code with comments; treat it as `MUST KILL`.
 
-## 対象と除外
+## Scope and exclusions
 
-対象は次を含む。
+The scope includes:
 
-- コードの行コメント、ブロックコメント
-- docstring、JSDoc、GoDoc などの API コメント
-- README、docs/ 配下、設計メモ、ADR、CONTRIBUTING
-- 設定ファイルやスクリプト内のコメント
+- Line comments and block comments in code
+- API comments such as docstrings, JSDoc, and GoDoc
+- READMEs, files under docs/, design notes, ADRs, and CONTRIBUTING
+- Comments in configuration files and scripts
 
-次は編集しない。
+Do not edit the following:
 
-- 生成物、vendored code、lockfile
-- ライセンス全文、第三者由来の表記
-- テストの assertion message やログ文字列。削除対象にせず、コメントの代わりに使う。
+- Generated files, vendored code, and lockfiles
+- Full license texts and third-party notices
+- Test assertion messages and log strings. Do not delete them; use them in place of comments.
 
-## 残す基準
+## Keep criteria
 
-コメントで残すのは次の 4 種類だけである。
+Keep only these four kinds of comments:
 
-1. ライセンス・著作権表示、ツールが要求する directive（`prettier-ignore`、生成物マーカーなど）
-2. 公開 API の契約を定義する doc comment。ただし型で表せない制約に限る。単位、値の範囲、null の意味、副作用、送出するエラー、スレッド安全性など。引数名や型の言い換えは残さない。
-3. 外部依存、プラットフォーム、プロトコル、ベンダーの仕様に強制され、こちらで変更できない非自明な挙動。参照先を添える。自コードの非自明な挙動はここに含めない。
-4. コードでは表現できない制約を説明する issue / RFC / 仕様へのリンク。
+1. License and copyright notices and directives required by tools (such as `prettier-ignore` and generated-file markers)
+2. Doc comments that define the contract of a public API, limited to constraints that types cannot express: units, value ranges, the meaning of null, side effects, thrown errors, thread safety, and so on. Do not keep paraphrases of argument names or types.
+3. Non-obvious behavior forced by an external dependency, platform, protocol, or vendor specification that we cannot change. Include a reference. Non-obvious behavior in our own code does not belong here.
+4. Links to issues, RFCs, or specifications that explain constraints that cannot be expressed in code.
 
-文書で残すのは次の 3 種類である。
+Keep only these three kinds of documentation:
 
-5. コードを読まない利用者が作業を完了するために必要な契約と手順。インストール、初回起動、使い方、公開 API リファレンス、移行手順、運用 runbook、セキュリティやコンプライアンスの要件。コードや `--help` から再構成できる説明は含めない。
-6. コードと git から再構成できない設計判断。なぜその構造にしたか、どの代替案を捨てたか、外部から課された制約。現在の設計を拘束している ADR を含む。
-7. 上記を検証する実行可能な例。テストやサンプルとして保守されているもの。
+5. Contracts and procedures users need to complete their work without reading the code: installation, first launch, usage, public API reference, migration steps, operational runbooks, and security or compliance requirements. Do not include explanations that can be reconstructed from the code or `--help`.
+6. Design decisions that cannot be reconstructed from code and git: why the structure is what it is, which alternatives were rejected, and constraints imposed from outside. This includes ADRs that still constrain the current design.
+7. Executable examples that verify the above, maintained as tests or samples.
 
-## 削る基準
+## Delete criteria
 
-- 実装の言い換え。関数名の復唱、`// if`、`// return`、`// 1. ...` のような段階バナー、処理の逐次説明。
-- コメントアウトされたコード、使われない分岐、後で使うかもしれない死んだ実装。
-- 変更履歴。いつ誰が何を変えたか、以前はこうだったという説明。git にある。
-- 所有者もチケットもない TODO / FIXME。現在の制約を書いているなら、制約をコード・型・テスト・lint に移してから消す。
-- 型が既に表している引数・戻り値の説明。
-- `IMPORTANT`、`do not remove`、`too risky`、`fine for now` と長い正当化。名前付きのシンボルや依存先をたどり、現在も成り立つ証拠を確認する。証拠があっても keep の番号に当てはまらなければ削る。
-- 自コードの非自明な挙動を説明するコメント。`MUST KILL` とし、rename、extract、型やテストの追加で自明にする対象を名指しする。
-- 削除した内容を短く言い換えたコメント。同じ情報を残す抜け道になる。
-- コードを複製した文書。ファイルツリー、型やエンドポイントの一覧、コードから生成できる表、重複した quickstart、意思決定のない overview、AI が書いた要約。
-- 完了済みの計画、仕様、チェックリスト。現在の挙動を拘束していないなら削る。必要な履歴は issue か git に委ねる。
-- 正しさや安全性を守っている lint / 型 suppression は、ルールを確認する。ルールが正しいなら抑制を外し、該当シンボルを最小限直す。直せない場合も keep には数えず、未解決の `MUST KILL` として対象シンボルと修正案を報告する。ルール自体が誤りか style-only の場合だけ残す。
-- 複数箇所に重複した文書。正となる 1 箇所を決めて残し、他を削る。削除前に index とリンクを確認する。
+- Paraphrases of the implementation: restating function names, step banners such as `// if`, `// return`, and `// 1. ...`, and sequential explanations of the process.
+- Commented-out code, unused branches, and dead implementations that might be used later.
+- Change history: when someone changed what, and explanations that things used to be a certain way. That is in git.
+- TODOs and FIXMEs without an owner or ticket. If they describe a current constraint, move the constraint into code, types, tests, or lint before deleting the comment.
+- Descriptions of arguments and return values that the types already express.
+- `IMPORTANT`, `do not remove`, `too risky`, `fine for now`, and long justifications. Follow named symbols and dependencies to check the evidence that they still hold. Even with evidence, delete the comment if it does not fit a numbered keep criterion.
+- Comments that explain non-obvious behavior in our own code. Treat them as `MUST KILL` and name the target symbol to make self-evident through renaming, extraction, or adding types or tests.
+- Comments that briefly paraphrase what was deleted. They are a loophole for keeping the same information.
+- Documentation that duplicates code: file trees, lists of types or endpoints, tables that can be generated from code, duplicate quickstarts, overviews with no decisions, and AI-written summaries.
+- Completed plans, specifications, and checklists. Delete them if they do not constrain current behavior. Leave necessary history to issues or git.
+- For lint or type suppressions that protect correctness or safety, check the rule. If the rule is correct, remove the suppression and fix the affected symbol with the smallest change. Even if you cannot fix it, do not count it as a keep; report the target symbol and a proposed fix as an unresolved `MUST KILL`. Keep the suppression only when the rule itself is wrong or style-only.
+- Documentation duplicated in multiple places. Choose one canonical location to keep and delete the others. Check indexes and links before deleting.
 
-## 手順
+## Procedure
 
-1. 範囲を決める。既定は base branch（main）との差分と未追跡ファイル。ユーザーがパスを指定したらその範囲に従う。コードを書いた直後なら、サブエージェントなど、変更を書いていない別コンテキストの reviewer に判定させる。それができない場合は、書いた本人とは別のパスで読み直し、keep ごとに外部要因の証明を書く。
-2. 範囲内のコメントと文書を列挙し、周辺のコードとテストを読んでから判定する。
-3. keep / delete / `MUST KILL` に分類する。keep には適用した基準の番号を、delete には何が同じ情報を持っているかを対応付ける。`MUST KILL` には対象シンボルと修正案を対応付ける。
-4. keep 候補の主張を検証する。`do not remove` や外部制約は、シンボル、依存先の仕様、issue をたどる。証拠があっても keep の番号に当てはまらなければ削る。自コードの非自明な挙動は keep にせず、`MUST KILL` として扱う。
-5. 削除する。`MUST KILL` の修正が小さく範囲内なら、rename、不要な引数の削除、実 API の使用、型やテストの追加で根本原因を直す。範囲外ならコメントだけ削り、対象シンボルと修正案を報告する。
-6. 制約コメントは、型、実行時チェック、テスト、lint のうち最も安い手段で表現してから削る。表現が範囲外なら、制約を未表現として報告する。
-7. 検証する。build、test、lint を実行する。文書を削った場合は、README、docs index、package metadata、CI、Web サイトからのリンクを確認する。公開 API の doc 生成があるなら生成も確認する。
-8. 報告する。ファイルごとの削除数、残した項目、適用した基準、外部要因の証明、`MUST KILL` の対象シンボルと修正案、未表現の制約、実行した検証を書く。
+1. Determine the scope. By default, use the diff against the base branch (main) and untracked files. If the user specifies a path, follow that scope. If you have just written code, have a reviewer in a separate context that did not write the changes, such as a subagent, make the judgments. If that is not possible, reread from a perspective other than the author's and write the external justification for each keep.
+2. List the comments and documentation in scope, read the surrounding code and tests, and then make judgments.
+3. Classify each item as keep, delete, or `MUST KILL`. For each keep, record the number of the criterion applied. For each delete, record what already carries the same information. For each `MUST KILL`, record the target symbol and a proposed fix.
+4. Verify the claims of each keep candidate. For `do not remove` claims and external constraints, follow the symbols, dependency specifications, and issues. Even with evidence, delete the comment if it does not fit a numbered keep criterion. Do not keep non-obvious behavior in our own code; treat it as `MUST KILL`.
+5. Delete. If the fix for a `MUST KILL` is small and within scope, fix the root cause by renaming, removing unnecessary arguments, using the real API, or adding types or tests. If it is out of scope, delete only the comment and report the target symbol and proposed fix.
+6. For constraint comments, express the constraint with the cheapest of types, runtime checks, tests, or lint, and then delete the comment. If expressing it is out of scope, report the constraint as unexpressed.
+7. Verify. Run build, test, and lint. If you deleted documentation, check links from READMEs, docs indexes, package metadata, CI, and websites. If public API docs are generated, check the generated output as well.
+8. Report. For each file, state the number of deletions, the items kept, the criteria applied, the external justification, the target symbols and proposed fixes for `MUST KILL`, any unexpressed constraints, and the verification you ran.
 
-## 文書を削るときの追加確認
+## Additional checks when deleting documentation
 
-- 外部の利用者が契約として読む文書ではないか。公開 API、CLI フラグ、設定キー、ファイル形式、移行手順は削除で利用者を壊す。
-- 削除後に同じ情報がコード、型、テスト、`--help`、生成物から得られるか。
-- 情報が古いだけなら、削除ではなく更新を選ぶ。移設すべきなら 1 箇所に移し、元を消す。
-- 削除した内容を要約して別の場所に書き直さない。重複の再生産になる。
+- Could external users read this document as a contract? Deleting documentation for public APIs, CLI flags, configuration keys, file formats, or migration steps breaks users.
+- After deletion, is the same information available from the code, types, tests, `--help`, or generated artifacts?
+- If the information is merely outdated, update it instead of deleting it. If it should be moved, move it to one place and delete the original.
+- Do not summarize deleted content and rewrite it elsewhere. That reproduces duplication.
 
-## やらないこと
+## Things not to do
 
-- 公開 API の契約、ライセンス表記、運用手順を「コメント削減」の名目で消さない。
-- 生成物、vendored code、lockfile を編集しない。
-- 削除のついでにコードの挙動を変えるリファクタを広げない。
-- 判断に迷ったコメントを残さない。keep の番号に当てはまらないものは、証拠があっても削る。
-- 判断に迷った文書は削る。例外は、公開 API、CLI フラグ、設定キー、ファイル形式、移行手順など、外部の利用者が契約として読む可能性がある場合である。その場合も keep として受理せず、削除せず未解決として報告する。
+- Do not delete public API contracts, license notices, or operational procedures under the guise of "comment pruning".
+- Do not edit generated files, vendored code, or lockfiles.
+- Do not expand refactoring that changes code behavior as a side effect of deletion.
+- Do not keep comments you are unsure about. Delete anything that does not fit a numbered keep criterion, even if there is evidence.
+- Delete documentation you are unsure about. The exception is documentation that external users may read as a contract, such as public APIs, CLI flags, configuration keys, file formats, and migration steps. Even then, do not accept it as a keep; leave it undeleted and report it as unresolved.
 
-## 参考
+## References
 
 - [pstack no-comments](https://github.com/cursor/plugins/blob/main/pstack/skills/no-comments/SKILL.md)
 - [pstack Comment Sicko](https://github.com/cursor/plugins/blob/main/pstack/agents/comment-sicko.md)
-
