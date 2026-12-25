@@ -1,0 +1,3 @@
+- insert:
+    - id: prune-comments-and-docs
+      name: '@ojii3/dsh-plugin-prune-comments-and-docs'

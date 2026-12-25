@@ -1,23 +1,32 @@
 # dsh-plugins
 
-To install dependencies:
+A collection of plugins for DeepSeek Harness (DSH), published through a custom plugin index.
 
-```bash
-bun install
+## Plugins
+
+- [`@ojii3/dsh-plugin-prune-comments-and-docs`](plugins/prune-comments-and-docs/README.md) — adds the `prune-comments-and-docs` skill.
+
+## Install from the plugin index
+
+1. Open **Plugins**.
+2. Under **Experimental plugins**, turn on **Custom plugin indexes**.
+3. Open **Discover** and choose **Add index source**. If the Discover tab already has an index source, open **Manage index sources…** and choose **Add**.
+4. Enter `https://raw.githubusercontent.com/OJII3/dsh-plugins/main/index.json`.
+
+The index lists every plugin in this repository. DSH installs a plugin only after you confirm its source.
+
+## Install a local plugin directory
+
+Open **Plugins**, choose **Add plugin**, and enter the absolute path to a plugin directory, such as `/home/ojii3/src/github.com/OJII3/dsh-plugins/plugins/prune-comments-and-docs`. Relative paths are not accepted. Turn on **Enable now** in the same dialog if you want the plugin active immediately.
+
+## Development
+
+Each directory under `plugins/` is a DSH bundle package whose patch inserts a Host plugin row. Install the workspace dependencies with `bun install` and run the type check with `bun run typecheck`.
+
+Commit plugin changes first, then regenerate the index, then commit `index.json`:
+
+```sh
+bun run build:index
 ```
 
-To run:
-
-```bash
-bun run index.ts
-```
-
-To type check:
-
-```bash
-bun check
-```
-
-Run `bun fmt` to format the code.
-
-This project was created using `bun init` in bun v1.4.4. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
+The generator fails when an included plugin directory has uncommitted or untracked changes, so `index.json` always describes committed plugin files. Do not edit `index.json` by hand.
