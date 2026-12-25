@@ -25,6 +25,8 @@ Each directory under `plugins/` is a DSH bundle package whose patch inserts a Ho
 
 Pushes to `main` that change `plugins/**`, `scripts/**`, `package.json`, or `bun.lock` trigger the **Update plugin index** workflow. The workflow regenerates and commits `index.json`. You can also run it manually from the **Actions** tab; manual runs execute only on `main`, so select `main`.
 
+GitHub Actions dependencies are pinned in `.github/workflows/actions.lock` by `gh actions-lock`. Install it with `gh extension install github/gh-actions-lock`, then run `gh actions-lock` after changing an action reference in a workflow and commit the workflow and lockfile. To update an action to a newer release, change its ref in the workflow and rerun `gh actions-lock`.
+
 To update the index locally, commit plugin changes first, run `bun run build:index`, then commit `index.json`:
 
 ```sh
