@@ -12,7 +12,7 @@ Install it from the custom plugin index at `https://raw.githubusercontent.com/OJ
 2. Under **Experimental plugins**, turn on **Custom plugin indexes**.
 3. Open **Discover**, choose **Add index source**, and enter the index URL.
 
-Or install this directory directly: open **Plugins**, choose **Add plugin**, enter the absolute path `/home/ojii3/src/github.com/OJII3/dsh-plugins/plugins/prune-comments-and-docs`, and turn on **Enable now**.
+Or install this directory directly: open **Plugins**, choose **Add plugin**, enter the absolute path `/home/ojii3/src/github.com/OJII3/dsh-plugins/plugins/prune-comments-and-docs`, and after the installation finishes, choose **Enable now**.
 
 ## Usage
 

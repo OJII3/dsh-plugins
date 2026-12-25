@@ -39,6 +39,11 @@ interface LocaleData {
   descriptions: Map<string, string>
 }
 
+interface PluginRevision {
+  commit: string
+  timestamp: number
+}
+
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const PLUGINS_DIR = join(ROOT, 'plugins')
 const AUTHOR = 'OJII3'
@@ -85,9 +90,9 @@ function git(args: string[]): string {
   }
 }
 
-function gitHasPathAtHead(path: string): boolean {
+function gitHasPathAtRevision(revision: string, path: string): boolean {
   try {
-    execFileSync('git', ['cat-file', '-e', `HEAD:${path}`], { cwd: ROOT, stdio: 'ignore' })
+    execFileSync('git', ['cat-file', '-e', `${revision}:${path}`], { cwd: ROOT, stdio: 'ignore' })
     return true
   } catch {
     return false
@@ -335,24 +340,21 @@ async function checkPatchFile(directory: string, patch: string, pluginPath: stri
   }
 }
 
-function readPublishTimestamp(pluginPath: string): number {
-  const raw = git(['log', '-1', '--format=%ct', '--', pluginPath])
-  if (!/^\d+$/.test(raw)) {
+function readPluginRevision(pluginPath: string): PluginRevision {
+  const raw = git(['log', '-1', '--format=%H%n%ct', '--', pluginPath])
+  if (raw === '') throw new Error(`Plugin directory ${pluginPath} has no commit`)
+  const [commit, timestampRaw] = raw.split('\n')
+  if (commit === undefined || !/^[0-9a-f]{40}$/.test(commit)) {
+    throw new Error(`Plugin directory ${pluginPath} has an invalid commit: ${commit ?? ''}`)
+  }
+  if (timestampRaw === undefined || !/^\d+$/.test(timestampRaw)) {
     throw new Error(`Plugin directory ${pluginPath} has no commit timestamp`)
   }
-  const timestamp = Number.parseInt(raw, 10)
+  const timestamp = Number.parseInt(timestampRaw, 10)
   if (!Number.isSafeInteger(timestamp) || timestamp < 0) {
-    throw new Error(`Plugin directory ${pluginPath} has an invalid commit timestamp: ${raw}`)
+    throw new Error(`Plugin directory ${pluginPath} has an invalid commit timestamp: ${timestampRaw}`)
   }
-  return timestamp
-}
-
-function readHeadCommit(): string {
-  const commit = git(['rev-parse', 'HEAD'])
-  if (!/^[0-9a-f]{40}$/.test(commit)) {
-    throw new Error(`HEAD is not a 40-hex-digit commit: ${commit}`)
-  }
-  return commit
+  return { commit, timestamp }
 }
 
 function checkPluginAtHead(pluginPath: string): void {
@@ -360,7 +362,7 @@ function checkPluginAtHead(pluginPath: string): void {
   if (status !== '') {
     throw new Error(`Plugin directory ${pluginPath} has uncommitted or untracked changes:\n${status}`)
   }
-  if (!gitHasPathAtHead(`${pluginPath}/package.json`)) {
+  if (!gitHasPathAtRevision('HEAD', `${pluginPath}/package.json`)) {
     throw new Error(`Plugin directory ${pluginPath} is not present at HEAD; commit it before generating the index`)
   }
 }
@@ -368,7 +370,6 @@ function checkPluginAtHead(pluginPath: string): void {
 async function buildPlugin(
   directoryName: string,
   repositoryUrl: string,
-  commit: string,
 ): Promise<IndexPlugin | undefined> {
   const pluginPath = `plugins/${directoryName}`
   const directory = join(PLUGINS_DIR, directoryName)
@@ -387,6 +388,10 @@ async function buildPlugin(
   const patch = readPatchPath(bundle, pluginPath)
 
   checkPluginAtHead(pluginPath)
+  const revision = readPluginRevision(pluginPath)
+  if (!gitHasPathAtRevision(revision.commit, `${pluginPath}/package.json`)) {
+    throw new Error(`Plugin directory ${pluginPath} is not present at commit ${revision.commit}`)
+  }
   await checkPatchFile(directory, patch, pluginPath)
 
   const name = requireString(manifest, 'name', pluginPath)
@@ -410,11 +415,11 @@ async function buildPlugin(
 
   const versionEntry: IndexVersion = {
     version,
-    publishTimestamp: readPublishTimestamp(pluginPath),
+    publishTimestamp: revision.timestamp,
     source: {
       type: 'git',
       url: repositoryUrl,
-      commit,
+      commit: revision.commit,
       path: pluginPath,
     },
   }
@@ -435,7 +440,6 @@ async function buildPlugin(
 
 async function main(): Promise<void> {
   const repositoryUrl = normalizeRepositoryUrl(git(['remote', 'get-url', 'origin']))
-  const commit = readHeadCommit()
   const entries = await readdir(PLUGINS_DIR, { withFileTypes: true })
   const directoryNames = entries
     .filter((entry) => entry.isDirectory())
@@ -444,7 +448,7 @@ async function main(): Promise<void> {
   const plugins: IndexPlugin[] = []
   const names = new Map<string, string>()
   for (const directoryName of directoryNames) {
-    const plugin = await buildPlugin(directoryName, repositoryUrl, commit)
+    const plugin = await buildPlugin(directoryName, repositoryUrl)
     if (plugin === undefined) continue
     const existing = names.get(plugin.name)
     if (existing !== undefined) {

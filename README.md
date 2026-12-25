@@ -17,13 +17,15 @@ The index lists every plugin in this repository. DSH installs a plugin only afte
 
 ## Install a local plugin directory
 
-Open **Plugins**, choose **Add plugin**, and enter the absolute path to a plugin directory, such as `/home/ojii3/src/github.com/OJII3/dsh-plugins/plugins/prune-comments-and-docs`. Relative paths are not accepted. Turn on **Enable now** in the same dialog if you want the plugin active immediately.
+Open **Plugins**, choose **Add plugin**, and enter the absolute path to a plugin directory, such as `/home/ojii3/src/github.com/OJII3/dsh-plugins/plugins/prune-comments-and-docs`. Relative paths are not accepted. After the installation finishes, choose **Enable now**.
 
 ## Development
 
 Each directory under `plugins/` is a DSH bundle package whose patch inserts a Host plugin row. Install the workspace dependencies with `bun install` and run the type check with `bun run typecheck`.
 
-Commit plugin changes first, then regenerate the index, then commit `index.json`:
+Pushes to `main` that change `plugins/**`, `scripts/**`, `package.json`, or `bun.lock` trigger the **Update plugin index** workflow. The workflow regenerates and commits `index.json`. You can also run it manually from the **Actions** tab; manual runs execute only on `main`, so select `main`.
+
+To update the index locally, commit plugin changes first, run `bun run build:index`, then commit `index.json`:
 
 ```sh
 bun run build:index
