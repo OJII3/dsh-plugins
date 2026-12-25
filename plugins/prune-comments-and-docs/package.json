@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-prune-comments-and-docs",
   "version": "0.1.0",
-  "description": "Removes comments and documentation that only restate the code, keeping license notices, public API contracts, runbooks, and other information code and tests cannot convey. After enabling, type `/prune-comments-and-docs` in a session or ask the agent to use the skill; it edits files only when invoked, and turning the plugin off removes the skill from sessions. The skill instructions are in Japanese.",
+  "description": "Removes comments and documentation that only restate the code, keeping license notices, public API contracts, runbooks, and other information code and tests cannot convey. After enabling, type `/prune-comments-and-docs` in a session or ask the agent to use the skill; it edits files only when invoked, and turning the plugin off removes the skill from sessions.",
   "keywords": [
     "comments",
     "documentation",
@@ -9,10 +9,7 @@
     "docstring",
     "cleanup",
     "prune",
-    "skill",
-    "コメント",
-    "ドキュメント",
-    "削除"
+    "skill"
   ],
   "type": "module",
   "exports": {

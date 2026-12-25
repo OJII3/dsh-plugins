@@ -459,7 +459,7 @@ async function main(): Promise<void> {
   }
   const index: Index = {
     format: 1,
-    title: { en: 'OJII3 DSH plugins', ja: 'OJII3 の DSH プラグイン' },
+    title: { en: 'OJII3 DSH plugins' },
     plugins,
   }
   await writeFile(join(ROOT, 'index.json'), `${JSON.stringify(index, null, 2)}\n`, 'utf8')
