@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "title": {
+    "en": "OJII3 DSH plugins",
+    "ja": "OJII3 の DSH プラグイン"
+  },
+  "plugins": [
+    {
+      "name": "@ojii3/dsh-plugin-prune-comments-and-docs",
+      "title": {
+        "en": "Prune comments and docs",
+        "ja": "コメントとドキュメントの削減"
+      },
+      "description": {
+        "en": "Removes comments and documentation that only restate the code, keeping license notices, public API contracts, runbooks, and other information code and tests cannot convey. After enabling, type `/prune-comments-and-docs` in a session or ask the agent to use the skill; it edits files only when invoked, and turning the plugin off removes the skill from sessions. The skill instructions are in Japanese.",
+        "ja": "実装を言い換えただけのコメントやドキュメントを削除し、ライセンス表記や公開 API の契約、運用手順など、コードとテストから導けない情報だけを残します。有効にしたあとは、セッションで `/prune-comments-and-docs` と入力するか、エージェントにスキルの利用を依頼してください。スキルは呼び出したときだけファイルを編集し、プラグインをオフにすると、スキルはセッションから外れます。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8ZyBzdHJva2U9IiM0RDZCRkUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik0xMy4yIDcuNEwyMi4zNTQgMjIuNjU2Ii8+CiAgICA8cGF0aCBkPSJNMjIuOCA3LjRMMTMuNjQ2IDIyLjY1NiIvPgogICAgPGNpcmNsZSBjeD0iMTIiIGN5PSIyNS40IiByPSIzLjIiLz4KICAgIDxjaXJjbGUgY3g9IjI0IiBjeT0iMjUuNCIgcj0iMy4yIi8+CiAgPC9nPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTUuNCIgcj0iMS40IiBmaWxsPSIjNEQ2QkZFIi8+Cjwvc3ZnPgo=",
+      "author": "OJII3",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/prune-comments-and-docs#readme",
+      "repository": {
+        "url": "https://github.com/OJII3/dsh-plugins",
+        "directory": "plugins/prune-comments-and-docs"
+      },
+      "metadata": {
+        "keywords": [
+          "comments",
+          "documentation",
+          "docs",
+          "docstring",
+          "cleanup",
+          "prune",
+          "skill",
+          "コメント",
+          "ドキュメント",
+          "削除"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798209914,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "948a5bd096fb9dc94f9f3cde6c9df8f67296bd3b",
+            "path": "plugins/prune-comments-and-docs"
+          },
+          "engines": {
+            "dsh": "^0.4.0-alpha.1"
+          }
+        }
+      ]
+    }
+  ]
+}

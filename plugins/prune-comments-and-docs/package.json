@@ -1,0 +1,42 @@
+{
+  "name": "@ojii3/dsh-plugin-prune-comments-and-docs",
+  "version": "0.1.0",
+  "description": "Removes comments and documentation that only restate the code, keeping license notices, public API contracts, runbooks, and other information code and tests cannot convey. After enabling, type `/prune-comments-and-docs` in a session or ask the agent to use the skill; it edits files only when invoked, and turning the plugin off removes the skill from sessions. The skill instructions are in Japanese.",
+  "keywords": [
+    "comments",
+    "documentation",
+    "docs",
+    "docstring",
+    "cleanup",
+    "prune",
+    "skill",
+    "コメント",
+    "ドキュメント",
+    "削除"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "assets",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "^0.4.0-alpha.1"
+  }
+}

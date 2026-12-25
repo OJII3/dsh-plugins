@@ -1,10 +1,11 @@
 {
   "name": "dsh-plugins",
-  "module": "index.ts",
   "type": "module",
   "private": true,
+  "workspaces": ["plugins/*"],
   "scripts": {
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "build:index": "bun run scripts/build-index.ts"
   },
   "devDependencies": {
     "@types/bun": "latest"

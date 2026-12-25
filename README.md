@@ -1,23 +1,17 @@
 # dsh-plugins
 
-To install dependencies:
+DeepSeek Harness plugins.
 
-```bash
-bun install
-```
+## Plugins
 
-To run:
+- [prune-comments-and-docs](plugins/prune-comments-and-docs/README.md)
 
-```bash
-bun run index.ts
-```
+## Install
 
-To type check:
+Enable **Custom plugin indexes** under **Plugins > Experimental plugins**, then add this index in **Discover**:
 
-```bash
-bun check
-```
+https://raw.githubusercontent.com/OJII3/dsh-plugins/main/index.json
 
-Run `bun fmt` to format the code.
+## Development
 
-This project was created using `bun init` in bun v1.4.4. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
+`bun install`, `bun run typecheck`, `bun run build:index`. GitHub Actions updates `index.json` on `main`; Actions dependencies are locked with `gh actions-lock`.
