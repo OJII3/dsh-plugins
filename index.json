@@ -5,6 +5,47 @@
   },
   "plugins": [
     {
+      "name": "@ojii3/dsh-plugin-project-model-memory",
+      "title": {
+        "en": "Project model memory"
+      },
+      "description": {
+        "en": "Remembers the model explicitly chosen in each workspace and selects it automatically when a new or blank session starts in that workspace. Only sessions attached to a workspace are affected; a remembered model that is no longer in the provider catalog is skipped so the session keeps its default model. Turning the plugin off stops new sessions from inheriting remembered models."
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8ZyBzdHJva2U9IiM0RDZCRkUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik02IDExLjVBMi41IDIuNSAwIDAgMSA4LjUgOWg2LjZsMi40IDNoMTBBMi41IDIuNSAwIDAgMSAzMCAxNC41djExQTIuNSAyLjUgMCAwIDEgMjcuNSAyOGgtMTlBMi41IDIuNSAwIDAgMSA2IDI1LjV6Ii8+CiAgICA8cGF0aCBkPSJNMTggMTQuNWwzLjQgNS41TDE4IDI1LjUgMTQuNiAyMHoiLz4KICA8L2c+CiAgPGNpcmNsZSBjeD0iMTgiIGN5PSIyMCIgcj0iMS4zIiBmaWxsPSIjNEQ2QkZFIi8+Cjwvc3ZnPgo=",
+      "author": "OJII3",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/project-model-memory#readme",
+      "repository": {
+        "url": "https://github.com/OJII3/dsh-plugins",
+        "directory": "plugins/project-model-memory"
+      },
+      "metadata": {
+        "keywords": [
+          "model",
+          "model-selection",
+          "workspace",
+          "project",
+          "memory",
+          "session"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798412784,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "8183990c4b45b3461677117b9b4ed3cba41a93f3",
+            "path": "plugins/project-model-memory"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
+          }
+        }
+      ]
+    },
+    {
       "name": "@ojii3/dsh-plugin-prune-comments-and-docs",
       "title": {
         "en": "Prune comments and docs"
