@@ -5,6 +5,7 @@ DeepSeek Harness plugins.
 ## Plugins
 
 - [prune-comments-and-docs](plugins/prune-comments-and-docs/README.md)
+- [project-model-memory](plugins/project-model-memory/README.md)
 
 ## Install
 

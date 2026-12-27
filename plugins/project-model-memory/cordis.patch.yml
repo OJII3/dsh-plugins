@@ -1,0 +1,3 @@
+- insert:
+    - id: project-model-memory
+      name: '@ojii3/dsh-plugin-project-model-memory'
