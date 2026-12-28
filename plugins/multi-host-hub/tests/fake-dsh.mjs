@@ -1,0 +1,294 @@
+/** Fake DSH host used by the multi-host hub tests: `/connect`, `/api/session/list`, and `/api/remote.mux`. */
+import http from 'node:http'
+import { createHash, randomUUID } from 'node:crypto'
+
+const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+
+function encodeServerFrame(opcode, payload) {
+  const length = payload.length
+  let header
+  if (length < 126) {
+    header = Buffer.from([0x80 | opcode, length])
+  } else if (length < 65536) {
+    header = Buffer.alloc(4)
+    header[0] = 0x80 | opcode
+    header[1] = 126
+    header.writeUInt16BE(length, 2)
+  } else {
+    header = Buffer.alloc(10)
+    header[0] = 0x80 | opcode
+    header[1] = 127
+    header.writeBigUInt64BE(BigInt(length), 2)
+  }
+  return Buffer.concat([header, payload])
+}
+
+function cookieId(header) {
+  if (typeof header !== 'string') return undefined
+  for (const part of header.split(';')) {
+    const [name, value] = part.trim().split('=')
+    if (name === 'dsh-fake' && typeof value === 'string' && value !== '') return value
+  }
+  return undefined
+}
+
+export async function startFakeDsh(options = {}) {
+  const state = {
+    token: options.token ?? 'dsh-launch-token',
+    oauth: options.oauth ?? null,
+    url: '',
+    sessions: options.sessions ?? [],
+    readStates: options.readStates ?? [],
+    statusError: options.statusError === true,
+    changedState: options.changedState ?? null,
+    peers: new Map(),
+    connects: 0,
+    listCalls: 0,
+    streamOpens: 0,
+    openSockets: new Set(),
+    requests: [],
+  }
+  const accessChallengeHeaders = () => ({
+    'content-type': 'application/json',
+    'www-authenticate': `Bearer realm="OAuth", error="invalid_token", error_description="Missing or invalid access token", resource_metadata="${state.url}/.well-known/cloudflare-access-protected-resource/"`,
+  })
+  const accessChallengeBody = () => JSON.stringify({
+    error: 'invalid_token',
+    error_description: 'Missing or invalid access token',
+    resource_metadata: `${state.url}/.well-known/cloudflare-access-protected-resource/`,
+  })
+  const authorized = (request) => {
+    if (state.oauth === null) return true
+    const header = request.headers.authorization ?? ''
+    const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : ''
+    return token !== '' && state.oauth.verify(token) === true
+  }
+  const server = http.createServer(async (request, response) => {
+    const url = new URL(request.url ?? '/', 'http://fake')
+    state.requests.push({
+      method: request.method,
+      path: url.pathname,
+      authorization: request.headers.authorization ?? null,
+    })
+    if (request.method === 'GET' && (url.pathname === '/.well-known/cloudflare-access-protected-resource' || url.pathname === '/.well-known/cloudflare-access-protected-resource/')) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({
+        resource: state.url,
+        protected: true,
+        ...(state.oauth === null ? {} : { team_domain: 'fake-team' }),
+        authorization_servers: state.oauth === null ? [] : [state.oauth.url],
+        ...(state.oauth === null ? {} : { authentication_methods: [{ name: 'oauth' }] }),
+      }))
+      return
+    }
+    if (!authorized(request)) {
+      response.writeHead(401, accessChallengeHeaders())
+      response.end(accessChallengeBody())
+      return
+    }
+    if (request.method === 'GET' && url.pathname === '/') {
+      response.writeHead(200, { 'content-type': 'text/plain' })
+      response.end('ok')
+      return
+    }
+    if (request.method === 'GET' && url.pathname === '/connect') {
+      if (url.searchParams.get('token') !== state.token) {
+        response.writeHead(401, { 'content-type': 'text/plain' })
+        response.end('unauthorized')
+        return
+      }
+      const id = randomUUID()
+      state.peers.set(id, { revoked: false, ws: false })
+      state.connects += 1
+      response.writeHead(302, {
+        'cache-control': 'no-store',
+        location: './api/remote.mux',
+        'set-cookie': `dsh-fake=${id}; Path=/; HttpOnly; Max-Age=3600`,
+      })
+      response.end()
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/session/list') {
+      const id = cookieId(request.headers.cookie)
+      const peer = id === undefined ? undefined : state.peers.get(id)
+      if (peer === undefined || peer.revoked) {
+        response.writeHead(401, { 'content-type': 'text/plain' })
+        response.end('unauthorized')
+        return
+      }
+      let text = ''
+      for await (const chunk of request) text += chunk
+      let message
+      try {
+        message = JSON.parse(text)
+      } catch {
+        response.writeHead(400)
+        response.end('bad json')
+        return
+      }
+      if (message?.type !== 'client-request' || message.method !== 'session/list') {
+        response.writeHead(400)
+        response.end('bad envelope')
+        return
+      }
+      state.listCalls += 1
+      const body = {
+        type: 'server-response',
+        rpcId: message.rpcId,
+        result: { ok: true, value: { items: state.sessions } },
+      }
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(body))
+      return
+    }
+    response.writeHead(404, { 'content-type': 'text/plain' })
+    response.end('not found')
+  })
+  server.on('upgrade', (request, socket) => {
+    const url = new URL(request.url ?? '/', 'http://fake')
+    const deny = (status) => {
+      socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`)
+      socket.destroy()
+    }
+    if (!authorized(request)) {
+      const challenge = accessChallengeHeaders()['www-authenticate']
+      socket.write(`HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: ${challenge}\r\nConnection: close\r\n\r\n`)
+      socket.destroy()
+      return
+    }
+    if (url.pathname !== '/api/remote.mux') {
+      deny('404 Not Found')
+      return
+    }
+    const id = cookieId(request.headers.cookie)
+    const peer = id === undefined ? undefined : state.peers.get(id)
+    if (peer === undefined || peer.revoked || peer.ws) {
+      deny('401 Unauthorized')
+      return
+    }
+    peer.ws = true
+    const key = request.headers['sec-websocket-key']
+    if (typeof key !== 'string') {
+      deny('400 Bad Request')
+      return
+    }
+    const accept = createHash('sha1').update(`${key}${GUID}`).digest('base64')
+    socket.write([
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${accept}`,
+      '',
+      '',
+    ].join('\r\n'))
+    state.openSockets.add(socket)
+    let buffer = Buffer.alloc(0)
+    let closed = false
+    const sendJson = (value) => {
+      if (closed || socket.destroyed) return
+      try {
+        socket.write(encodeServerFrame(0x1, Buffer.from(JSON.stringify(value), 'utf8')))
+      } catch {
+        // The test may close the peer first.
+      }
+    }
+    const finish = () => {
+      if (closed) return
+      closed = true
+      state.openSockets.delete(socket)
+      if (peer.ws) {
+        peer.ws = false
+        peer.revoked = true
+      }
+    }
+    socket.on('close', finish)
+    socket.on('error', finish)
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk])
+      for (;;) {
+        if (buffer.length < 2) return
+        const first = buffer[0]
+        const second = buffer[1]
+        const opcode = first & 0x0f
+        const masked = (second & 0x80) !== 0
+        let length = second & 0x7f
+        let offset = 2
+        if (length === 126) {
+          if (buffer.length < 4) return
+          length = buffer.readUInt16BE(2)
+          offset = 4
+        } else if (length === 127) {
+          if (buffer.length < 10) return
+          length = Number(buffer.readBigUInt64BE(2))
+          offset = 10
+        }
+        let mask
+        if (masked) {
+          if (buffer.length < offset + 4) return
+          mask = buffer.subarray(offset, offset + 4)
+          offset += 4
+        }
+        if (buffer.length < offset + length) return
+        const payload = Buffer.from(buffer.subarray(offset, offset + length))
+        if (masked) {
+          for (let index = 0; index < payload.length; index += 1) payload[index] ^= mask[index & 3]
+        }
+        buffer = buffer.subarray(offset + length)
+        if (opcode === 0x8) {
+          try { socket.write(encodeServerFrame(0x8, Buffer.alloc(0))) } catch { /* peer already gone */ }
+          socket.end()
+          return
+        }
+        if (opcode === 0x9) {
+          try { socket.write(encodeServerFrame(0xa, payload)) } catch { /* peer already gone */ }
+          continue
+        }
+        if (opcode !== 0x1) continue
+        let message
+        try {
+          message = JSON.parse(payload.toString('utf8'))
+        } catch {
+          continue
+        }
+        if (message?.type !== 'open' || message.endpoint !== 'sessionStatus/follow') continue
+        state.streamOpens += 1
+        if (state.statusError) {
+          sendJson({
+            type: 'error',
+            streamId: message.streamId,
+            error: { code: 'gateway/unknown-endpoint', message: 'no status service', details: {} },
+          })
+          continue
+        }
+        sendJson({
+          type: 'item',
+          streamId: message.streamId,
+          value: { type: 'baseline', items: state.readStates },
+        })
+        if (state.changedState !== null) {
+          setTimeout(() => {
+            sendJson({
+              type: 'item',
+              streamId: message.streamId,
+              value: { type: 'changed', state: state.changedState },
+            })
+          }, 25).unref?.()
+        }
+      }
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const url = `http://127.0.0.1:${address.port}`
+  state.url = url
+  return {
+    url,
+    state,
+    async close() {
+      for (const socket of [...state.openSockets]) socket.destroy()
+      const closed = new Promise((resolve) => server.close(resolve))
+      server.closeAllConnections?.()
+      await closed
+    },
+  }
+}

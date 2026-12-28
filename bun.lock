@@ -11,6 +11,10 @@
         "typescript": "^7",
       },
     },
+    "plugins/multi-host-hub": {
+      "name": "@ojii3/dsh-plugin-multi-host-hub",
+      "version": "0.1.0",
+    },
     "plugins/project-model-memory": {
       "name": "@ojii3/dsh-plugin-project-model-memory",
       "version": "0.1.0",
@@ -21,6 +25,8 @@
     },
   },
   "packages": {
+    "@ojii3/dsh-plugin-multi-host-hub": ["@ojii3/dsh-plugin-multi-host-hub@workspace:plugins/multi-host-hub"],
+
     "@ojii3/dsh-plugin-project-model-memory": ["@ojii3/dsh-plugin-project-model-memory@workspace:plugins/project-model-memory"],
 
     "@ojii3/dsh-plugin-prune-comments-and-docs": ["@ojii3/dsh-plugin-prune-comments-and-docs@workspace:plugins/prune-comments-and-docs"],

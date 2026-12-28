@@ -1,0 +1,50 @@
+{
+  "name": "@ojii3/dsh-plugin-multi-host-hub",
+  "version": "0.1.0",
+  "description": "Registers multiple DSH hosts and aggregates their session lists and notifications in a Multi-host hub page reached from the left sidebar.",
+  "keywords": [
+    "multi-host",
+    "hub",
+    "sessions",
+    "notifications",
+    "cloudflare-access",
+    "oauth",
+    "remote"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  }
+}
