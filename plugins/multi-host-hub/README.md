@@ -18,7 +18,7 @@ The page refreshes its aggregate every 15 seconds while visible and offers a man
 
 ## Cloudflare Access setup
 
-Each host behind Cloudflare Access needs its Access application enabled for Managed OAuth so the hub can sign in. The [`cf` CLI](https://github.com/cloudflare/cf) (Node.js 22.19.0 or later) changes these settings, and the examples below also use `jq`:
+The examples use the [`cf` CLI](https://github.com/cloudflare/cf) (Node.js 22.19.0 or later) and `jq`:
 
 ```sh
 npm i -g cf
@@ -32,7 +32,7 @@ cf zero-trust access applications list --name '<application name>' --exact | jq 
 
 ```sh
 APP_ID=<application-id>
-HUB_CALLBACK=https://dsh.example.com/api/multi-host-hub/oauth/callback   # <hub-origin>/api/multi-host-hub/oauth/callback
+HUB_CALLBACK=https://dsh.example.com/api/multi-host-hub/oauth/callback
 
 cf zero-trust access applications get "$APP_ID" \
   | jq --arg uri "$HUB_CALLBACK" '
@@ -50,10 +50,7 @@ cf zero-trust access applications update "$APP_ID" --body:file access-app.json -
 cf zero-trust access applications update "$APP_ID" --body:file access-app.json
 ```
 
-- `oauth_configuration.enabled` turns on Managed OAuth, `dynamic_client_registration.enabled` lets the hub register its own client, and `allowed_uris` must contain the hub callback URL.
-- A short `access_token_lifetime` (5–15 minutes) with a long `session_duration` (for example `336h`) lets the hub refresh tokens silently.
-- Do not pass `--zone`: these fields exist only on account-scoped applications.
-- `--dry-run` does not validate the body, so check that the printed body still carries `name`, `domain`, and `type`. After the update, `cf zero-trust access applications get "$APP_ID" | jq '{type, domain, policies, oauth_configuration}'` shows the saved application.
+`--dry-run` does not validate the body, so check that the printed body still carries `name`, `domain`, and `type`. After the update, `cf zero-trust access applications get "$APP_ID" | jq '{type, domain, policies, oauth_configuration}'` shows the saved application.
 
 ## Requirements and limitations
 
