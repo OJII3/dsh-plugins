@@ -1516,6 +1516,7 @@ await test('relay page posts the Cloudflare OAuth response to the opener', async
   const missing = worker.default.fetch(new Request('https://relay.example/missing'))
   assert.equal(missing.status, 404, 'the Worker script returns 404 for paths without an asset')
   assert.equal(missing.headers.get('cache-control'), 'no-store')
+  assert.ok(existsSync(join(pkgDir, 'relay', 'logo.svg')), 'the relay serves a logo for the OAuth client')
 })
 
 await test('Client bundle registers the sidebar entry and main page with complete locale dictionaries', async () => {
