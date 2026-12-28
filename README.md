@@ -16,4 +16,4 @@ https://raw.githubusercontent.com/OJII3/dsh-plugins/main/index.json
 
 ## Development
 
-`bun install`, `bun run typecheck`, `bun run build:index`. GitHub Actions updates `index.json` on `main`; Actions dependencies are locked with `gh actions-lock`.
+`bun install`, `bun run typecheck`, `bun run test`, `bun run build:index`. GitHub Actions updates `index.json` on `main`; Actions dependencies are locked with `gh actions-lock`.
