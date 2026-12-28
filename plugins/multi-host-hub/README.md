@@ -9,18 +9,48 @@ Install from the [custom plugin index](https://raw.githubusercontent.com/OJII3/d
 ## Use
 
 1. Open **Multi-host hub** in the left sidebar and switch to the **Hosts** tab.
-2. For each host behind Cloudflare Access, open its Access application in the Cloudflare dashboard and enable **Managed OAuth** under Additional settings. Enable dynamic client registration and allow the hub's callback URL as a redirect URI:
-
-   ```text
-   https://<hub-origin>/api/multi-host-hub/oauth/callback
-   ```
-
-   For a hub opened at `https://dsh.example.com`, allow `https://dsh.example.com/api/multi-host-hub/oauth/callback`. A short access token lifetime (for example 5–15 minutes) with a longer grant session lets the hub refresh tokens silently.
+2. For each host behind Cloudflare Access, configure its Access application as described in [Cloudflare Access setup](#cloudflare-access-setup).
 3. Add a host with its display name, base URL, and the DSH launch token from the host's sign-in URL. Legacy records created with the older combined token field still load their DSH token; a stored Cloudflare Access service token pair is accepted and ignored.
 4. For a host that reports Cloudflare Access sign-in is required, select **Sign in with Cloudflare Access** on the Hosts tab. The browser opens the Access sign-in page; after sign-in, the hub stores the OAuth tokens in this host's credentials store and refreshes the access token automatically. The DSH token and OAuth tokens never return to the browser.
 5. On the **Sessions** tab, unread turn notifications from every host are listed first. Sessions are grouped by working directory; each project has a machine selector and an **Open** button that opens the latest session on the selected machine in a new browser tab. Session links use the target host's `#session=<id>` deep link, so the browser must be signed in to that host (DSH and Cloudflare Access, as configured there).
 
 The page refreshes its aggregate every 15 seconds while visible and offers a manual **Refresh** action. Notifications come from each remote host's `sessionStatus/follow` stream; a host whose stream is unavailable still contributes its session list and reports the notification failure.
+
+## Cloudflare Access setup
+
+The examples use the [`cf` CLI](https://github.com/cloudflare/cf) (Node.js 22.19.0 or later) and `jq`:
+
+```sh
+npm i -g cf
+cf auth login                                # or set CLOUDFLARE_API_TOKEN with Access: Apps Write
+export CLOUDFLARE_ACCOUNT_ID=<account-id>    # cf has no --account-id flag
+
+cf zero-trust access applications list --name '<application name>' --exact | jq -r '.[0].id'
+```
+
+`update` replaces the whole application, so build the body from the application itself:
+
+```sh
+APP_ID=<application-id>
+HUB_CALLBACK=https://dsh.example.com/api/multi-host-hub/oauth/callback
+
+cf zero-trust access applications get "$APP_ID" \
+  | jq --arg uri "$HUB_CALLBACK" '
+      del(.id, .aud, .created_at, .updated_at)
+      | .oauth_configuration = ((.oauth_configuration // {}) + {
+          enabled: true,
+          dynamic_client_registration: ((.oauth_configuration.dynamic_client_registration // {}) + {
+            enabled: true,
+            allowed_uris: (((.oauth_configuration.dynamic_client_registration.allowed_uris // []) + [$uri]) | unique)
+          }),
+          grant: ((.oauth_configuration.grant // {}) + { access_token_lifetime: "10m", session_duration: "336h" })
+        })' > access-app.json
+
+cf zero-trust access applications update "$APP_ID" --body:file access-app.json --dry-run
+cf zero-trust access applications update "$APP_ID" --body:file access-app.json
+```
+
+`--dry-run` does not validate the body, so check that the printed body still carries `name`, `domain`, and `type`. After the update, `cf zero-trust access applications get "$APP_ID" | jq '{type, domain, policies, oauth_configuration}'` shows the saved application.
 
 ## Requirements and limitations
 
