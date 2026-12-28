@@ -358,8 +358,8 @@ const CALLBACK_TEXT = {
     reasons: {
       'oauth-expired': 'The sign-in session expired. Start the sign-in again from the hub.',
       'oauth-denied': 'Cloudflare Access denied the sign-in.',
-      'oauth-unavailable': 'Managed OAuth is not available for this host.',
-      'oauth-registration-failed': 'Client registration failed. Allow the hub callback URL as a redirect URI in the host Access application.',
+      'oauth-unavailable': 'Managed OAuth is not available for this host. Enable it in the host Access application with the cf CLI (see the README).',
+      'oauth-registration-failed': 'Client registration failed. Allow the hub callback URL as a redirect URI in the host Access application with the cf CLI (see the README).',
       'oauth-token-failed': 'The authorization code could not be exchanged for a token.',
       'not-found': 'The host was removed before sign-in finished.',
     },
@@ -372,8 +372,8 @@ const CALLBACK_TEXT = {
     reasons: {
       'oauth-expired': 'サインインの有効期限が切れました。ハブからもう一度サインインしてください。',
       'oauth-denied': 'Cloudflare Access によりサインインが拒否されました。',
-      'oauth-unavailable': 'このホストでは Managed OAuth を利用できません。',
-      'oauth-registration-failed': 'クライアント登録に失敗しました。ホストの Access アプリでハブのコールバック URL をリダイレクト URI として許可してください。',
+      'oauth-unavailable': 'このホストでは Managed OAuth を利用できません。cf CLI でホストの Access アプリの Managed OAuth を有効にしてください（手順は README を参照）。',
+      'oauth-registration-failed': 'クライアント登録に失敗しました。cf CLI でホストの Access アプリのリダイレクト URI にハブのコールバック URL を追加してください（手順は README を参照）。',
       'oauth-token-failed': '認可コードをトークンに交換できませんでした。',
       'not-found': 'サインインの完了前にホストが削除されました。',
     },
@@ -386,8 +386,8 @@ const CALLBACK_TEXT = {
     reasons: {
       'oauth-expired': '登录会话已过期。请从多主机中心重新开始登录。',
       'oauth-denied': 'Cloudflare Access 拒绝了此次登录。',
-      'oauth-unavailable': '此主机无法使用 Managed OAuth。',
-      'oauth-registration-failed': '客户端注册失败。请在主机的 Access 应用中允许多主机中心的回调 URL 作为重定向 URI。',
+      'oauth-unavailable': '此主机无法使用 Managed OAuth。请用 cf CLI 在主机的 Access 应用中启用 Managed OAuth（步骤见 README）。',
+      'oauth-registration-failed': '客户端注册失败。请用 cf CLI 在主机的 Access 应用中允许多主机中心的回调 URL 作为重定向 URI（步骤见 README）。',
       'oauth-token-failed': '无法用授权码换取令牌。',
       'not-found': '登录完成前主机已被移除。',
     },
