@@ -5,6 +5,8 @@
   "workspaces": ["plugins/*"],
   "scripts": {
     "typecheck": "bun check",
+    "test": "bun test && bun run test:multi-host-hub",
+    "test:multi-host-hub": "bun plugins/multi-host-hub/tests/run.mjs",
     "build:index": "bun run scripts/build-index.ts"
   },
   "devDependencies": {
