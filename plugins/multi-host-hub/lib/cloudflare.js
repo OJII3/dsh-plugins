@@ -6,12 +6,11 @@
  */
 
 /**
- * OAuth client id of the relay-registered Cloudflare OAuth client. The
- * maintainer fills this in after registering the client; while it is empty the
- * setup actions report `cf-not-configured`. Override with
- * `MULTI_HOST_HUB_CF_CLIENT_ID`.
+ * OAuth client id of the public Cloudflare OAuth client registered for the
+ * relay page. Override with `MULTI_HOST_HUB_CF_CLIENT_ID`; an empty client id
+ * makes the setup actions report `cf-not-configured`.
  */
-export const CLOUDFLARE_OAUTH_CLIENT_ID = ''
+export const CLOUDFLARE_OAUTH_CLIENT_ID = 'cf82997eb1f93a1641fa2c6e81fbb031'
 
 /** Relay page that receives the Cloudflare OAuth redirect (exact registered redirect URI). */
 export const CLOUDFLARE_OAUTH_REDIRECT_URI = 'https://dsh-relay.ojii3.dev/'
@@ -26,7 +25,7 @@ export const CLOUDFLARE_OAUTH_TOKEN_URL = 'https://dash.cloudflare.com/oauth2/to
 export const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4'
 
 /** OAuth scopes requested for Access application setup. */
-export const CLOUDFLARE_OAUTH_SCOPES = 'access-app.read access-app.write account.read'
+export const CLOUDFLARE_OAUTH_SCOPES = 'access-app.read access-app.write account-settings.read'
 
 /** Reserved credential record id for the hub-wide Cloudflare OAuth tokens. */
 export const CLOUDFLARE_RECORD_ID = 'cloudflare'

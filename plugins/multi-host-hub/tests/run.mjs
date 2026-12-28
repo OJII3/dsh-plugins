@@ -795,7 +795,7 @@ await test('Cloudflare Access setup signs in, previews, applies Managed OAuth, a
     assert.equal(authorize.searchParams.get('response_type'), 'code')
     assert.equal(authorize.searchParams.get('client_id'), fakeCf.state.clientId)
     assert.equal(authorize.searchParams.get('redirect_uri'), relayUri)
-    assert.equal(authorize.searchParams.get('scope'), 'access-app.read access-app.write account.read')
+    assert.equal(authorize.searchParams.get('scope'), 'access-app.read access-app.write account-settings.read')
     assert.equal(authorize.searchParams.get('code_challenge_method'), 'S256')
     assert.match(authorize.searchParams.get('code_challenge') ?? '', /^[A-Za-z0-9]/)
     assert.ok((authorize.searchParams.get('state') ?? '').length > 10)
