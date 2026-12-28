@@ -1493,6 +1493,29 @@ await test('relay page posts the Cloudflare OAuth response to the opener', async
   assert.ok(relay.includes('lang="zh"'), 'the relay page carries a Chinese message')
   assert.ok(!/(?:src|href)=["']https?:/i.test(relay), 'relay page has no external resources')
   assert.ok(!/<link\b/i.test(relay), 'relay page loads no external stylesheets')
+
+  const { CLOUDFLARE_OAUTH_REDIRECT_URI } = await import(pathToFileURL(join(pkgDir, 'lib', 'cloudflare.js')).href)
+  const relayHost = new URL(CLOUDFLARE_OAUTH_REDIRECT_URI).host
+  const wrangler = readFileSync(join(pkgDir, 'relay', 'wrangler.toml'), 'utf8')
+  assert.ok(wrangler.includes(`pattern = "${relayHost}"`), 'the Worker custom domain matches the OAuth redirect URI host')
+  assert.ok(wrangler.includes('custom_domain = true'))
+  assert.ok(wrangler.includes('main = "worker.js"'))
+  assert.ok(wrangler.includes('directory = "."'))
+  assert.ok(wrangler.includes('workers_dev = false'))
+  assert.ok(wrangler.includes('preview_urls = false'))
+  const headers = readFileSync(join(pkgDir, 'relay', '_headers'), 'utf8')
+  assert.ok(headers.includes('Cache-Control: no-store'))
+  assert.ok(headers.includes('Content-Security-Policy:'))
+  assert.ok(headers.includes("default-src 'none'"))
+  assert.ok(headers.includes('Referrer-Policy: no-referrer'))
+  const ignore = readFileSync(join(pkgDir, 'relay', '.assetsignore'), 'utf8').split(/\r?\n/)
+  for (const name of ['wrangler.toml', 'worker.js', '.wrangler', '.assetsignore']) {
+    assert.ok(ignore.includes(name), `.assetsignore excludes ${name} from the uploaded assets`)
+  }
+  const worker = await import(pathToFileURL(join(pkgDir, 'relay', 'worker.js')).href)
+  const missing = worker.default.fetch(new Request('https://relay.example/missing'))
+  assert.equal(missing.status, 404, 'the Worker script returns 404 for paths without an asset')
+  assert.equal(missing.headers.get('cache-control'), 'no-store')
 })
 
 await test('Client bundle registers the sidebar entry and main page with complete locale dictionaries', async () => {
