@@ -5,6 +5,52 @@
   },
   "plugins": [
     {
+      "name": "@ojii3/dsh-plugin-multi-host-hub",
+      "title": {
+        "en": "Multi-host hub",
+        "ja": "マルチホストハブ",
+        "zh": "多主机中心"
+      },
+      "description": {
+        "en": "Adds a Multi-host hub entry to the left sidebar. On the Hosts tab, register DSH host URLs and DSH launch tokens; a host behind Cloudflare Access signs in from the Hosts tab with Cloudflare Access Managed OAuth, and the hub keeps and refreshes its OAuth tokens on this host. The hub reads each host's session list and unread turn notifications through that host's authenticated API. Sessions are grouped by project: choose a machine for a project, then open a session on that host in a new browser tab, where the target host's own browser sign-in applies. Stored tokens stay on this host. Each remote host must trust this host's authority, and each Access application must allow the hub's OAuth callback URL. Removing the plugin removes its sidebar entry and page.",
+        "ja": "左サイドバーに「マルチホストハブ」を追加します。[ホスト] タブで DSH ホストの URL と DSH 起動トークンを登録し、Cloudflare Access 配下のホストは同じ画面から Cloudflare Access の Managed OAuth でサインインします。ハブは OAuth トークンをこのホストに保存して更新します。各ホストの認証済み API からセッション一覧と未読のターン通知を取得し、セッションはプロジェクトごとにまとまります。プロジェクトのマシンを選んでそのホストのセッションを新しいブラウザタブで開けます。開く際は移行先ホストのブラウザサインインが適用されます。保存したトークンはこのホストから出ません。各リモートホストはこのホストの authority を信頼している必要があり、各 Access アプリケーションはハブの OAuth コールバック URL を許可している必要があります。プラグインを削除すると、サイドバーの項目とページが削除されます。",
+        "zh": "在左侧边栏添加“多主机中心”入口。在“主机”标签页注册 DSH 主机的 URL 和 DSH 启动令牌；位于 Cloudflare Access 之后的主机可从同一界面使用 Cloudflare Access Managed OAuth 登录，当前主机会保存并刷新其 OAuth 令牌。中心通过各主机经过认证的 API 读取会话列表和未读回合通知。会话按项目分组：为项目选择机器，然后在新浏览器标签页中打开该主机上的会话，打开时使用目标主机自身的浏览器登录状态。保存的令牌不会离开当前主机。每台远程主机必须信任当前主机的 authority，每个 Access 应用都必须允许中心的 OAuth 回调 URL。移除插件会删除其侧边栏入口和页面。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2Ij4KICA8cGF0aCBkPSJNMTggMTggOC42IDEwTTE4IDE4IDI3LjQgMTBNMTggMThWMjgiIHN0cm9rZT0iIzI0N2JiZiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTgiIHI9IjQuNiIgZmlsbD0iIzI0N2JiZiIvPgogIDxjaXJjbGUgY3g9IjgiIGN5PSI5LjQiIHI9IjMuMiIgZmlsbD0iIzdmYjJkYyIvPgogIDxjaXJjbGUgY3g9IjI4IiBjeT0iOS40IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI5IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KPC9zdmc+Cg==",
+      "author": "OJII3",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/multi-host-hub#readme",
+      "repository": {
+        "url": "https://github.com/OJII3/dsh-plugins",
+        "directory": "plugins/multi-host-hub"
+      },
+      "metadata": {
+        "keywords": [
+          "multi-host",
+          "hub",
+          "sessions",
+          "notifications",
+          "cloudflare-access",
+          "oauth",
+          "remote"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798439682,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "89ccd06b9859119f13b5369a0c1716be324635ac",
+            "path": "plugins/multi-host-hub"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
+          }
+        }
+      ]
+    },
+    {
       "name": "@ojii3/dsh-plugin-project-model-memory",
       "title": {
         "en": "Project model memory"
