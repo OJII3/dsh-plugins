@@ -68,19 +68,66 @@ window.__ModuleLoader__.load({
       'hosts.dshTokenPlaceholderNew': 'DSH launch token',
       'hosts.dshTokenPlaceholderKeep': 'Leave blank to keep the saved token',
       'hosts.dshTokenHelp': 'Paste the DSH launch token from the host sign-in URL.',
-      'hosts.oauth.help': 'For a host behind Cloudflare Access, enable Managed OAuth and allow {uri} as a redirect URI in its Access application with the cf CLI (see the README), then use Sign in.',
+      'hosts.oauth.help': 'For a host behind Cloudflare Access, use Cloudflare Access setup to enable Managed OAuth and allow {uri} as a redirect URI, then use Sign in.',
       'hosts.oauth.signIn': 'Sign in with Cloudflare Access',
       'hosts.oauth.reconnect': 'Re-authenticate',
       'hosts.oauth.connected': 'Cloudflare Access connected',
       'hosts.oauth.required': 'Cloudflare Access sign-in is required.',
-      'hosts.oauth.error.unavailable': 'Managed OAuth is not available for this host. Enable Managed OAuth and allow {uri} as a redirect URI in its Access application with the cf CLI (see the README).',
-      'hosts.oauth.error.registration': 'Cloudflare Access client registration failed. Allow {uri} as a redirect URI in the host Access application with the cf CLI (see the README).',
+      'hosts.oauth.error.unavailable': 'Managed OAuth is not available for this host. Use Cloudflare Access setup on the Hosts tab to enable it and allow {uri} as a redirect URI.',
+      'hosts.oauth.error.registration': 'Cloudflare Access client registration failed. Use Cloudflare Access setup on the Hosts tab to allow {uri} as a redirect URI.',
       'hosts.oauth.error.denied': 'Cloudflare Access denied the sign-in.',
       'hosts.oauth.error.expired': 'The sign-in session expired. Start sign-in again.',
       'hosts.oauth.error.token': 'Could not complete Cloudflare Access sign-in. Try again.',
       'hosts.oauth.error.popupBlocked': 'The browser blocked the sign-in window. Allow pop-ups for this site and try again.',
       'hosts.oauth.error.restart': 'The hub host has not loaded the sign-in route yet. Restart DSH web and try again.',
       'hosts.oauth.error.generic': 'Could not start Cloudflare Access sign-in.',
+      'hosts.cfSetup.open': 'Cloudflare Access setup',
+      'hosts.cfSetup.title': 'Cloudflare Access setup for {name}',
+      'hosts.cfSetup.close': 'Close',
+      'hosts.cfSetup.loading': 'Loading…',
+      'hosts.cfSetup.login.title': 'Log in with Cloudflare',
+      'hosts.cfSetup.login.body': "The hub needs a Cloudflare login to read and update this host's Access application. The login stays on this host.",
+      'hosts.cfSetup.login.button': 'Log in with Cloudflare',
+      'hosts.cfSetup.login.waiting': 'Waiting for the Cloudflare login window…',
+      'hosts.cfSetup.accounts.title': 'Choose a Cloudflare account',
+      'hosts.cfSetup.accounts.body': "Select the account that owns this host's Access application.",
+      'hosts.cfSetup.accounts.empty': 'This Cloudflare login cannot see any accounts. Check that the login has access to the account that owns the application.',
+      'hosts.cfSetup.apps.title': 'Choose the Access application',
+      'hosts.cfSetup.apps.body': 'Select the Access application that protects this host.',
+      'hosts.cfSetup.apps.matchesHost': 'Matches this host',
+      'hosts.cfSetup.apps.empty': 'No Access applications were found in this account.',
+      'hosts.cfSetup.preview.title': 'Review the changes',
+      'hosts.cfSetup.preview.app': 'Application',
+      'hosts.cfSetup.preview.managedOAuth': 'Managed OAuth',
+      'hosts.cfSetup.preview.dynamicRegistration': 'Dynamic client registration',
+      'hosts.cfSetup.preview.allowedUris': 'Allowed redirect URIs',
+      'hosts.cfSetup.preview.addedUris': 'Redirect URIs to add',
+      'hosts.cfSetup.preview.grant': 'Grant',
+      'hosts.cfSetup.preview.accessTokenLifetime': 'Access token lifetime',
+      'hosts.cfSetup.preview.sessionDuration': 'Session duration',
+      'hosts.cfSetup.preview.on': 'Enabled',
+      'hosts.cfSetup.preview.off': 'Disabled',
+      'hosts.cfSetup.preview.none': 'None',
+      'hosts.cfSetup.preview.change': '{before} → {after}',
+      'hosts.cfSetup.preview.hostMismatch': "This application's domain does not match this host. Check that you selected the application that protects it.",
+      'hosts.cfSetup.apply': 'Apply',
+      'hosts.cfSetup.applying': 'Applying…',
+      'hosts.cfSetup.done.title': 'Cloudflare Access setup complete',
+      'hosts.cfSetup.done.body': "Managed OAuth is enabled for this host's Access application. Sign in with Cloudflare Access to use it.",
+      'hosts.cfSetup.done.unverified': 'The change was saved, but the host did not confirm Managed OAuth yet. Sign-in may need a moment before it works.',
+      'hosts.cfSetup.done.signIn': 'Sign in with Cloudflare Access',
+      'hosts.cfSetup.error.notConfigured': 'This hub has no Cloudflare OAuth client configured. Ask the plugin maintainer to set the client id.',
+      'hosts.cfSetup.error.loginRequired': 'Log in with Cloudflare to continue.',
+      'hosts.cfSetup.error.denied': 'Cloudflare denied the login.',
+      'hosts.cfSetup.error.expired': 'The login session expired. Start the login again.',
+      'hosts.cfSetup.error.token': 'Could not complete the Cloudflare login. Try again.',
+      'hosts.cfSetup.error.api': 'The Cloudflare API request failed.',
+      'hosts.cfSetup.error.forbidden': 'Cloudflare refused this login for the request. Check that the login has Access application permissions for the account.',
+      'hosts.cfSetup.error.popupBlocked': 'The browser blocked the Cloudflare login window. Allow pop-ups for this site and try again.',
+      'hosts.cfSetup.error.storage': 'This hub could not store the Cloudflare login. Check the hub logs and try again.',
+      'hosts.cfSetup.error.notFound': 'This host is no longer configured. Close the dialog and reload the page.',
+      'hosts.cfSetup.error.request': 'The hub rejected the request. Close the dialog and try again.',
+      'hosts.cfSetup.error.generic': 'Cloudflare Access setup failed.',
       'hosts.formTitleAdd': 'Add host',
       'hosts.formTitleEdit': 'Edit host',
       'hosts.error.name': 'Enter a name of 80 characters or fewer.',
@@ -158,19 +205,66 @@ window.__ModuleLoader__.load({
       'hosts.dshTokenPlaceholderNew': 'DSH の起動トークン',
       'hosts.dshTokenPlaceholderKeep': '空欄のまま保存済みトークンを使用',
       'hosts.dshTokenHelp': 'ホストのサインイン URL にある DSH 起動トークンを貼り付けます。',
-      'hosts.oauth.help': 'Cloudflare Access 配下のホストでは、cf CLI で Access アプリの Managed OAuth を有効にし、リダイレクト URI に {uri} を追加してから「サインイン」を押してください（手順は README を参照）。',
+      'hosts.oauth.help': 'Cloudflare Access 配下のホストでは、Cloudflare Access セットアップで Managed OAuth を有効にしてリダイレクト URI に {uri} を追加してから「サインイン」を押してください。',
       'hosts.oauth.signIn': 'Cloudflare Access でサインイン',
       'hosts.oauth.reconnect': '再認証',
       'hosts.oauth.connected': 'Cloudflare Access 接続済み',
       'hosts.oauth.required': 'Cloudflare Access へのサインインが必要です。',
-      'hosts.oauth.error.unavailable': 'このホストでは Managed OAuth を利用できません。cf CLI で Access アプリの Managed OAuth を有効にし、リダイレクト URI に {uri} を追加してください（手順は README を参照）。',
-      'hosts.oauth.error.registration': 'Cloudflare Access のクライアント登録に失敗しました。cf CLI でホストの Access アプリのリダイレクト URI に {uri} を追加してください（手順は README を参照）。',
+      'hosts.oauth.error.unavailable': 'このホストでは Managed OAuth を利用できません。「ホスト」タブの Cloudflare Access セットアップで有効にし、リダイレクト URI に {uri} を追加してください。',
+      'hosts.oauth.error.registration': 'Cloudflare Access のクライアント登録に失敗しました。「ホスト」タブの Cloudflare Access セットアップでリダイレクト URI に {uri} を追加してください。',
       'hosts.oauth.error.denied': 'Cloudflare Access によりサインインが拒否されました。',
       'hosts.oauth.error.expired': 'サインインの有効期限が切れました。もう一度サインインしてください。',
       'hosts.oauth.error.token': 'Cloudflare Access のサインインを完了できませんでした。もう一度お試しください。',
       'hosts.oauth.error.popupBlocked': 'ブラウザーがサインイン ウィンドウをブロックしました。このサイトのポップアップを許可して再試行してください。',
       'hosts.oauth.error.restart': 'ハブのホスト側がまだサインイン操作に更新されていません。DSH web を再起動してからもう一度お試しください。',
       'hosts.oauth.error.generic': 'Cloudflare Access のサインインを開始できませんでした。',
+      'hosts.cfSetup.open': 'Cloudflare Access セットアップ',
+      'hosts.cfSetup.title': '{name} の Cloudflare Access セットアップ',
+      'hosts.cfSetup.close': '閉じる',
+      'hosts.cfSetup.loading': '読み込み中…',
+      'hosts.cfSetup.login.title': 'Cloudflare にログイン',
+      'hosts.cfSetup.login.body': 'このホストの Access アプリを読み取り、更新するには Cloudflare へのログインが必要です。ログインはこのホストに保存されます。',
+      'hosts.cfSetup.login.button': 'Cloudflare でログイン',
+      'hosts.cfSetup.login.waiting': 'Cloudflare のログイン ウィンドウを待っています…',
+      'hosts.cfSetup.accounts.title': 'Cloudflare アカウントを選択',
+      'hosts.cfSetup.accounts.body': 'このホストの Access アプリを所有するアカウントを選択してください。',
+      'hosts.cfSetup.accounts.empty': 'この Cloudflare ログインではアカウントが見つかりません。アプリを所有するアカウントへのアクセス権があるか確認してください。',
+      'hosts.cfSetup.apps.title': 'Access アプリを選択',
+      'hosts.cfSetup.apps.body': 'このホストを保護する Access アプリを選択してください。',
+      'hosts.cfSetup.apps.matchesHost': 'このホストと一致',
+      'hosts.cfSetup.apps.empty': 'このアカウントには Access アプリが見つかりませんでした。',
+      'hosts.cfSetup.preview.title': '変更内容を確認',
+      'hosts.cfSetup.preview.app': 'アプリケーション',
+      'hosts.cfSetup.preview.managedOAuth': 'Managed OAuth',
+      'hosts.cfSetup.preview.dynamicRegistration': '動的クライアント登録',
+      'hosts.cfSetup.preview.allowedUris': '許可済みリダイレクト URI',
+      'hosts.cfSetup.preview.addedUris': '追加するリダイレクト URI',
+      'hosts.cfSetup.preview.grant': 'グラント',
+      'hosts.cfSetup.preview.accessTokenLifetime': 'アクセス トークンの有効期間',
+      'hosts.cfSetup.preview.sessionDuration': 'セッション期間',
+      'hosts.cfSetup.preview.on': '有効',
+      'hosts.cfSetup.preview.off': '無効',
+      'hosts.cfSetup.preview.none': 'なし',
+      'hosts.cfSetup.preview.change': '{before} → {after}',
+      'hosts.cfSetup.preview.hostMismatch': 'このアプリのドメインはこのホストと一致しません。このホストを保護するアプリを選択したか確認してください。',
+      'hosts.cfSetup.apply': '適用',
+      'hosts.cfSetup.applying': '適用中…',
+      'hosts.cfSetup.done.title': 'Cloudflare Access セットアップ完了',
+      'hosts.cfSetup.done.body': 'このホストの Access アプリで Managed OAuth が有効になりました。Cloudflare Access でサインインして利用してください。',
+      'hosts.cfSetup.done.unverified': '変更は保存されましたが、ホストがまだ Managed OAuth を確認できていません。サインインできるまで少し時間がかかることがあります。',
+      'hosts.cfSetup.done.signIn': 'Cloudflare Access でサインイン',
+      'hosts.cfSetup.error.notConfigured': 'このハブには Cloudflare OAuth クライアントが設定されていません。プラグインの管理者にクライアント ID の設定を依頼してください。',
+      'hosts.cfSetup.error.loginRequired': '続行するには Cloudflare にログインしてください。',
+      'hosts.cfSetup.error.denied': 'Cloudflare によりログインが拒否されました。',
+      'hosts.cfSetup.error.expired': 'ログイン セッションの有効期限が切れました。もう一度ログインしてください。',
+      'hosts.cfSetup.error.token': 'Cloudflare のログインを完了できませんでした。もう一度お試しください。',
+      'hosts.cfSetup.error.api': 'Cloudflare API のリクエストに失敗しました。',
+      'hosts.cfSetup.error.forbidden': 'Cloudflare がこのログインのリクエストを拒否しました。ログインにアカウントの Access アプリ権限があるか確認してください。',
+      'hosts.cfSetup.error.popupBlocked': 'ブラウザーが Cloudflare のログイン ウィンドウをブロックしました。このサイトのポップアップを許可して再試行してください。',
+      'hosts.cfSetup.error.storage': 'このハブは Cloudflare ログインを保存できませんでした。ハブのログを確認して再試行してください。',
+      'hosts.cfSetup.error.notFound': 'このホストは設定されていません。ダイアログを閉じてページを再読み込みしてください。',
+      'hosts.cfSetup.error.request': 'ハブがリクエストを拒否しました。ダイアログを閉じて再試行してください。',
+      'hosts.cfSetup.error.generic': 'Cloudflare Access セットアップに失敗しました。',
       'hosts.formTitleAdd': 'ホストを追加',
       'hosts.formTitleEdit': 'ホストを編集',
       'hosts.error.name': '80 文字以内の名前を入力してください。',
@@ -248,19 +342,66 @@ window.__ModuleLoader__.load({
       'hosts.dshTokenPlaceholderNew': 'DSH 启动令牌',
       'hosts.dshTokenPlaceholderKeep': '留空以保留已保存的令牌',
       'hosts.dshTokenHelp': '粘贴主机登录 URL 中的 DSH 启动令牌。',
-      'hosts.oauth.help': '对于位于 Cloudflare Access 后的主机，请用 cf CLI 在其 Access 应用中启用 Managed OAuth 并允许重定向 URI {uri}，然后登录（步骤见 README）。',
+      'hosts.oauth.help': '对于位于 Cloudflare Access 后的主机，请使用 Cloudflare Access 设置启用 Managed OAuth 并允许重定向 URI {uri}，然后登录。',
       'hosts.oauth.signIn': '使用 Cloudflare Access 登录',
       'hosts.oauth.reconnect': '重新认证',
       'hosts.oauth.connected': 'Cloudflare Access 已连接',
       'hosts.oauth.required': '需要登录 Cloudflare Access。',
-      'hosts.oauth.error.unavailable': '此主机无法使用 Managed OAuth。请用 cf CLI 在其 Access 应用中启用 Managed OAuth 并允许重定向 URI {uri}（步骤见 README）。',
-      'hosts.oauth.error.registration': 'Cloudflare Access 客户端注册失败。请用 cf CLI 在主机的 Access 应用中允许重定向 URI {uri}（步骤见 README）。',
+      'hosts.oauth.error.unavailable': '此主机无法使用 Managed OAuth。请在“主机”标签页使用 Cloudflare Access 设置启用它，并允许重定向 URI {uri}。',
+      'hosts.oauth.error.registration': 'Cloudflare Access 客户端注册失败。请在“主机”标签页使用 Cloudflare Access 设置允许重定向 URI {uri}。',
       'hosts.oauth.error.denied': 'Cloudflare Access 拒绝了此次登录。',
       'hosts.oauth.error.expired': '登录会话已过期。请重新登录。',
       'hosts.oauth.error.token': '无法完成 Cloudflare Access 登录。请重试。',
       'hosts.oauth.error.popupBlocked': '浏览器阻止了登录窗口。请允许此站点弹出窗口后重试。',
       'hosts.oauth.error.restart': '当前主机的中心尚未加载登录路由。请重启 DSH web 后重试。',
       'hosts.oauth.error.generic': '无法开始 Cloudflare Access 登录。',
+      'hosts.cfSetup.open': 'Cloudflare Access 设置',
+      'hosts.cfSetup.title': '{name} 的 Cloudflare Access 设置',
+      'hosts.cfSetup.close': '关闭',
+      'hosts.cfSetup.loading': '正在加载…',
+      'hosts.cfSetup.login.title': '登录 Cloudflare',
+      'hosts.cfSetup.login.body': '中心需要登录 Cloudflare 才能读取并更新此主机的 Access 应用。登录信息保存在当前主机。',
+      'hosts.cfSetup.login.button': '使用 Cloudflare 登录',
+      'hosts.cfSetup.login.waiting': '正在等待 Cloudflare 登录窗口…',
+      'hosts.cfSetup.accounts.title': '选择 Cloudflare 账户',
+      'hosts.cfSetup.accounts.body': '选择拥有此主机 Access 应用的账户。',
+      'hosts.cfSetup.accounts.empty': '此 Cloudflare 登录看不到任何账户。请确认该登录有权访问拥有该应用的账户。',
+      'hosts.cfSetup.apps.title': '选择 Access 应用',
+      'hosts.cfSetup.apps.body': '选择保护此主机的 Access 应用。',
+      'hosts.cfSetup.apps.matchesHost': '与此主机匹配',
+      'hosts.cfSetup.apps.empty': '此账户中未找到 Access 应用。',
+      'hosts.cfSetup.preview.title': '查看更改',
+      'hosts.cfSetup.preview.app': '应用',
+      'hosts.cfSetup.preview.managedOAuth': 'Managed OAuth',
+      'hosts.cfSetup.preview.dynamicRegistration': '动态客户端注册',
+      'hosts.cfSetup.preview.allowedUris': '已允许的重定向 URI',
+      'hosts.cfSetup.preview.addedUris': '要添加的重定向 URI',
+      'hosts.cfSetup.preview.grant': '授权',
+      'hosts.cfSetup.preview.accessTokenLifetime': '访问令牌有效期',
+      'hosts.cfSetup.preview.sessionDuration': '会话时长',
+      'hosts.cfSetup.preview.on': '已启用',
+      'hosts.cfSetup.preview.off': '已禁用',
+      'hosts.cfSetup.preview.none': '无',
+      'hosts.cfSetup.preview.change': '{before} → {after}',
+      'hosts.cfSetup.preview.hostMismatch': '此应用的域名与此主机不匹配。请确认选择了保护该主机的应用。',
+      'hosts.cfSetup.apply': '应用',
+      'hosts.cfSetup.applying': '正在应用…',
+      'hosts.cfSetup.done.title': 'Cloudflare Access 设置完成',
+      'hosts.cfSetup.done.body': '此主机的 Access 应用已启用 Managed OAuth。请使用 Cloudflare Access 登录。',
+      'hosts.cfSetup.done.unverified': '更改已保存，但主机尚未确认 Managed OAuth。登录可能需要稍等片刻才能生效。',
+      'hosts.cfSetup.done.signIn': '使用 Cloudflare Access 登录',
+      'hosts.cfSetup.error.notConfigured': '此中心未配置 Cloudflare OAuth 客户端。请让插件维护者设置客户端 ID。',
+      'hosts.cfSetup.error.loginRequired': '请先登录 Cloudflare 以继续。',
+      'hosts.cfSetup.error.denied': 'Cloudflare 拒绝了此次登录。',
+      'hosts.cfSetup.error.expired': '登录会话已过期。请重新登录。',
+      'hosts.cfSetup.error.token': '无法完成 Cloudflare 登录。请重试。',
+      'hosts.cfSetup.error.api': 'Cloudflare API 请求失败。',
+      'hosts.cfSetup.error.forbidden': 'Cloudflare 拒绝了此次登录的请求。请确认该登录拥有该账户的 Access 应用权限。',
+      'hosts.cfSetup.error.popupBlocked': '浏览器阻止了 Cloudflare 登录窗口。请允许此站点弹出窗口后重试。',
+      'hosts.cfSetup.error.storage': '当前中心无法保存 Cloudflare 登录。请检查中心日志后重试。',
+      'hosts.cfSetup.error.notFound': '此主机已不再配置。请关闭对话框并重新加载页面。',
+      'hosts.cfSetup.error.request': '中心拒绝了该请求。请关闭对话框后重试。',
+      'hosts.cfSetup.error.generic': 'Cloudflare Access 设置失败。',
       'hosts.formTitleAdd': '添加主机',
       'hosts.formTitleEdit': '编辑主机',
       'hosts.error.name': '请输入不超过 80 个字符的名称。',
@@ -885,6 +1026,129 @@ html[data-platform='darwin'] .mhh-heading {
   font-size: 12px;
   line-height: 18px;
 }
+.mhh-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
+}
+.mhh-modal {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(520px, 100%);
+  max-height: min(80vh, 640px);
+  overflow: auto;
+  padding: 18px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+}
+.mhh-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mhh-modal-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+}
+.mhh-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.mhh-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.mhh-cf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mhh-cf-item {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+.mhh-cf-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.mhh-cf-item:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .mhh-cf-item:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.mhh-cf-item-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.mhh-cf-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.mhh-cf-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.mhh-cf-detail-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mhh-cf-detail-label {
+  color: var(--dsw-alias-label-secondary);
+}
+.mhh-cf-uris {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
 .mhh-section-head {
   display: flex;
   flex-wrap: wrap;
@@ -1039,6 +1303,29 @@ html[data-platform='darwin'] .mhh-heading {
     function oauthErrorText(code, detail, redirectUri, t) {
       const key = typeof code === 'string' && OAUTH_ERROR_KEYS[code] !== undefined ? OAUTH_ERROR_KEYS[code] : 'hosts.oauth.error.generic'
       const base = t(key, { uri: redirectUri })
+      const extra = typeof detail === 'string' ? detail.trim() : ''
+      return extra === '' ? base : `${base} (${extra})`
+    }
+
+    const CF_SETUP_ERROR_KEYS = {
+      'cf-not-configured': 'hosts.cfSetup.error.notConfigured',
+      'cf-login-required': 'hosts.cfSetup.error.loginRequired',
+      'cf-denied': 'hosts.cfSetup.error.denied',
+      'cf-expired': 'hosts.cfSetup.error.expired',
+      'cf-token-failed': 'hosts.cfSetup.error.token',
+      'cf-api-failed': 'hosts.cfSetup.error.api',
+      'cf-forbidden': 'hosts.cfSetup.error.forbidden',
+      'popup-blocked': 'hosts.cfSetup.error.popupBlocked',
+      'not-found': 'hosts.cfSetup.error.notFound',
+      storage: 'hosts.cfSetup.error.storage',
+      'invalid-id': 'hosts.cfSetup.error.request',
+      'invalid-origin': 'hosts.cfSetup.error.request',
+      'bad-request': 'hosts.cfSetup.error.request',
+    }
+
+    function cfSetupErrorText(code, detail, t) {
+      const key = typeof code === 'string' && CF_SETUP_ERROR_KEYS[code] !== undefined ? CF_SETUP_ERROR_KEYS[code] : 'hosts.cfSetup.error.generic'
+      const base = t(key)
       const extra = typeof detail === 'string' ? detail.trim() : ''
       return extra === '' ? base : `${base} (${extra})`
     }
@@ -1390,6 +1677,503 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
+    function CfSetupDialog(props) {
+      const { t, host, onClose, onSignIn } = props
+      const origin = typeof window !== 'undefined' && window.location ? window.location.origin : ''
+      const [view, setView] = useState('loading')
+      const [accounts, setAccounts] = useState([])
+      const [accountId, setAccountId] = useState(null)
+      const [apps, setApps] = useState(null)
+      const [appId, setAppId] = useState(null)
+      const [preview, setPreview] = useState(null)
+      const [applied, setApplied] = useState(null)
+      const [error, setError] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const [loginFlow, setLoginFlow] = useState(null)
+      const popupRef = useRef(null)
+      const loginRef = useRef(null)
+      const aliveRef = useRef(true)
+      const dialogRef = useRef(null)
+      const closeRef = useRef(null)
+
+      const post = useCallback(async (body) => {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null
+        const timer = controller === null ? null : setTimeout(() => { controller.abort() }, 30000)
+        try {
+          const result = await requestJson('/hosts', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+            ...(controller === null ? {} : { signal: controller.signal }),
+          })
+          const data = isObject(result.data) ? result.data : null
+          if (result.ok && data !== null && data.ok === true) return { ok: true, data }
+          const failure = data !== null && isObject(data.error) ? data.error : {}
+          return {
+            ok: false,
+            code: typeof failure.code === 'string' ? failure.code : '',
+            detail: typeof failure.detail === 'string' ? failure.detail : '',
+          }
+        } catch {
+          return { ok: false, code: '', detail: '' }
+        } finally {
+          if (timer !== null) clearTimeout(timer)
+        }
+      }, [])
+
+      async function loadAccounts() {
+        if (!aliveRef.current) return
+        setBusy(true)
+        setError(null)
+        setView('loading')
+        const result = await post({ action: 'cf-setup-accounts' })
+        if (!aliveRef.current) return
+        setBusy(false)
+        if (!result.ok) {
+          if (result.code === 'cf-login-required') {
+            setView('login')
+            return
+          }
+          setError({ code: result.code, detail: result.detail })
+          return
+        }
+        const list = Array.isArray(result.data.accounts)
+          ? result.data.accounts.filter(account => isObject(account) && typeof account.id === 'string')
+          : []
+        setAccounts(list)
+        if (list.length === 1) {
+          void selectAccount(list[0].id)
+          return
+        }
+        setView('accounts')
+      }
+
+      async function selectAccount(id) {
+        if (!aliveRef.current) return
+        setAccountId(id)
+        setApps(null)
+        setAppId(null)
+        setPreview(null)
+        setError(null)
+        setView('apps')
+        setBusy(true)
+        const result = await post({ action: 'cf-setup-apps', hostId: host.id, accountId: id })
+        if (!aliveRef.current) return
+        setBusy(false)
+        if (!result.ok) {
+          if (result.code === 'cf-login-required') {
+            setView('login')
+            return
+          }
+          setError({ code: result.code, detail: result.detail })
+          return
+        }
+        const list = Array.isArray(result.data.apps)
+          ? result.data.apps.filter(app => isObject(app) && typeof app.id === 'string')
+          : []
+        setApps(list)
+        const matching = list.filter(app => app.matchesHost === true)
+        if (matching.length === 1) void selectApp(matching[0].id, id)
+      }
+
+      async function selectApp(id, account) {
+        if (!aliveRef.current) return
+        setAppId(id)
+        setPreview(null)
+        setError(null)
+        setView('preview')
+        setBusy(true)
+        const result = await post({ action: 'cf-setup-preview', hostId: host.id, accountId: account, appId: id, origin })
+        if (!aliveRef.current) return
+        setBusy(false)
+        if (!result.ok) {
+          if (result.code === 'cf-login-required') {
+            setView('login')
+            return
+          }
+          setError({ code: result.code, detail: result.detail })
+          return
+        }
+        if (!isObject(result.data.preview)) {
+          setError({ code: '', detail: '' })
+          return
+        }
+        setPreview(result.data.preview)
+      }
+
+      async function applySetup() {
+        if (accountId === null || appId === null) return
+        setError(null)
+        setBusy(true)
+        const result = await post({ action: 'cf-setup-apply', hostId: host.id, accountId, appId, origin })
+        if (!aliveRef.current) return
+        setBusy(false)
+        if (!result.ok) {
+          if (result.code === 'cf-login-required') {
+            setView('login')
+            return
+          }
+          setError({ code: result.code, detail: result.detail })
+          return
+        }
+        setApplied({ verified: result.data.verified === true })
+        setView('done')
+      }
+
+      async function completeLogin(data) {
+        setBusy(true)
+        setError(null)
+        const result = await post({
+          action: 'cf-login-complete',
+          state: typeof data.state === 'string' ? data.state : '',
+          code: typeof data.code === 'string' ? data.code : '',
+          error: typeof data.error === 'string' ? data.error : '',
+          error_description: typeof data.error_description === 'string' ? data.error_description : '',
+        })
+        if (!aliveRef.current) return
+        if (!result.ok) {
+          setBusy(false)
+          setError({ code: result.code, detail: result.detail })
+          setView('login')
+          return
+        }
+        try {
+          if (popupRef.current !== null) popupRef.current.close()
+        } catch {
+          // The relay page already closed the popup.
+        }
+        popupRef.current = null
+        await loadAccounts()
+      }
+
+      async function startLogin() {
+        if (busy) return
+        setError(null)
+        if (typeof window === 'undefined' || typeof window.open !== 'function') return
+        setBusy(true)
+        const popup = window.open('about:blank', 'multi-host-hub-cf-login', 'popup,width=560,height=720')
+        if (popup === null || popup === undefined) {
+          setBusy(false)
+          setError({ code: 'popup-blocked', detail: '' })
+          return
+        }
+        popupRef.current = popup
+        const result = await post({ action: 'cf-login-start', id: host.id })
+        if (!aliveRef.current) return
+        if (!result.ok || typeof result.data.authorizeUrl !== 'string' || typeof result.data.redirectUri !== 'string') {
+          try { popup.close() } catch { /* popup already closed */ }
+          popupRef.current = null
+          setBusy(false)
+          if (!result.ok) setError({ code: result.code, detail: result.detail })
+          else setError({ code: '', detail: '' })
+          return
+        }
+        let relayOrigin = ''
+        let state = ''
+        try { relayOrigin = new URL(result.data.redirectUri).origin } catch { relayOrigin = '' }
+        try { state = new URL(result.data.authorizeUrl).searchParams.get('state') ?? '' } catch { state = '' }
+        loginRef.current = { state, relayOrigin }
+        setLoginFlow({ state, relayOrigin })
+        setBusy(false)
+        try { popup.location.href = result.data.authorizeUrl } catch { /* the user can close the blank window */ }
+      }
+
+      useEffect(() => {
+        aliveRef.current = true
+        void loadAccounts()
+        return () => { aliveRef.current = false }
+      }, [])
+
+      useEffect(() => {
+        const previous = typeof document !== 'undefined' ? document.activeElement : null
+        const closeButton = closeRef.current
+        if (closeButton !== null && closeButton !== undefined && typeof closeButton.focus === 'function') closeButton.focus()
+        return () => {
+          if (previous !== null && previous !== undefined && typeof previous.focus === 'function') previous.focus()
+        }
+      }, [])
+
+      useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            if (typeof event.preventDefault === 'function') event.preventDefault()
+            onClose()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const container = dialogRef.current
+          if (container === null || container === undefined || typeof container.querySelectorAll !== 'function') return
+          const focusable = [...container.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+            .filter(node => node.disabled !== true)
+          if (focusable.length === 0) return
+          const first = focusable[0]
+          const last = focusable[focusable.length - 1]
+          const active = typeof document !== 'undefined' ? document.activeElement : null
+          if (event.shiftKey === true && active === first) {
+            if (typeof event.preventDefault === 'function') event.preventDefault()
+            last.focus()
+            return
+          }
+          if (event.shiftKey !== true && active === last) {
+            if (typeof event.preventDefault === 'function') event.preventDefault()
+            first.focus()
+          }
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => { window.removeEventListener('keydown', onKeyDown) }
+      }, [onClose])
+
+      useEffect(() => () => {
+        const popup = popupRef.current
+        popupRef.current = null
+        loginRef.current = null
+        if (popup !== null && popup !== undefined) {
+          try { popup.close() } catch { /* popup already closed */ }
+        }
+      }, [])
+
+      useEffect(() => {
+        if (loginFlow === null || typeof window === 'undefined') return undefined
+        const onMessage = (event) => {
+          if (event.origin !== loginFlow.relayOrigin) return
+          if (event.source === null || event.source !== popupRef.current) return
+          const data = event.data
+          if (!isObject(data) || data.type !== 'multi-host-hub:cf-oauth') return
+          const flow = loginRef.current
+          if (flow === null) return
+          if (typeof data.state !== 'string' || flow.state === '' || data.state !== flow.state) return
+          loginRef.current = null
+          setLoginFlow(null)
+          void completeLogin(data)
+        }
+        window.addEventListener('message', onMessage)
+        return () => { window.removeEventListener('message', onMessage) }
+      }, [loginFlow])
+
+      useEffect(() => {
+        if (loginFlow === null) return undefined
+        let cancelled = false
+        let closing = false
+        const timer = setInterval(() => {
+          if (cancelled || closing) return
+          const popup = popupRef.current
+          if (popup === null || popup.closed !== true) return
+          closing = true
+          setTimeout(() => {
+            if (cancelled || loginRef.current === null) return
+            loginRef.current = null
+            popupRef.current = null
+            setLoginFlow(null)
+            setBusy(false)
+          }, 600)
+        }, 300)
+        const timeout = setTimeout(() => {
+          if (cancelled) return
+          loginRef.current = null
+          popupRef.current = null
+          setLoginFlow(null)
+          setBusy(false)
+        }, 600000)
+        return () => {
+          cancelled = true
+          clearInterval(timer)
+          clearTimeout(timeout)
+        }
+      }, [loginFlow])
+
+      const errorNode = error !== null
+        ? h('p', { className: 'mhh-form-error', role: 'alert' }, cfSetupErrorText(error.code, error.detail, t))
+        : null
+
+      const body = (() => {
+        if (view === 'login') {
+          return [
+            errorNode,
+            h('h3', { className: 'mhh-modal-title' }, t('hosts.cfSetup.login.title')),
+            h('p', { className: 'mhh-help' }, t('hosts.cfSetup.login.body')),
+            h('div', { className: 'mhh-modal-actions' },
+              h('button', {
+                type: 'button',
+                className: 'mhh-btn mhh-btn-primary',
+                disabled: busy || loginFlow !== null,
+                onClick: () => { void startLogin() },
+              }, t('hosts.cfSetup.login.button')),
+            ),
+            loginFlow !== null ? h('p', { className: 'mhh-help' }, t('hosts.cfSetup.login.waiting')) : null,
+          ]
+        }
+        if (view === 'accounts') {
+          return [
+            errorNode,
+            h('h3', { className: 'mhh-modal-title' }, t('hosts.cfSetup.accounts.title')),
+            h('p', { className: 'mhh-help' }, t('hosts.cfSetup.accounts.body')),
+            accounts.length === 0
+              ? h('p', { className: 'mhh-help' }, t('hosts.cfSetup.accounts.empty'))
+              : h('ul', { className: 'mhh-cf-list' }, accounts.map(account =>
+                h('li', { key: account.id },
+                  h('button', {
+                    type: 'button',
+                    className: 'mhh-cf-item',
+                    disabled: busy,
+                    onClick: () => { void selectAccount(account.id) },
+                  },
+                    h('span', { className: 'mhh-cf-item-name' }, account.name),
+                    h('span', { className: 'mhh-cf-item-meta' }, account.id),
+                  ),
+                ),
+              )),
+          ]
+        }
+        if (view === 'apps') {
+          return [
+            errorNode,
+            h('h3', { className: 'mhh-modal-title' }, t('hosts.cfSetup.apps.title')),
+            h('p', { className: 'mhh-help' }, t('hosts.cfSetup.apps.body')),
+            apps === null
+              ? (error !== null ? null : h('p', { className: 'mhh-loading', role: 'status' }, t('hosts.cfSetup.loading')))
+              : apps.length === 0
+                ? h('p', { className: 'mhh-help' }, t('hosts.cfSetup.apps.empty'))
+                : h('ul', { className: 'mhh-cf-list' }, apps.map(app =>
+                  h('li', { key: app.id },
+                    h('button', {
+                      type: 'button',
+                      className: 'mhh-cf-item',
+                      disabled: busy,
+                      onClick: () => { void selectApp(app.id, accountId) },
+                    },
+                      h('span', { className: 'mhh-cf-item-name' }, app.name !== '' ? app.name : app.id),
+                      h('span', { className: 'mhh-cf-item-meta' },
+                        app.domain,
+                        app.matchesHost === true
+                          ? h('span', { className: 'mhh-badge mhh-badge-success' }, t('hosts.cfSetup.apps.matchesHost'))
+                          : null,
+                      ),
+                    ),
+                  ),
+                )),
+          ]
+        }
+        if (view === 'preview') {
+          if (preview === null) {
+            return error !== null ? [errorNode] : [h('p', { className: 'mhh-loading', role: 'status' }, t('hosts.cfSetup.loading'))]
+          }
+          const onOff = (value) => value === true ? t('hosts.cfSetup.preview.on') : t('hosts.cfSetup.preview.off')
+          const change = (before, after) => t('hosts.cfSetup.preview.change', { before, after })
+          const grantBefore = isObject(preview.grantBefore) ? preview.grantBefore : {}
+          const grantAfter = isObject(preview.grantAfter) ? preview.grantAfter : {}
+          const added = Array.isArray(preview.addedUris) ? preview.addedUris : []
+          const allowedAfter = Array.isArray(preview.allowedUrisAfter) ? preview.allowedUrisAfter : []
+          const previewApp = isObject(preview.app) ? preview.app : {}
+          return [
+            errorNode,
+            h('h3', { className: 'mhh-modal-title' }, t('hosts.cfSetup.preview.title')),
+            preview.matchesHost === false
+              ? h('p', { className: 'mhh-form-error', role: 'alert' }, t('hosts.cfSetup.preview.hostMismatch'))
+              : null,
+            h('div', { className: 'mhh-cf-detail' },
+              h('div', { className: 'mhh-cf-detail-row' },
+                h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.app')),
+                h('span', null, `${previewApp.name ?? ''} (${previewApp.domain ?? ''})`),
+              ),
+              h('div', { className: 'mhh-cf-detail-row' },
+                h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.managedOAuth')),
+                h('span', null, change(onOff(preview.enabledBefore), onOff(preview.enabledAfter))),
+              ),
+              h('div', { className: 'mhh-cf-detail-row' },
+                h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.dynamicRegistration')),
+                h('span', null, change(onOff(preview.dynamicRegistrationBefore), onOff(preview.dynamicRegistrationAfter))),
+              ),
+              h('div', { className: 'mhh-cf-detail-row' },
+                h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.addedUris')),
+                added.length === 0
+                  ? h('span', null, t('hosts.cfSetup.preview.none'))
+                  : h('ul', { className: 'mhh-cf-uris' }, added.map(uri => h('li', { key: uri }, uri))),
+              ),
+              h('div', { className: 'mhh-cf-detail-row' },
+                h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.allowedUris')),
+                h('ul', { className: 'mhh-cf-uris' }, allowedAfter.map(uri => h('li', { key: uri }, uri))),
+              ),
+              h('div', { className: 'mhh-cf-detail-row' },
+                h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.grant')),
+              ),
+              h('div', { className: 'mhh-cf-detail-row' },
+                h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.accessTokenLifetime')),
+                h('span', null, change(
+                  String(grantBefore.access_token_lifetime ?? ''),
+                  String(grantAfter.access_token_lifetime ?? ''),
+                )),
+              ),
+              h('div', { className: 'mhh-cf-detail-row' },
+                h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.sessionDuration')),
+                h('span', null, change(
+                  String(grantBefore.session_duration ?? ''),
+                  String(grantAfter.session_duration ?? ''),
+                )),
+              ),
+            ),
+            h('div', { className: 'mhh-modal-actions' },
+              h('button', {
+                type: 'button',
+                className: 'mhh-btn mhh-btn-primary',
+                disabled: busy,
+                onClick: () => { void applySetup() },
+              }, busy ? t('hosts.cfSetup.applying') : t('hosts.cfSetup.apply')),
+            ),
+          ]
+        }
+        if (view === 'done') {
+          return [
+            errorNode,
+            h('h3', { className: 'mhh-modal-title' }, t('hosts.cfSetup.done.title')),
+            h('p', { className: 'mhh-help' }, t('hosts.cfSetup.done.body')),
+            applied !== null && applied.verified !== true
+              ? h('p', { className: 'mhh-form-error', role: 'alert' }, t('hosts.cfSetup.done.unverified'))
+              : null,
+            h('div', { className: 'mhh-modal-actions' },
+              h('button', {
+                type: 'button',
+                className: 'mhh-btn mhh-btn-primary',
+                onClick: onSignIn,
+              }, t('hosts.cfSetup.done.signIn')),
+            ),
+          ]
+        }
+        return error !== null
+          ? [errorNode]
+          : [h('p', { className: 'mhh-loading', role: 'status' }, t('hosts.cfSetup.loading'))]
+      })()
+
+      let retry = null
+      if (error !== null) {
+        if (view === 'loading') retry = () => { void loadAccounts() }
+        else if (view === 'apps' && accountId !== null) retry = () => { void selectAccount(accountId) }
+        else if (view === 'preview' && accountId !== null && appId !== null) retry = () => { void selectApp(appId, accountId) }
+      }
+
+      return h('div', { className: 'mhh-modal-backdrop' },
+        h('div', {
+          ref: dialogRef,
+          className: 'mhh-modal',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('hosts.cfSetup.title', { name: host.name }),
+        },
+          h('div', { className: 'mhh-modal-head' },
+            h('h2', { className: 'mhh-modal-title' }, t('hosts.cfSetup.title', { name: host.name })),
+            h('button', { ref: closeRef, type: 'button', className: 'mhh-btn mhh-btn-small', onClick: onClose }, t('hosts.cfSetup.close')),
+          ),
+          h('div', { className: 'mhh-modal-body' }, ...body),
+          h('div', { className: 'mhh-modal-actions' },
+            retry !== null
+              ? h('button', { type: 'button', className: 'mhh-btn', disabled: busy, onClick: retry }, t('retry'))
+              : null,
+            h('button', { type: 'button', className: 'mhh-btn', onClick: onClose }, t('hosts.cfSetup.close')),
+          ),
+        ),
+      )
+    }
+
     function HostsTab(props) {
       const { t, hosts, hostStatus, loaded, loading, onChanged } = props
       const [editing, setEditing] = useState(null)
@@ -1398,6 +2182,7 @@ html[data-platform='darwin'] .mhh-heading {
       const [errorKey, setErrorKey] = useState(null)
       const [oauthError, setOauthError] = useState(null)
       const [pendingFlow, setPendingFlow] = useState(null)
+      const [setupHost, setSetupHost] = useState(null)
       const popupRef = useRef(null)
       const redirectUri = typeof window !== 'undefined' && window.location ? `${window.location.origin}/api/multi-host-hub/oauth/callback` : ''
       useEffect(() => {
@@ -1405,6 +2190,11 @@ html[data-platform='darwin'] .mhh-heading {
           setEditing(null)
         }
       }, [hosts, editing])
+      useEffect(() => {
+        if (setupHost !== null && !hosts.some(host => host.id === setupHost.id)) {
+          setSetupHost(null)
+        }
+      }, [hosts, setupHost])
       useEffect(() => {
         if (typeof window === 'undefined') return undefined
         const onMessage = (event) => {
@@ -1600,19 +2390,19 @@ html[data-platform='darwin'] .mhh-heading {
                       )
                       : null,
                   ),
-                  (accessRequired || oauth.connected === true)
-                    ? h('div', { className: 'mhh-host-access' },
-                      oauth.connected === true
+                  h('div', { className: 'mhh-host-access' },
+                    oauth.connected === true
+                      ? h(React.Fragment, null,
+                        h('span', { className: 'mhh-badge mhh-badge-success' }, t('hosts.oauth.connected')),
+                        h('button', {
+                          type: 'button',
+                          className: 'mhh-btn mhh-btn-small',
+                          disabled: busy,
+                          onClick: () => { void signIn(host) },
+                        }, t('hosts.oauth.reconnect')),
+                      )
+                      : accessRequired
                         ? h(React.Fragment, null,
-                          h('span', { className: 'mhh-badge mhh-badge-success' }, t('hosts.oauth.connected')),
-                          h('button', {
-                            type: 'button',
-                            className: 'mhh-btn mhh-btn-small',
-                            disabled: busy,
-                            onClick: () => { void signIn(host) },
-                          }, t('hosts.oauth.reconnect')),
-                        )
-                        : h(React.Fragment, null,
                           h('span', { className: 'mhh-host-access-text' }, t('hosts.oauth.required')),
                           h('button', {
                             type: 'button',
@@ -1620,9 +2410,15 @@ html[data-platform='darwin'] .mhh-heading {
                             disabled: busy,
                             onClick: () => { void signIn(host) },
                           }, t('hosts.oauth.signIn')),
-                        ),
-                    )
-                    : null,
+                        )
+                        : null,
+                    h('button', {
+                      type: 'button',
+                      className: 'mhh-btn mhh-btn-small',
+                      disabled: busy,
+                      onClick: () => { setSetupHost(host); setConfirming(null); setErrorKey(null) },
+                    }, t('hosts.cfSetup.open')),
+                  ),
                   isConfirming
                     ? h('div', { className: 'mhh-confirm' },
                       h('span', null, t('hosts.removeWarning', { name: host.name })),
@@ -1643,6 +2439,19 @@ html[data-platform='darwin'] .mhh-heading {
                 )
               }),
             ),
+        setupHost !== null
+          ? h(CfSetupDialog, {
+            key: setupHost.id,
+            t,
+            host: setupHost,
+            onClose: () => { setSetupHost(null) },
+            onSignIn: () => {
+              const current = hosts.find(entry => entry.id === setupHost.id) ?? setupHost
+              setSetupHost(null)
+              void signIn(current)
+            },
+          })
+          : null,
       )
     }
 

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { startFakeCloudflare } from './fake-cloudflare.mjs'
 import { startFakeDsh } from './fake-dsh.mjs'
 import { startFakeOAuth } from './fake-oauth.mjs'
 
@@ -146,13 +147,52 @@ async function getHosts(routes) {
   return { status: response.status, data: await response.json() }
 }
 
-async function postHosts(routes, body) {
+async function postHosts(routes, body, headers = {}) {
   const response = await request(routes, '/api/multi-host-hub/hosts', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
   })
   return { status: response.status, data: await response.json() }
+}
+
+/** Post one Cloudflare setup action with a matching Origin header, as a browser does. */
+async function postCf(routes, body) {
+  return postHosts(routes, body, typeof body.origin === 'string' ? { origin: body.origin } : {})
+}
+
+const CF_ENV_KEYS = [
+  'MULTI_HOST_HUB_CF_CLIENT_ID',
+  'MULTI_HOST_HUB_CF_REDIRECT_URI',
+  'MULTI_HOST_HUB_CF_AUTHORIZE_URL',
+  'MULTI_HOST_HUB_CF_TOKEN_URL',
+  'MULTI_HOST_HUB_CF_API_BASE',
+]
+
+function setCfEnv(values) {
+  const saved = {}
+  for (const key of CF_ENV_KEYS) {
+    saved[key] = process.env[key]
+    if (values[key] === undefined) delete process.env[key]
+    else process.env[key] = values[key]
+  }
+  return () => {
+    for (const key of CF_ENV_KEYS) {
+      if (saved[key] === undefined) delete process.env[key]
+      else process.env[key] = saved[key]
+    }
+  }
+}
+
+function cfEnvFor(fake, overrides = {}) {
+  return {
+    MULTI_HOST_HUB_CF_CLIENT_ID: fake.state.clientId,
+    MULTI_HOST_HUB_CF_REDIRECT_URI: fake.state.redirectUri,
+    MULTI_HOST_HUB_CF_AUTHORIZE_URL: `${fake.url}/oauth2/auth`,
+    MULTI_HOST_HUB_CF_TOKEN_URL: `${fake.url}/oauth2/token`,
+    MULTI_HOST_HUB_CF_API_BASE: `${fake.url}/client/v4`,
+    ...overrides,
+  }
 }
 
 async function getAggregate(routes) {
@@ -653,6 +693,808 @@ await test('OAuth sign-in reports registration failures when the hub callback UR
   await oauth.close()
 })
 
+await test('Cloudflare Access setup signs in, previews, applies Managed OAuth, and hides its tokens', async () => {
+  const oauth = await startFakeOAuth()
+  const dsh = await startFakeDsh({
+    token: 'tokCF',
+    oauth: { url: oauth.url, verify: token => oauth.isAccessTokenValid(token) },
+    sessions: [],
+  })
+  const plainDsh = await startFakeDsh({ token: 'tokPlain', sessions: [] })
+  const accountId = 'a'.repeat(32)
+  const appId = 'f174e90a-fafe-4643-bbbc-4a0ed4fc8415'
+  const otherAppId = '6f2c1e1a-9c4b-4a53-8a0e-0b6b3d5c7a11'
+  const legacyAppId = 'd'.repeat(32)
+  const relayUri = 'https://relay.example/'
+  const fakeCf = await startFakeCloudflare({
+    redirectUri: relayUri,
+    accounts: [{ id: accountId, name: 'Acme' }],
+  })
+  const policy = {
+    id: 'policy-1',
+    name: 'Allow team',
+    decision: 'allow',
+    include: [{ everyone: {} }],
+    created_at: '2025-01-01T00:00:00Z',
+    updated_at: '2025-01-02T00:00:00Z',
+  }
+  const existingUri = 'https://existing.example/api/multi-host-hub/oauth/callback'
+  fakeCf.addApp(accountId, {
+    id: appId,
+    aud: 'aud-value',
+    name: 'DSH host',
+    domain: dsh.url,
+    type: 'self_hosted',
+    created_at: '2025-01-01T00:00:00Z',
+    updated_at: '2025-01-01T00:00:00Z',
+    policies: [policy],
+    session_duration: '24h',
+    oauth_configuration: {
+      enabled: false,
+      dynamic_client_registration: { enabled: false, allowed_uris: [existingUri] },
+      grant: { access_token_lifetime: '15m' },
+      device_authorization: { enabled: true },
+    },
+  })
+  fakeCf.addApp(accountId, {
+    id: otherAppId,
+    name: 'Other app',
+    domain: 'other.example.com',
+    type: 'self_hosted',
+    oauth_configuration: {},
+  })
+  fakeCf.addApp(accountId, {
+    id: legacyAppId,
+    name: 'Legacy app',
+    domain: 'legacy.example.com',
+    type: 'self_hosted',
+  })
+  const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const saved = await postHosts(context.routes, { action: 'save', name: 'CF host', url: dsh.url, dshToken: 'tokCF' })
+    assert.equal(saved.data.ok, true)
+    const hostId = saved.data.host.id
+    const plainSaved = await postHosts(context.routes, { action: 'save', name: 'Plain host', url: plainDsh.url, dshToken: 'tokPlain' })
+    const plainHostId = plainSaved.data.host.id
+    const origin = 'https://hub.example'
+    const callbackUri = `${origin}/api/multi-host-hub/oauth/callback`
+
+    // Without a Cloudflare login the setup actions ask for one.
+    const needLogin = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(needLogin.status, 400)
+    assert.equal(needLogin.data.error.code, 'cf-login-required')
+
+    // Validation happens before any Cloudflare API call.
+    const badStartId = await postHosts(context.routes, { action: 'cf-login-start', id: 'nope' })
+    assert.equal(badStartId.data.error.code, 'invalid-id')
+    const missingStartHost = await postHosts(context.routes, { action: 'cf-login-start', id: 'host-missing' })
+    assert.equal(missingStartHost.status, 404)
+    assert.equal(missingStartHost.data.error.code, 'not-found')
+    const badAppsAccount = await postHosts(context.routes, { action: 'cf-setup-apps', hostId, accountId: 'not-an-id' })
+    assert.equal(badAppsAccount.data.error.code, 'invalid-id')
+    const missingAppsHost = await postHosts(context.routes, { action: 'cf-setup-apps', hostId: 'host-missing', accountId })
+    assert.equal(missingAppsHost.status, 404)
+    assert.equal(missingAppsHost.data.error.code, 'not-found')
+    const badPreviewApp = await postCf(context.routes, { action: 'cf-setup-preview', hostId, accountId, appId: 'zzz', origin })
+    assert.equal(badPreviewApp.data.error.code, 'invalid-id')
+    const badPreviewOrigin = await postCf(context.routes, { action: 'cf-setup-preview', hostId, accountId, appId, origin: `${origin}/x` })
+    assert.equal(badPreviewOrigin.data.error.code, 'invalid-origin')
+
+    // Login start builds a PKCE authorization URL for the relay page; extra fields are ignored.
+    const started = await postHosts(context.routes, { action: 'cf-login-start', id: hostId, origin: 'https://ignored.example', locale: 'ja' })
+    assert.equal(started.status, 200)
+    assert.equal(started.data.ok, true)
+    assert.equal(started.data.redirectUri, relayUri)
+    const authorize = new URL(started.data.authorizeUrl)
+    assert.equal(authorize.origin, fakeCf.url)
+    assert.equal(authorize.pathname, '/oauth2/auth')
+    assert.equal(authorize.searchParams.get('response_type'), 'code')
+    assert.equal(authorize.searchParams.get('client_id'), fakeCf.state.clientId)
+    assert.equal(authorize.searchParams.get('redirect_uri'), relayUri)
+    assert.equal(authorize.searchParams.get('scope'), 'access-app.read access-app.write account.read')
+    assert.equal(authorize.searchParams.get('code_challenge_method'), 'S256')
+    assert.match(authorize.searchParams.get('code_challenge') ?? '', /^[A-Za-z0-9]/)
+    assert.ok((authorize.searchParams.get('state') ?? '').length > 10)
+    const relayCallback = new URL(fakeCf.approve(started.data.authorizeUrl))
+    const state = relayCallback.searchParams.get('state') ?? ''
+    const code = relayCallback.searchParams.get('code') ?? ''
+    assert.ok(state !== '' && code !== '')
+
+    // Login complete stores the tokens and returns nothing secret.
+    const completed = await postHosts(context.routes, { action: 'cf-login-complete', state, code })
+    assert.equal(completed.status, 200)
+    assert.deepEqual(completed.data, { ok: true })
+    const codeRequests = fakeCf.state.tokenRequests.filter(entry => entry.grant_type === 'authorization_code')
+    assert.equal(codeRequests.length, 1)
+    assert.equal(codeRequests[0].client_id, fakeCf.state.clientId)
+    assert.equal(codeRequests[0].redirect_uri, relayUri)
+    assert.ok((codeRequests[0].code_verifier ?? '').length >= 43)
+    assert.ok(!('client_secret' in codeRequests[0]))
+    const storedTokens = credentials.records.get('multi-host-hub/cloudflare')
+    assert.equal(storedTokens.kind, 'grant')
+    assert.ok(storedTokens.payload.cloudflare.accessToken.startsWith('cf:access-'))
+    assert.ok(storedTokens.payload.cloudflare.refreshToken.startsWith('cf:refresh-'))
+    assert.equal(typeof storedTokens.payload.cloudflare.expiresAt, 'number')
+    assert.ok(!JSON.stringify(completed.data).includes('cf:access-'), 'login response hides the access token')
+    assert.ok(!JSON.stringify(completed.data).includes('cf:refresh-'), 'login response hides the refresh token')
+
+    // A completed login state cannot be replayed.
+    const replayed = await postHosts(context.routes, { action: 'cf-login-complete', state, code })
+    assert.equal(replayed.status, 400)
+    assert.equal(replayed.data.error.code, 'cf-expired')
+
+    // Accounts.
+    const accounts = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(accounts.status, 200)
+    assert.deepEqual(accounts.data, { ok: true, accounts: [{ id: accountId, name: 'Acme' }] })
+    const accountsRequest = fakeCf.state.apiRequests.find(entry => entry.path === '/client/v4/accounts')
+    assert.ok(accountsRequest)
+    assert.equal(accountsRequest.query, '?per_page=50&page=1')
+    assert.match(accountsRequest.authorization ?? '', /^Bearer cf:access-/)
+
+    // Applications list host matches first, accept UUID and legacy ids, and omit policies and OAuth config.
+    const apps = await postHosts(context.routes, { action: 'cf-setup-apps', hostId, accountId })
+    assert.equal(apps.status, 200)
+    assert.equal(apps.data.apps.length, 3)
+    assert.deepEqual(Object.keys(apps.data.apps[0]).sort(), ['domain', 'id', 'matchesHost', 'name', 'type'])
+    assert.equal(apps.data.apps[0].id, appId)
+    assert.equal(apps.data.apps[0].name, 'DSH host')
+    assert.equal(apps.data.apps[0].domain, dsh.url)
+    assert.equal(apps.data.apps[0].type, 'self_hosted')
+    assert.equal(apps.data.apps[0].matchesHost, true)
+    assert.equal(apps.data.apps[1].id, otherAppId)
+    assert.equal(apps.data.apps[1].matchesHost, false)
+    assert.equal(apps.data.apps[2].id, legacyAppId, 'legacy 32-hex application ids stay usable')
+    assert.equal(apps.data.apps[2].matchesHost, false)
+    assert.ok(!JSON.stringify(apps.data).includes('policies'), 'application listing omits policies')
+    assert.ok(!JSON.stringify(apps.data).includes('oauth_configuration'), 'application listing omits OAuth config')
+    const appsRequest = fakeCf.state.apiRequests.find(entry => entry.path === `/client/v4/accounts/${accountId}/access/apps`)
+    assert.ok(appsRequest)
+    assert.equal(appsRequest.query, '?per_page=1000&page=1')
+
+    // Preview merges without modifying the application.
+    const preview = await postCf(context.routes, { action: 'cf-setup-preview', hostId, accountId, appId, origin })
+    assert.equal(preview.status, 200)
+    const previewData = preview.data.preview
+    assert.equal(previewData.app.name, 'DSH host')
+    assert.equal(previewData.app.domain, dsh.url)
+    assert.equal(previewData.matchesHost, true)
+    assert.equal(previewData.enabledBefore, false)
+    assert.equal(previewData.enabledAfter, true)
+    assert.equal(previewData.dynamicRegistrationBefore, false)
+    assert.equal(previewData.dynamicRegistrationAfter, true)
+    assert.deepEqual(previewData.allowedUrisBefore, [existingUri])
+    assert.deepEqual(previewData.allowedUrisAfter, [existingUri, callbackUri])
+    assert.deepEqual(previewData.addedUris, [callbackUri])
+    assert.deepEqual(previewData.grantBefore, { access_token_lifetime: '15m', session_duration: '336h' })
+    assert.deepEqual(previewData.grantAfter, { access_token_lifetime: '15m', session_duration: '336h' })
+    assert.equal(fakeCf.getApp(accountId, appId).oauth_configuration.enabled, false, 'preview does not modify the application')
+    assert.equal(fakeCf.state.putRequests.length, 0)
+
+    // Apply merges OAuth config, keeps other fields and policies, and strips read-only fields.
+    const applied = await postCf(context.routes, { action: 'cf-setup-apply', hostId, accountId, appId, origin })
+    assert.equal(applied.status, 200)
+    assert.deepEqual(applied.data, { ok: true, applied: true, verified: true })
+    assert.equal(fakeCf.state.putRequests.length, 1)
+    const put = fakeCf.state.putRequests[0]
+    assert.deepEqual(put.readOnly, [])
+    for (const field of ['id', 'aud', 'created_at', 'updated_at']) assert.ok(!(field in put.body), `PUT body omits ${field}`)
+    assert.deepEqual(put.body.policies, [
+      { id: 'policy-1', name: 'Allow team', decision: 'allow', include: [{ everyone: {} }] },
+    ], 'policy ids and rules survive while policy timestamps are stripped')
+    const storedApp = fakeCf.getApp(accountId, appId)
+    assert.equal(storedApp.name, 'DSH host')
+    assert.equal(storedApp.domain, dsh.url)
+    assert.equal(storedApp.type, 'self_hosted')
+    assert.equal(storedApp.session_duration, '24h')
+    assert.deepEqual(storedApp.policies, [
+      { id: 'policy-1', name: 'Allow team', decision: 'allow', include: [{ everyone: {} }] },
+    ])
+    assert.equal(storedApp.oauth_configuration.enabled, true)
+    assert.equal(storedApp.oauth_configuration.dynamic_client_registration.enabled, true)
+    assert.deepEqual(storedApp.oauth_configuration.dynamic_client_registration.allowed_uris, [existingUri, callbackUri])
+    assert.deepEqual(storedApp.oauth_configuration.grant, { access_token_lifetime: '15m', session_duration: '336h' })
+    assert.deepEqual(storedApp.oauth_configuration.device_authorization, { enabled: true })
+
+    // A second apply is a no-op that performs no PUT.
+    const previewAgain = await postCf(context.routes, { action: 'cf-setup-preview', hostId, accountId, appId, origin })
+    assert.equal(previewAgain.data.preview.enabledBefore, true)
+    assert.equal(previewAgain.data.preview.dynamicRegistrationBefore, true)
+    assert.deepEqual(previewAgain.data.preview.addedUris, [])
+    assert.deepEqual(previewAgain.data.preview.allowedUrisAfter, [existingUri, callbackUri])
+    const appliedAgain = await postCf(context.routes, { action: 'cf-setup-apply', hostId, accountId, appId, origin })
+    assert.equal(appliedAgain.status, 200)
+    assert.equal(appliedAgain.data.applied, true)
+    assert.equal(appliedAgain.data.verified, true)
+    assert.equal(fakeCf.state.putRequests.length, 1, 'a no-op apply performs no PUT')
+    assert.deepEqual(fakeCf.getApp(accountId, appId).oauth_configuration.dynamic_client_registration.allowed_uris, [existingUri, callbackUri])
+
+    // The probe reports unverified for a host that does not advertise Managed OAuth yet.
+    const unverified = await postCf(context.routes, { action: 'cf-setup-apply', hostId: plainHostId, accountId, appId, origin })
+    assert.equal(unverified.status, 200)
+    assert.deepEqual(unverified.data, { ok: true, applied: true, verified: false })
+    assert.equal(fakeCf.state.putRequests.length, 1)
+
+    // An application without oauth_configuration previews the defaults and applies cleanly.
+    const legacyPreview = await postCf(context.routes, { action: 'cf-setup-preview', hostId, accountId, appId: legacyAppId, origin })
+    assert.equal(legacyPreview.status, 200)
+    assert.equal(legacyPreview.data.preview.enabledBefore, false)
+    assert.equal(legacyPreview.data.preview.matchesHost, false)
+    assert.deepEqual(legacyPreview.data.preview.allowedUrisBefore, [])
+    assert.deepEqual(legacyPreview.data.preview.addedUris, [callbackUri])
+    assert.deepEqual(legacyPreview.data.preview.grantBefore, { access_token_lifetime: '10m', session_duration: '336h' })
+    const legacyApplied = await postCf(context.routes, { action: 'cf-setup-apply', hostId, accountId, appId: legacyAppId, origin })
+    assert.equal(legacyApplied.status, 200)
+    assert.equal(legacyApplied.data.applied, true)
+    assert.equal(fakeCf.state.putRequests.length, 2)
+    assert.deepEqual(fakeCf.getApp(accountId, legacyAppId).oauth_configuration, {
+      enabled: true,
+      dynamic_client_registration: { enabled: true, allowed_uris: [callbackUri] },
+      grant: { access_token_lifetime: '10m', session_duration: '336h' },
+    })
+
+    // Denied and expired logins, and a rejected code exchange.
+    const deniedStart = await postHosts(context.routes, { action: 'cf-login-start', id: hostId })
+    const deniedCallback = new URL(fakeCf.deny(deniedStart.data.authorizeUrl))
+    const denied = await postHosts(context.routes, {
+      action: 'cf-login-complete',
+      state: deniedCallback.searchParams.get('state') ?? '',
+      code: '',
+      error: 'access_denied',
+      error_description: 'denied in test',
+    })
+    assert.equal(denied.status, 400)
+    assert.equal(denied.data.error.code, 'cf-denied')
+    const expired = await postHosts(context.routes, { action: 'cf-login-complete', state: 'unknown-state', code: 'x' })
+    assert.equal(expired.status, 400)
+    assert.equal(expired.data.error.code, 'cf-expired')
+    const missingCodeStart = await postHosts(context.routes, { action: 'cf-login-start', id: hostId })
+    const missingCode = await postHosts(context.routes, {
+      action: 'cf-login-complete',
+      state: new URL(missingCodeStart.data.authorizeUrl).searchParams.get('state') ?? '',
+      code: '',
+    })
+    assert.equal(missingCode.data.error.code, 'cf-token-failed')
+    const badCodeStart = await postHosts(context.routes, { action: 'cf-login-start', id: hostId })
+    const badCode = await postHosts(context.routes, {
+      action: 'cf-login-complete',
+      state: new URL(badCodeStart.data.authorizeUrl).searchParams.get('state') ?? '',
+      code: 'not-a-real-code',
+    })
+    assert.equal(badCode.data.error.code, 'cf-token-failed')
+    assert.equal(
+      credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare.accessToken,
+      storedTokens.payload.cloudflare.accessToken,
+      'failed logins keep the stored tokens',
+    )
+
+    // A rejected API token is refreshed once, sharing concurrent refreshes.
+    fakeCf.invalidateAccessTokens()
+    const refreshBefore = fakeCf.state.tokenRequests.filter(entry => entry.grant_type === 'refresh_token').length
+    const [concurrentA, concurrentB] = await Promise.all([
+      postHosts(context.routes, { action: 'cf-setup-accounts' }),
+      postHosts(context.routes, { action: 'cf-setup-accounts' }),
+    ])
+    assert.equal(concurrentA.status, 200)
+    assert.equal(concurrentB.status, 200)
+    const refreshRequests = fakeCf.state.tokenRequests.filter(entry => entry.grant_type === 'refresh_token')
+    assert.equal(refreshRequests.length, refreshBefore + 1, 'concurrent rejected tokens share one refresh')
+    assert.equal(refreshRequests[refreshRequests.length - 1].client_id, fakeCf.state.clientId)
+    assert.ok(!('client_secret' in refreshRequests[refreshRequests.length - 1]))
+    assert.notEqual(
+      credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare.accessToken,
+      storedTokens.payload.cloudflare.accessToken,
+      'refreshed access token persists',
+    )
+
+    // A changed credentials record invalidates the token cache.
+    const currentRecord = credentials.records.get('multi-host-hub/cloudflare')
+    credentials.records.set('multi-host-hub/cloudflare', {
+      kind: 'grant',
+      payload: { ...currentRecord.payload, cloudflare: { ...currentRecord.payload.cloudflare, accessToken: 'cf:access-stale' } },
+    })
+    for (const handler of context.listeners.get('credentials/record-updated') ?? []) handler('multi-host-hub/cloudflare')
+    const refreshBeforeStale = fakeCf.state.tokenRequests.filter(entry => entry.grant_type === 'refresh_token').length
+    const afterInvalidate = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(afterInvalidate.status, 200)
+    assert.equal(
+      fakeCf.state.tokenRequests.filter(entry => entry.grant_type === 'refresh_token').length,
+      refreshBeforeStale + 1,
+      'the token cache reloads after a record update',
+    )
+
+    // A fresh hub instance reads the stored Cloudflare tokens from the credentials store.
+    const restarted = createHostContext(credentials)
+    await index.apply(restarted.ctx)
+    try {
+      const restartedAccounts = await postHosts(restarted.routes, { action: 'cf-setup-accounts' })
+      assert.equal(restartedAccounts.status, 200)
+      assert.deepEqual(restartedAccounts.data.accounts, [{ id: accountId, name: 'Acme' }])
+    } finally {
+      for (const dispose of restarted.disposers.reverse()) await dispose()
+    }
+
+    // API errors surface with Cloudflare's message: 403 as cf-forbidden, 401 after a refresh as cf-login-required.
+    fakeCf.state.apiFailure = { status: 403, errors: [{ code: 10001, message: 'Forbidden by test' }] }
+    const apiFailed = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(apiFailed.status, 400)
+    assert.equal(apiFailed.data.error.code, 'cf-forbidden')
+    assert.ok(apiFailed.data.error.detail.includes('403'))
+    assert.ok(apiFailed.data.error.detail.includes('Forbidden by test'))
+    fakeCf.state.apiFailure = null
+    fakeCf.state.rejectAccessTokens = true
+    const unauthorized = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(unauthorized.status, 400)
+    assert.equal(unauthorized.data.error.code, 'cf-login-required')
+    fakeCf.state.rejectAccessTokens = false
+
+    // Cloudflare tokens never reach the browser and the reserved record is not a host.
+    const tokenState = credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare
+    const hostsResponse = await getHosts(context.routes)
+    const aggregateResponse = await getAggregate(context.routes)
+    for (const [label, data] of [['hosts', hostsResponse.data], ['aggregate', aggregateResponse.data]]) {
+      const text = JSON.stringify(data)
+      assert.ok(!text.includes(tokenState.accessToken), `${label} response hides the Cloudflare access token`)
+      assert.ok(!text.includes(tokenState.refreshToken), `${label} response hides the Cloudflare refresh token`)
+      assert.ok(!text.includes('multi-host-hub/cloudflare'), `${label} response hides the Cloudflare record key`)
+    }
+    assert.equal(hostsResponse.data.hosts.length, 2, 'the reserved Cloudflare record is not listed as a host')
+    assert.ok(!hostsResponse.data.hosts.some(host => host.id === 'cloudflare'))
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    restoreEnv()
+    await dsh.close()
+    await plainDsh.close()
+    await oauth.close()
+    await fakeCf.close()
+  }
+})
+
+await test('Cloudflare setup actions report cf-not-configured without an OAuth client id', async () => {
+  const { createHub } = await import(pathToFileURL(join(pkgDir, 'lib', 'hub.js')).href)
+  const credentials = createCredentials(new Map())
+  const hub = createHub({
+    credentials,
+    logger: { warn: () => {} },
+    cloudflare: { clientId: '' },
+  })
+  try {
+    const cases = [
+      { action: 'cf-login-start', id: 'host-any' },
+      { action: 'cf-login-complete', state: 'state', code: 'code' },
+      { action: 'cf-setup-accounts' },
+      { action: 'cf-setup-apps', hostId: 'host-any', accountId: 'a'.repeat(32) },
+      { action: 'cf-setup-preview', hostId: 'host-any', accountId: 'a'.repeat(32), appId: 'f174e90a-fafe-4643-bbbc-4a0ed4fc8415', origin: 'https://hub.example' },
+      { action: 'cf-setup-apply', hostId: 'host-any', accountId: 'a'.repeat(32), appId: 'f174e90a-fafe-4643-bbbc-4a0ed4fc8415', origin: 'https://hub.example' },
+    ]
+    for (const body of cases) {
+      const response = await hub.handleHosts(new Request('http://local.test/api/multi-host-hub/hosts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://hub.example' },
+        body: JSON.stringify(body),
+      }))
+      assert.equal(response.status, 400, `${body.action} status`)
+      const data = await response.json()
+      assert.equal(data.error.code, 'cf-not-configured', `${body.action} code`)
+    }
+    assert.equal(credentials.records.has('multi-host-hub/cloudflare'), false, 'no Cloudflare record is written')
+  } finally {
+    hub.dispose()
+  }
+})
+
+await test('Cloudflare refresh failures keep tokens for transient errors and clear them for invalid_grant', async () => {
+  const dsh = await startFakeDsh({ token: 'tokRefresh', sessions: [] })
+  const fakeCf = await startFakeCloudflare({
+    redirectUri: 'https://relay.example/',
+    accounts: [{ id: 'e'.repeat(32), name: 'Refresh' }],
+  })
+  const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const saved = await postHosts(context.routes, { action: 'save', name: 'Refresh host', url: dsh.url, dshToken: 'tokRefresh' })
+    const hostId = saved.data.host.id
+    const started = await postHosts(context.routes, { action: 'cf-login-start', id: hostId })
+    const callback = new URL(fakeCf.approve(started.data.authorizeUrl))
+    const completed = await postHosts(context.routes, {
+      action: 'cf-login-complete',
+      state: callback.searchParams.get('state') ?? '',
+      code: callback.searchParams.get('code') ?? '',
+    })
+    assert.equal(completed.status, 200)
+    const stored = credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare
+
+    // A transient token endpoint failure keeps the stored tokens so the UI can retry.
+    fakeCf.state.tokenFailure = { status: 500, error: 'server_error' }
+    fakeCf.invalidateAccessTokens()
+    const transient = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(transient.status, 400)
+    assert.equal(transient.data.error.code, 'cf-api-failed')
+    assert.equal(
+      credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare.accessToken,
+      stored.accessToken,
+      'transient refresh failures keep the stored tokens',
+    )
+
+    // invalid_grant means the login is gone, so the tokens are cleared.
+    fakeCf.state.tokenFailure = { status: 400, error: 'invalid_grant', error_description: 'refresh token is invalid' }
+    const terminal = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(terminal.status, 400)
+    assert.equal(terminal.data.error.code, 'cf-login-required')
+    assert.equal(credentials.records.has('multi-host-hub/cloudflare'), false, 'terminal refresh failures clear the stored tokens')
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    restoreEnv()
+    await dsh.close()
+    await fakeCf.close()
+  }
+})
+
+await test('Cloudflare token persistence failures surface on login and keep the session working on refresh', async () => {
+  const dsh = await startFakeDsh({ token: 'tokStore', sessions: [] })
+  const fakeCf = await startFakeCloudflare({
+    redirectUri: 'https://relay.example/',
+    accounts: [{ id: 'b'.repeat(32), name: 'Store' }],
+  })
+  const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
+  const base = createCredentials(new Map())
+  let failWrites = false
+  const credentials = {
+    ...base,
+    async modifyRecord(key, mutate) {
+      if (failWrites && key === 'multi-host-hub/cloudflare') throw new Error('disk full')
+      return base.modifyRecord(key, mutate)
+    },
+  }
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const saved = await postHosts(context.routes, { action: 'save', name: 'Store host', url: dsh.url, dshToken: 'tokStore' })
+    const hostId = saved.data.host.id
+    const login = async () => {
+      const started = await postHosts(context.routes, { action: 'cf-login-start', id: hostId })
+      const callback = new URL(fakeCf.approve(started.data.authorizeUrl))
+      return postHosts(context.routes, {
+        action: 'cf-login-complete',
+        state: callback.searchParams.get('state') ?? '',
+        code: callback.searchParams.get('code') ?? '',
+      })
+    }
+
+    // A failed write is reported instead of claiming the login succeeded.
+    failWrites = true
+    const failed = await login()
+    assert.equal(failed.status, 500)
+    assert.equal(failed.data.error.code, 'storage')
+    assert.equal(credentials.records.has('multi-host-hub/cloudflare'), false)
+    const afterFailedLogin = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(afterFailedLogin.data.error.code, 'cf-login-required', 'a failed login write does not leave a session behind')
+
+    // The next login succeeds and stores the tokens.
+    failWrites = false
+    const stored = await login()
+    assert.equal(stored.status, 200)
+    const storedTokens = credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare
+
+    // A failed refresh write keeps the fresh token in memory for this session.
+    failWrites = true
+    fakeCf.invalidateAccessTokens()
+    const accounts = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(accounts.status, 200)
+    assert.equal(
+      credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare.accessToken,
+      storedTokens.accessToken,
+      'a failed refresh write leaves the stored tokens unchanged',
+    )
+    assert.ok(context.warnings.some(line => line.includes('could not store refreshed Cloudflare tokens')), 'the refresh write failure is logged')
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    restoreEnv()
+    await dsh.close()
+    await fakeCf.close()
+  }
+})
+
+await test('Cloudflare token cache is not poisoned by a failed credentials read', async () => {
+  const dsh = await startFakeDsh({ token: 'tokRead', sessions: [] })
+  const fakeCf = await startFakeCloudflare({
+    redirectUri: 'https://relay.example/',
+    accounts: [{ id: 'c'.repeat(32), name: 'Read' }],
+  })
+  const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
+  const base = createCredentials(new Map())
+  let failReads = false
+  const credentials = {
+    ...base,
+    async readRecord(key) {
+      if (failReads && key === 'multi-host-hub/cloudflare') throw new Error('store unavailable')
+      return base.readRecord(key)
+    },
+  }
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const saved = await postHosts(context.routes, { action: 'save', name: 'Read host', url: dsh.url, dshToken: 'tokRead' })
+    const hostId = saved.data.host.id
+    const started = await postHosts(context.routes, { action: 'cf-login-start', id: hostId })
+    const callback = new URL(fakeCf.approve(started.data.authorizeUrl))
+    const completed = await postHosts(context.routes, {
+      action: 'cf-login-complete',
+      state: callback.searchParams.get('state') ?? '',
+      code: callback.searchParams.get('code') ?? '',
+    })
+    assert.equal(completed.status, 200)
+
+    // A fresh hub must read the stored tokens; a failed read is not cached.
+    const restarted = createHostContext(credentials)
+    await index.apply(restarted.ctx)
+    try {
+      failReads = true
+      const failedRead = await postHosts(restarted.routes, { action: 'cf-setup-accounts' })
+      assert.equal(failedRead.status, 400)
+      assert.equal(failedRead.data.error.code, 'cf-login-required')
+      failReads = false
+      const retried = await postHosts(restarted.routes, { action: 'cf-setup-accounts' })
+      assert.equal(retried.status, 200)
+      assert.deepEqual(retried.data.accounts, [{ id: 'c'.repeat(32), name: 'Read' }])
+    } finally {
+      for (const dispose of restarted.disposers.reverse()) await dispose()
+    }
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    restoreEnv()
+    await dsh.close()
+    await fakeCf.close()
+  }
+})
+
+await test('Cloudflare setup reads every page of accounts and applications', async () => {
+  const dsh = await startFakeDsh({ token: 'tokPages', sessions: [] })
+  const accountIds = ['1'.repeat(32), '2'.repeat(32), '3'.repeat(32)]
+  const fakeCf = await startFakeCloudflare({
+    redirectUri: 'https://relay.example/',
+    accounts: accountIds.map((id, index) => ({ id, name: `Account ${index + 1}` })),
+    pageLimit: 2,
+  })
+  const appIds = [
+    '11111111-1111-4111-8111-111111111111',
+    '22222222-2222-4222-8222-222222222222',
+    '33333333-3333-4333-8333-333333333333',
+  ]
+  for (const id of appIds) {
+    fakeCf.addApp(accountIds[0], { id, name: `App ${id.slice(0, 8)}`, domain: `${id.slice(0, 8)}.example.com`, type: 'self_hosted', oauth_configuration: {} })
+  }
+  const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const saved = await postHosts(context.routes, { action: 'save', name: 'Pages host', url: dsh.url, dshToken: 'tokPages' })
+    const hostId = saved.data.host.id
+    const started = await postHosts(context.routes, { action: 'cf-login-start', id: hostId })
+    const callback = new URL(fakeCf.approve(started.data.authorizeUrl))
+    const completed = await postHosts(context.routes, {
+      action: 'cf-login-complete',
+      state: callback.searchParams.get('state') ?? '',
+      code: callback.searchParams.get('code') ?? '',
+    })
+    assert.equal(completed.status, 200)
+
+    const accounts = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(accounts.status, 200)
+    assert.deepEqual(accounts.data.accounts.map(account => account.id), accountIds)
+    assert.equal(fakeCf.state.apiRequests.filter(entry => entry.path === '/client/v4/accounts').length, 2, 'both account pages are read')
+
+    const apps = await postHosts(context.routes, { action: 'cf-setup-apps', hostId, accountId: accountIds[0] })
+    assert.equal(apps.status, 200)
+    assert.deepEqual(apps.data.apps.map(app => app.id).sort(), [...appIds].sort())
+    assert.equal(
+      fakeCf.state.apiRequests.filter(entry => entry.path === `/client/v4/accounts/${accountIds[0]}/access/apps`).length,
+      2,
+      'both application pages are read',
+    )
+
+    // Without result_info the listing stops after the first page.
+    fakeCf.state.omitResultInfo = true
+    const firstPage = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(firstPage.status, 200)
+    assert.equal(firstPage.data.accounts.length, 2, 'missing result_info ends pagination')
+    assert.equal(fakeCf.state.apiRequests.filter(entry => entry.path === '/client/v4/accounts').length, 3)
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    restoreEnv()
+    await dsh.close()
+    await fakeCf.close()
+  }
+})
+
+await test('Cloudflare setup matches wildcard app domains and rejects a mismatched Origin header', async () => {
+  const cloudflare = await import(pathToFileURL(join(pkgDir, 'lib', 'cloudflare.js')).href)
+  assert.equal(cloudflare.appDomainHostname('https://*.example.com/path'), '*.example.com')
+  assert.equal(cloudflare.appDomainMatchesHost('*.example.com', 'app.example.com'), true)
+  assert.equal(cloudflare.appDomainMatchesHost('*.example.com', 'example.com'), false)
+  assert.equal(cloudflare.appDomainMatchesHost('*.example.com', 'notexample.com'), false)
+  assert.equal(cloudflare.isCloudflareAppId('f174e90a-fafe-4643-bbbc-4a0ed4fc8415'), true)
+  assert.equal(cloudflare.isCloudflareAppId('b'.repeat(32)), true)
+  assert.equal(cloudflare.isCloudflareAppId('zzz'), false)
+  assert.equal(cloudflare.isCloudflareAccountId('a'.repeat(32)), true)
+  assert.equal(cloudflare.isCloudflareAccountId('f174e90a-fafe-4643-bbbc-4a0ed4fc8415'), false)
+  const merged = cloudflare.mergeAccessOAuthConfiguration({
+    dynamic_client_registration: { allowed_uris: ['https://a.example/', 42, 'https://b.example/'] },
+  }, 'https://c.example/')
+  assert.deepEqual(
+    merged.oauthConfiguration.dynamic_client_registration.allowed_uris,
+    ['https://a.example/', 42, 'https://b.example/', 'https://c.example/'],
+    'unknown allowed_uris entries survive the merge',
+  )
+  assert.deepEqual(merged.preview.allowedUrisBefore, ['https://a.example/', 'https://b.example/'], 'the preview lists string URIs')
+  assert.deepEqual(merged.preview.allowedUrisAfter, ['https://a.example/', 'https://b.example/', 'https://c.example/'])
+  const alreadyAllowed = cloudflare.mergeAccessOAuthConfiguration({
+    dynamic_client_registration: { enabled: true, allowed_uris: ['https://c.example/'] },
+  }, 'https://c.example/')
+  assert.deepEqual(alreadyAllowed.preview.addedUris, [])
+  assert.deepEqual(alreadyAllowed.oauthConfiguration.dynamic_client_registration.allowed_uris, ['https://c.example/'])
+
+  const dsh = await startFakeDsh({ token: 'tokWild', sessions: [] })
+  const accountId = 'f'.repeat(32)
+  const wildcardId = '7c9d2f4e-5a6b-4c8d-9e0f-1a2b3c4d5e6f'
+  const bareId = '8d0e3a5f-6b7c-4d9e-8f1a-2b3c4d5e6f70'
+  const fakeCf = await startFakeCloudflare({
+    redirectUri: 'https://relay.example/',
+    accounts: [{ id: accountId, name: 'Wild' }],
+  })
+  fakeCf.addApp(accountId, { id: wildcardId, name: 'Wildcard app', domain: '*.example.com', type: 'self_hosted', oauth_configuration: {} })
+  fakeCf.addApp(accountId, { id: bareId, name: 'Bare app', domain: 'example.com', type: 'self_hosted', oauth_configuration: {} })
+  const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const saved = await postHosts(context.routes, { action: 'save', name: 'Wild host', url: dsh.url, dshToken: 'tokWild' })
+    const started = await postHosts(context.routes, { action: 'cf-login-start', id: saved.data.host.id })
+    const callback = new URL(fakeCf.approve(started.data.authorizeUrl))
+    const completed = await postHosts(context.routes, {
+      action: 'cf-login-complete',
+      state: callback.searchParams.get('state') ?? '',
+      code: callback.searchParams.get('code') ?? '',
+    })
+    assert.equal(completed.status, 200)
+
+    // A wildcard application protects subdomains only.
+    const subSaved = await postHosts(context.routes, { action: 'save', name: 'Sub host', url: 'https://app.example.com', dshToken: 'tokWild' })
+    const subApps = await postHosts(context.routes, { action: 'cf-setup-apps', hostId: subSaved.data.host.id, accountId })
+    assert.equal(subApps.status, 200)
+    assert.deepEqual(subApps.data.apps.map(app => [app.id, app.matchesHost]), [[wildcardId, true], [bareId, false]])
+    const bareSaved = await postHosts(context.routes, { action: 'save', name: 'Bare host', url: 'https://example.com', dshToken: 'tokWild' })
+    const bareApps = await postHosts(context.routes, { action: 'cf-setup-apps', hostId: bareSaved.data.host.id, accountId })
+    assert.deepEqual(bareApps.data.apps.map(app => [app.id, app.matchesHost]), [[bareId, true], [wildcardId, false]])
+
+    // Preview reports whether the application protects the host.
+    const origin = 'https://hub.example'
+    const mismatched = await postCf(context.routes, { action: 'cf-setup-preview', hostId: bareSaved.data.host.id, accountId, appId: wildcardId, origin })
+    assert.equal(mismatched.status, 200)
+    assert.equal(mismatched.data.preview.matchesHost, false)
+    const matched = await postCf(context.routes, { action: 'cf-setup-preview', hostId: subSaved.data.host.id, accountId, appId: wildcardId, origin })
+    assert.equal(matched.data.preview.matchesHost, true)
+
+    // A cross-site request carries a different Origin header and is rejected.
+    const forged = await postHosts(
+      context.routes,
+      { action: 'cf-setup-apply', hostId: subSaved.data.host.id, accountId, appId: wildcardId, origin },
+      { origin: 'https://evil.example' },
+    )
+    assert.equal(forged.status, 400)
+    assert.equal(forged.data.error.code, 'invalid-origin')
+    assert.equal(fakeCf.state.putRequests.length, 0, 'the rejected request performs no PUT')
+    const forgedPreview = await postHosts(
+      context.routes,
+      { action: 'cf-setup-preview', hostId: subSaved.data.host.id, accountId, appId: wildcardId, origin },
+      { origin: 'https://evil.example' },
+    )
+    assert.equal(forgedPreview.status, 400)
+    assert.equal(forgedPreview.data.error.code, 'invalid-origin')
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    restoreEnv()
+    await dsh.close()
+    await fakeCf.close()
+  }
+})
+
+await test('the reserved Cloudflare token record is skipped without a host warning', async () => {
+  const restoreEnv = setCfEnv({})
+  const records = new Map()
+  records.set('multi-host-hub/cloudflare', {
+    kind: 'grant',
+    payload: { cloudflare: { accessToken: 'cf:access-reserved', refreshToken: 'cf:refresh-reserved', expiresAt: Date.now() + 600000 } },
+  })
+  records.set('multi-host-hub/host-broken', { kind: 'grant', payload: { name: 'Broken', url: 'not a url', token: 'x' } })
+  const credentials = createCredentials(records)
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    assert.ok(context.warnings.some(line => line.includes('invalid stored settings')), 'malformed host still warns')
+    assert.ok(!context.warnings.some(line => line.includes('cloudflare')), 'reserved Cloudflare record is skipped silently')
+    const hosts = await getHosts(context.routes)
+    assert.deepEqual(hosts.data.hosts, [])
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    restoreEnv()
+  }
+})
+
+await test('Cloudflare access tokens near expiry refresh before an API call', async () => {
+  const dsh = await startFakeDsh({ token: 'tokShort', sessions: [] })
+  const fakeCf = await startFakeCloudflare({
+    redirectUri: 'https://relay.example/',
+    accounts: [{ id: 'd'.repeat(32), name: 'Short' }],
+    expiresIn: 30,
+  })
+  const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const saved = await postHosts(context.routes, { action: 'save', name: 'Short host', url: dsh.url, dshToken: 'tokShort' })
+    const hostId = saved.data.host.id
+    const started = await postHosts(context.routes, { action: 'cf-login-start', id: hostId })
+    const callback = new URL(fakeCf.approve(started.data.authorizeUrl))
+    const completed = await postHosts(context.routes, {
+      action: 'cf-login-complete',
+      state: callback.searchParams.get('state') ?? '',
+      code: callback.searchParams.get('code') ?? '',
+    })
+    assert.equal(completed.status, 200)
+    const firstToken = credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare.accessToken
+    const accounts = await postHosts(context.routes, { action: 'cf-setup-accounts' })
+    assert.equal(accounts.status, 200)
+    const refreshRequests = fakeCf.state.tokenRequests.filter(entry => entry.grant_type === 'refresh_token')
+    assert.equal(refreshRequests.length, 1, 'a token inside the refresh margin is refreshed before use')
+    assert.notEqual(credentials.records.get('multi-host-hub/cloudflare').payload.cloudflare.accessToken, firstToken)
+    const apiRequests = fakeCf.state.apiRequests.filter(entry => entry.path === '/client/v4/accounts')
+    assert.equal(apiRequests.length, 1, 'the API call uses the refreshed token without a 401 retry')
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    restoreEnv()
+    await dsh.close()
+    await fakeCf.close()
+  }
+})
+
+await test('relay page posts the Cloudflare OAuth response to the opener', async () => {
+  const relay = readFileSync(join(pkgDir, 'relay', 'index.html'), 'utf8')
+  assert.ok(relay.includes('multi-host-hub:cf-oauth'))
+  assert.ok(relay.includes('window.opener'))
+  assert.ok(relay.includes("postMessage(payload, '*')"))
+  assert.ok(relay.includes("history.replaceState(null, '', window.location.pathname)"), 'the relay drops the query string from the address bar')
+  assert.ok(relay.indexOf('history.replaceState') < relay.indexOf('postMessage(payload'), 'the code is removed from the URL before it is posted')
+  assert.ok(relay.includes('http-equiv="Content-Security-Policy"'), 'the relay page sets a Content-Security-Policy')
+  assert.ok(relay.includes("default-src 'none'"))
+  assert.ok(relay.includes("script-src 'unsafe-inline'"))
+  assert.ok(relay.includes("style-src 'unsafe-inline'"))
+  for (const param of ['code', 'state', 'error', 'error_description']) {
+    assert.ok(relay.includes(`params.get('${param}')`), `relay reads ${param}`)
+  }
+  assert.ok(relay.includes('window.close()'))
+  assert.ok(relay.includes('lang="ja"'))
+  assert.ok(relay.includes('lang="zh"'), 'the relay page carries a Chinese message')
+  assert.ok(!/(?:src|href)=["']https?:/i.test(relay), 'relay page has no external resources')
+  assert.ok(!/<link\b/i.test(relay), 'relay page loads no external stylesheets')
+})
+
 await test('Client bundle registers the sidebar entry and main page with complete locale dictionaries', async () => {
   const source = readFileSync(join(pkgDir, 'client.js'), 'utf8')
   let entry
@@ -753,8 +1595,60 @@ await test('Client bundle registers the sidebar entry and main page with complet
     'hosts.oauth.error.popupBlocked',
     'hosts.oauth.error.restart',
     'hosts.oauth.error.generic',
+    'hosts.cfSetup.open',
+    'hosts.cfSetup.title',
+    'hosts.cfSetup.close',
+    'hosts.cfSetup.loading',
+    'hosts.cfSetup.login.title',
+    'hosts.cfSetup.login.body',
+    'hosts.cfSetup.login.button',
+    'hosts.cfSetup.login.waiting',
+    'hosts.cfSetup.accounts.title',
+    'hosts.cfSetup.accounts.body',
+    'hosts.cfSetup.accounts.empty',
+    'hosts.cfSetup.apps.title',
+    'hosts.cfSetup.apps.body',
+    'hosts.cfSetup.apps.matchesHost',
+    'hosts.cfSetup.apps.empty',
+    'hosts.cfSetup.preview.title',
+    'hosts.cfSetup.preview.app',
+    'hosts.cfSetup.preview.managedOAuth',
+    'hosts.cfSetup.preview.dynamicRegistration',
+    'hosts.cfSetup.preview.allowedUris',
+    'hosts.cfSetup.preview.addedUris',
+    'hosts.cfSetup.preview.grant',
+    'hosts.cfSetup.preview.accessTokenLifetime',
+    'hosts.cfSetup.preview.sessionDuration',
+    'hosts.cfSetup.preview.on',
+    'hosts.cfSetup.preview.off',
+    'hosts.cfSetup.preview.none',
+    'hosts.cfSetup.preview.change',
+    'hosts.cfSetup.preview.hostMismatch',
+    'hosts.cfSetup.apply',
+    'hosts.cfSetup.applying',
+    'hosts.cfSetup.done.title',
+    'hosts.cfSetup.done.body',
+    'hosts.cfSetup.done.unverified',
+    'hosts.cfSetup.done.signIn',
+    'hosts.cfSetup.error.notConfigured',
+    'hosts.cfSetup.error.loginRequired',
+    'hosts.cfSetup.error.denied',
+    'hosts.cfSetup.error.expired',
+    'hosts.cfSetup.error.token',
+    'hosts.cfSetup.error.api',
+    'hosts.cfSetup.error.forbidden',
+    'hosts.cfSetup.error.popupBlocked',
+    'hosts.cfSetup.error.storage',
+    'hosts.cfSetup.error.notFound',
+    'hosts.cfSetup.error.request',
+    'hosts.cfSetup.error.generic',
   ]) {
     assert.ok(key in en, `referenced key exists: ${key}`)
+  }
+  for (const key of ['hosts.oauth.help', 'hosts.oauth.error.unavailable', 'hosts.oauth.error.registration']) {
+    for (const [locale, dict] of [['en', en], ['ja', ja], ['zh', zh]]) {
+      assert.ok(!dict[key].includes('cf CLI'), `${locale}.${key} points at the setup button instead of the cf CLI`)
+    }
   }
 
   const main = registrations.find(registration => registration.options.name === 'main')

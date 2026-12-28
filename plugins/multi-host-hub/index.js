@@ -1,5 +1,6 @@
 /** Host half of the multi-host hub: persisted host settings and aggregation routes. */
 import { SCOPE, createHub } from './lib/hub.js'
+import { CLOUDFLARE_RECORD_ID, resolveCloudflareConfig } from './lib/cloudflare.js'
 
 /** Stable plugin name. */
 export const name = 'multi-host-hub'
@@ -13,7 +14,11 @@ export const inject = ['connection', 'credentials']
  * @returns {Promise<void>} resolves after the first host read.
  */
 export async function apply(ctx) {
-  const hub = createHub({ credentials: ctx.credentials, logger: ctx.logger ?? console })
+  const hub = createHub({
+    credentials: ctx.credentials,
+    logger: ctx.logger ?? console,
+    cloudflare: resolveCloudflareConfig(typeof process === 'undefined' ? {} : process.env),
+  })
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/multi-host-hub/hosts',
     methods: ['GET', 'POST'],
@@ -34,10 +39,11 @@ export async function apply(ctx) {
   }), 'multi-host-hub: oauth callback route')
   ctx.effect(() => () => { hub.dispose() }, 'multi-host-hub: monitors')
   ctx.on('credentials/record-updated', (key) => {
-    if (String(key).startsWith(`${SCOPE}/`)) {
-      hub.invalidateAggregate()
-      hub.refreshHosts().catch(() => {})
-    }
+    const recordKey = String(key)
+    if (!recordKey.startsWith(`${SCOPE}/`)) return
+    if (recordKey === `${SCOPE}/${CLOUDFLARE_RECORD_ID}`) hub.invalidateCloudflareTokens()
+    hub.invalidateAggregate()
+    hub.refreshHosts().catch(() => {})
   })
   await hub.start()
 }

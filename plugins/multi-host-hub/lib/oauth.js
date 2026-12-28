@@ -123,7 +123,7 @@ export async function discoverOAuth(base, fetchImpl = fetch, signal) {
   if (probe.status >= 300 && probe.status < 400) {
     const location = probe.headers.get('location') ?? ''
     if (/cloudflareaccess\.com/i.test(location)) {
-      throw new OAuthError('oauth-unavailable', 'Managed OAuth is not enabled for this host; enable it in the host Access application with the cf CLI and allow the hub callback URL as a redirect URI.')
+      throw new OAuthError('oauth-unavailable', 'Managed OAuth is not enabled for this host; run Cloudflare Access setup from the Hosts tab and allow the hub callback URL as a redirect URI.')
     }
   }
   const challenge = probe.headers.get('www-authenticate') ?? ''
