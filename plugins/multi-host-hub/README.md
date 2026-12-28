@@ -79,6 +79,10 @@ The OAuth endpoints can be overridden for tests with `MULTI_HOST_HUB_CF_REDIRECT
 
 The Cloudflare OAuth tokens are stored in the hub credentials store under `multi-host-hub/cloudflare` as `{cloudflare: {accessToken, refreshToken, expiresAt}}`, shared by every host the hub manages, refreshed automatically, and never returned to the browser.
 
+### Other hub domains
+
+The bundled OAuth client and the shared relay at `https://dsh-relay.ojii3.dev/` work from any hub origin. The OAuth redirect always returns to the relay, which hands the authorization code to the hub page that opened the popup, so a hub's own domain never needs to be registered with the OAuth client. The hub's domain is used only for the Access application: the setup dialog allows `https://<hub-origin>/api/multi-host-hub/oauth/callback` on the selected application, and every hub keeps its own Cloudflare login in its own credentials store. To use a different relay or OAuth client, set `MULTI_HOST_HUB_CF_REDIRECT_URI` and `MULTI_HOST_HUB_CF_CLIENT_ID`, and register the same redirect URI on that client.
+
 ## Requirements and limitations
 
 - Each remote host is read through its own DSH HTTP API: `GET /connect?token=…&interactions=none`, `POST /api/session/list`, and the `sessionStatus/follow` Remote stream over `/api/remote.mux`. The remote host must return the API cookie and trust this host's `Host` authority (a hostname behind a tunnel needs its own `trustedHosts` entry, just as browser access does).
