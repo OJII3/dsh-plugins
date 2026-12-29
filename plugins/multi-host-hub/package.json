@@ -1,6 +1,6 @@
 {
   "name": "@ojii3/dsh-plugin-multi-host-hub",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Registers multiple DSH hosts and aggregates their session lists and notifications in a Multi-host hub page reached from the left sidebar.",
   "keywords": [
     "multi-host",
@@ -29,7 +29,6 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
-    "relay",
     "icon.svg",
     "README.md"
   ],

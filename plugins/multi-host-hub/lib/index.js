@@ -1,5 +1,4 @@
 import { SCOPE, createHub } from "./hub.js";
-import { resolveCloudflareConfig } from "./cloudflare.js";
 
 // src/index.ts
 /** Stable plugin name. */
@@ -9,8 +8,7 @@ const inject = ["connection", "credentials"];
 async function apply(ctx) {
 	const hub = createHub({
 		credentials: ctx.credentials,
-		logger: ctx.logger ?? console,
-		cloudflare: resolveCloudflareConfig(typeof process === "undefined" ? {} : process.env)
+		logger: ctx.logger ?? console
 	});
 	ctx.effect(() => ctx.connection.fetch.register({
 		path: "/api/multi-host-hub/hosts",
@@ -34,9 +32,7 @@ async function apply(ctx) {
 		hub.dispose();
 	}, "multi-host-hub: monitors");
 	ctx.on("credentials/record-updated", (key) => {
-		const recordKey = String(key);
-		if (!recordKey.startsWith(`${"multi-host-hub"}/`)) return;
-		if (recordKey === `${"multi-host-hub"}/${"cloudflare"}`) hub.invalidateCloudflareTokens();
+		if (!String(key).startsWith(`${"multi-host-hub"}/`)) return;
 		hub.invalidateAggregate();
 		hub.refreshHosts().catch(() => {});
 	});

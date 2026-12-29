@@ -86,7 +86,7 @@ async function discoverOAuth(base, fetchImpl = fetch, signal) {
 	} catch {}
 	if (probe.status >= 300 && probe.status < 400) {
 		const location = probe.headers.get("location") ?? "";
-		if (/cloudflareaccess\.com/i.test(location)) throw new OAuthError("oauth-unavailable", "Managed OAuth is not enabled for this host; run Cloudflare Access setup from the Hosts tab and allow the hub callback URL as a redirect URI.");
+		if (/cloudflareaccess\.com/i.test(location)) throw new OAuthError("oauth-unavailable", "Managed OAuth is not enabled for this host; enable it on the host's Access application and allow the hub callback URL as a redirect URI (see the README).");
 	}
 	const headerMatch = (probe.headers.get("www-authenticate") ?? "").match(/resource_metadata="([^"]+)"/i);
 	let resourceMetadataUrl = headerMatch === null ? null : headerMatch[1] ?? null;
