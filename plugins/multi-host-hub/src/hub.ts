@@ -103,6 +103,7 @@ interface StoredPayload {
   dshToken: unknown
   token: unknown
   oauth: unknown
+  oauthPending: unknown
 }
 
 interface NormalizedSession {
@@ -251,22 +252,72 @@ function normalizeLocale(raw: unknown): Locale {
 
 function readPayload(record: unknown): StoredPayload | null {
   if (!isRecord(record) || record.kind !== 'grant' || !isRecord(record.payload)) return null
-  const { name, url, dshToken, token, oauth } = record.payload
-  return { name, url, dshToken, token, oauth }
+  const { name, url, dshToken, token, oauth, oauthPending } = record.payload
+  return { name, url, dshToken, token, oauth, oauthPending }
 }
 
-function readAuthFields(payload: { dshToken: unknown; token: unknown }): { dshToken: string } | { error: 'token' } {
+function readAuthFields(payload: { dshToken: unknown; token: unknown }): { dshToken: string; url?: string } | { error: 'token' } {
   if (typeof payload.dshToken === 'string') {
-    const dsh = normalizeDshToken(payload.dshToken)
-    if ('error' in dsh) return { error: 'token' }
-    return { dshToken: dsh.value }
+    const dsh = parseDshAuthInput(payload.dshToken)
+    if (!('error' in dsh)) {
+      return dsh.url === undefined ? { dshToken: dsh.dshToken } : { dshToken: dsh.dshToken, url: dsh.url }
+    }
+    if (!/^https?:\/\//i.test(payload.dshToken.trim())) {
+      const legacy = normalizeDshToken(payload.dshToken)
+      if (!('error' in legacy)) return { dshToken: legacy.value }
+    }
+    return { error: 'token' }
   }
   if (typeof payload.token === 'string') {
     const parsed = parseAuthToken(payload.token)
-    if ('error' in parsed) return { error: 'token' }
-    return { dshToken: parsed.dshToken }
+    if (!('error' in parsed)) return { dshToken: parsed.dshToken }
+    const text = payload.token.trim()
+    if (/^https?:\/\//i.test(text)) {
+      const signIn = parseDshAuthInput(text)
+      if (!('error' in signIn)) {
+        return signIn.url === undefined ? { dshToken: signIn.dshToken } : { dshToken: signIn.dshToken, url: signIn.url }
+      }
+    }
+    return { error: 'token' }
   }
   return { error: 'token' }
+}
+
+function resolveHostUrl(rawUrl: unknown, auth: { url?: string }): { value: string } | { error: 'url' } {
+  if (auth.url !== undefined) return { value: auth.url }
+  const stored = normalizeBaseUrl(rawUrl)
+  if (!('error' in stored)) return stored
+  if (typeof rawUrl === 'string') {
+    const parsed = parseDshAuthInput(rawUrl)
+    if (!('error' in parsed) && parsed.url !== undefined) return { value: parsed.url }
+  }
+  return { error: 'url' }
+}
+
+function normalizeOAuthFlow(raw: unknown, hostId: string): { state: string; flow: OAuthFlow } | null {
+  if (!isRecord(raw)) return null
+  const readString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+  const state = readString(raw.state)
+  const verifier = readString(raw.verifier)
+  const clientId = readString(raw.clientId)
+  const tokenEndpoint = readString(raw.tokenEndpoint)
+  const resource = readString(raw.resource)
+  const redirectUri = readString(raw.redirectUri)
+  if (state === '' || verifier === '' || clientId === '' || tokenEndpoint === '' || resource === '' || redirectUri === '') return null
+  if (typeof raw.createdAt !== 'number' || !Number.isFinite(raw.createdAt)) return null
+  return {
+    state,
+    flow: {
+      hostId,
+      verifier,
+      clientId,
+      tokenEndpoint,
+      resource,
+      redirectUri,
+      locale: normalizeLocale(raw.locale),
+      createdAt: raw.createdAt,
+    },
+  }
 }
 
 function normalizeOAuthState(raw: unknown): OAuthState | null {
@@ -526,6 +577,8 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
   const monitors = new Map<string, Monitor>()
   const oauthStates = new Map<string, OAuthState>()
   const oauthFlows = new Map<string, OAuthFlow>()
+  const consumedStates = new Set<string>()
+  const stalePendingAttempts = new Set<string>()
   let disposed = false
   let reconcileChain: Promise<void> = Promise.resolve()
   let aggregateCache: { at: number; body: AggregateBody } | null = null
@@ -539,6 +592,68 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     }
     const state = normalizeOAuthState(rawOAuth)
     if (state !== null) oauthStates.set(id, state)
+  }
+
+  function pruneOAuthFlows(nowMs: number): void {
+    for (const [state, flow] of [...oauthFlows.entries()]) {
+      if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) oauthFlows.delete(state)
+    }
+  }
+
+  function evictOAuthFlows(): void {
+    while (oauthFlows.size > MAX_PENDING_FLOWS) {
+      let oldestState: string | undefined
+      let oldestAt = Number.POSITIVE_INFINITY
+      for (const [state, flow] of oauthFlows) {
+        if (flow.createdAt < oldestAt) {
+          oldestAt = flow.createdAt
+          oldestState = state
+        }
+      }
+      if (oldestState === undefined) break
+      oauthFlows.delete(oldestState)
+    }
+  }
+
+  function restoreOAuthFlow(state: string, flow: OAuthFlow): void {
+    if (consumedStates.has(state)) return
+    if (oauthFlows.has(state)) return
+    const nowMs = now()
+    if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) return
+    pruneOAuthFlows(nowMs)
+    oauthFlows.set(state, flow)
+    evictOAuthFlows()
+  }
+
+  async function clearStaleOAuthPending(hostId: string, state: string): Promise<boolean> {
+    const attemptKey = `${hostId}:${state}`
+    if (stalePendingAttempts.has(attemptKey)) return false
+    stalePendingAttempts.add(attemptKey)
+    try {
+      await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+        if (current === undefined || !isRecord(current.payload)) return undefined
+        const pendingRaw = current.payload.oauthPending
+        if (pendingRaw === undefined || pendingRaw === null) return undefined
+        const pending = normalizeOAuthFlow(pendingRaw, hostId)
+        if (pending !== null) {
+          if (now() - pending.flow.createdAt <= OAUTH_FLOW_TTL_MS) return undefined
+          if (oauthFlows.has(pending.state)) return undefined
+          if (state !== '' && pending.state !== state) return undefined
+        } else {
+          const pendingState = isRecord(pendingRaw) && typeof pendingRaw.state === 'string' ? pendingRaw.state.trim() : ''
+          if (pendingState !== '' && oauthFlows.has(pendingState)) return undefined
+          if (state !== '' && pendingState !== state) return undefined
+        }
+        const payload = { ...current.payload }
+        delete payload.oauthPending
+        return { ...current, payload }
+      })
+      stalePendingAttempts.delete(attemptKey)
+      return true
+    } catch (error) {
+      warn(`could not clear stale pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
   }
 
   async function loadHosts(): Promise<HostEntry[]> {
@@ -560,13 +675,33 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       const payload = readPayload(record)
       if (payload === null) continue
       const name = normalizeName(payload.name) ?? id
-      const url = normalizeBaseUrl(payload.url)
       const auth = readAuthFields(payload)
-      if ('error' in url || 'error' in auth) {
+      if ('error' in auth) {
+        warn(`skipping host ${id} with invalid stored settings`)
+        continue
+      }
+      const url = resolveHostUrl(payload.url, auth)
+      if ('error' in url) {
         warn(`skipping host ${id} with invalid stored settings`)
         continue
       }
       syncOAuthState(id, payload.oauth, url.value)
+      const pendingRaw = payload.oauthPending
+      const pending = normalizeOAuthFlow(pendingRaw, id)
+      if (pending !== null) {
+        if (now() - pending.flow.createdAt <= OAUTH_FLOW_TTL_MS) {
+          restoreOAuthFlow(pending.state, pending.flow)
+        } else if (!oauthFlows.has(pending.state)) {
+          if (await clearStaleOAuthPending(id, pending.state)) consumedStates.delete(pending.state)
+        }
+      } else if (pendingRaw !== undefined && pendingRaw !== null) {
+        const pendingState = isRecord(pendingRaw) && typeof pendingRaw.state === 'string' ? pendingRaw.state.trim() : ''
+        if (!(pendingState !== '' && oauthFlows.has(pendingState))) {
+          if (await clearStaleOAuthPending(id, pendingState)) {
+            if (pendingState !== '') consumedStates.delete(pendingState)
+          }
+        }
+      }
       result.push({ id, name, url: url.value, dshToken: auth.dshToken })
     }
     result.sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
@@ -751,6 +886,49 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       })
     } catch (error) {
       warn(`could not store OAuth tokens for ${hostId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  async function persistOAuthPending(hostId: string, state: string, flow: OAuthFlow): Promise<void> {
+    try {
+      await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+        if (current === undefined || !isRecord(current.payload)) return undefined
+        return {
+          ...current,
+          payload: {
+            ...current.payload,
+            oauthPending: {
+              state,
+              verifier: flow.verifier,
+              clientId: flow.clientId,
+              tokenEndpoint: flow.tokenEndpoint,
+              resource: flow.resource,
+              redirectUri: flow.redirectUri,
+              locale: flow.locale,
+              createdAt: flow.createdAt,
+            },
+          },
+        }
+      })
+    } catch (error) {
+      warn(`could not store pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  async function clearOAuthPending(hostId: string, state: string): Promise<boolean> {
+    try {
+      await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+        if (current === undefined || !isRecord(current.payload)) return undefined
+        const pending = current.payload.oauthPending
+        if (!isRecord(pending) || pending.state !== state) return undefined
+        const payload = { ...current.payload }
+        delete payload.oauthPending
+        return { ...current, payload }
+      })
+      return true
+    } catch (error) {
+      warn(`could not clear pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`)
+      return false
     }
   }
 
@@ -968,7 +1146,9 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
         if (current === undefined) throw new HubError('not-found')
         const stored = readPayload(current)
         const existingAuth = stored === null ? { error: 'token' } : readAuthFields(stored)
-        const existingUrl = stored === null ? { error: 'url' } : normalizeBaseUrl(stored.url)
+        const existingUrl = stored === null
+          ? { error: 'url' }
+          : resolveHostUrl(stored.url, 'error' in existingAuth ? {} : existingAuth)
         const existingUrlValue = 'error' in existingUrl ? null : existingUrl.value
         urlChanged = existingUrlValue !== url.value
         const existingDsh = 'error' in existingAuth ? null : existingAuth.dshToken
@@ -977,7 +1157,10 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
         const payload: Record<string, any> = { ...current.payload, name, url: url.value, dshToken: nextDsh }
         delete payload.token
         delete payload.accessToken
-        if (urlChanged) delete payload.oauth
+        if (urlChanged) {
+          delete payload.oauth
+          delete payload.oauthPending
+        }
         return { ...current, payload }
       })
     } catch (error) {
@@ -1056,15 +1239,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     const pkce = generatePkce()
     const state = generateState()
     const nowMs = now()
-    for (const [key, flow] of [...oauthFlows.entries()]) {
-      if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) oauthFlows.delete(key)
-    }
-    while (oauthFlows.size >= MAX_PENDING_FLOWS) {
-      const oldest = oauthFlows.keys().next()
-      if (oldest.done || oldest.value === undefined) break
-      oauthFlows.delete(oldest.value)
-    }
-    oauthFlows.set(state, {
+    const flow: OAuthFlow = {
       hostId: id,
       verifier: pkce.verifier,
       clientId,
@@ -1073,7 +1248,11 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       redirectUri,
       locale: normalizeLocale(input.locale),
       createdAt: nowMs,
-    })
+    }
+    pruneOAuthFlows(nowMs)
+    oauthFlows.set(state, flow)
+    evictOAuthFlows()
+    await persistOAuthPending(id, state, flow)
     const authorizeUrl = buildAuthorizeUrl(metadata, {
       clientId,
       redirectUri,
@@ -1084,9 +1263,25 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
   }
 
   async function completeOAuth(params: OAuthCallbackParams): Promise<{ hostId: string; hostName: string }> {
-    const flow = typeof params.state === 'string' ? oauthFlows.get(params.state) : undefined
-    if (flow === undefined) throw new HubError('oauth-expired')
-    oauthFlows.delete(params.state)
+    const state = typeof params.state === 'string' ? params.state : ''
+    if (state === '' || consumedStates.has(state)) throw new HubError('oauth-expired')
+    let found = oauthFlows.get(state)
+    if (found === undefined) {
+      await refreshHosts()
+      if (consumedStates.has(state)) throw new HubError('oauth-expired')
+      found = oauthFlows.get(state)
+      if (found === undefined) throw new HubError('oauth-expired')
+    }
+    const flow = found
+    // Consume atomically before any refresh or token exchange so a concurrent
+    // callback cannot exchange the same authorization code twice.
+    oauthFlows.delete(state)
+    consumedStates.add(state)
+    const cleared = await clearOAuthPending(flow.hostId, state)
+    if (cleared) {
+      await reconcileChain
+      consumedStates.delete(state)
+    }
     if (now() - flow.createdAt > OAUTH_FLOW_TTL_MS) throw new HubError('oauth-expired')
     if (typeof params.error === 'string' && params.error !== '') {
       const description = typeof params.errorDescription === 'string' && params.errorDescription !== '' ? params.errorDescription : params.error
@@ -1199,7 +1394,11 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       return htmlResponse(callbackPage({ ok: false, locale: 'en', code: 'oauth-token-failed', detail: 'invalid callback URL' }), 400)
     }
     const state = url.searchParams.get('state') ?? ''
-    const pending = oauthFlows.get(state)
+    let pending = oauthFlows.get(state)
+    if (pending === undefined && state !== '') {
+      await refreshHosts()
+      pending = oauthFlows.get(state)
+    }
     const locale = pending?.locale ?? localeFromRequest(request)
     const code = url.searchParams.get('code') ?? ''
     const error = url.searchParams.get('error') ?? ''
@@ -1231,6 +1430,8 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     monitors.clear()
     oauthFlows.clear()
     oauthStates.clear()
+    consumedStates.clear()
+    stalePendingAttempts.clear()
     aggregateCache = null
     aggregateInFlight = null
   }

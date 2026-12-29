@@ -63,27 +63,78 @@ function normalizeLocale(raw) {
 }
 function readPayload(record) {
 	if (!isRecord(record) || record.kind !== "grant" || !isRecord(record.payload)) return null;
-	const { name, url, dshToken, token, oauth } = record.payload;
+	const { name, url, dshToken, token, oauth, oauthPending } = record.payload;
 	return {
 		name,
 		url,
 		dshToken,
 		token,
-		oauth
+		oauth,
+		oauthPending
 	};
 }
 function readAuthFields(payload) {
 	if (typeof payload.dshToken === "string") {
-		const dsh = normalizeDshToken(payload.dshToken);
-		if ("error" in dsh) return { error: "token" };
-		return { dshToken: dsh.value };
+		const dsh = parseDshAuthInput(payload.dshToken);
+		if (!("error" in dsh)) return dsh.url === void 0 ? { dshToken: dsh.dshToken } : {
+			dshToken: dsh.dshToken,
+			url: dsh.url
+		};
+		if (!/^https?:\/\//i.test(payload.dshToken.trim())) {
+			const legacy = normalizeDshToken(payload.dshToken);
+			if (!("error" in legacy)) return { dshToken: legacy.value };
+		}
+		return { error: "token" };
 	}
 	if (typeof payload.token === "string") {
 		const parsed = parseAuthToken(payload.token);
-		if ("error" in parsed) return { error: "token" };
-		return { dshToken: parsed.dshToken };
+		if (!("error" in parsed)) return { dshToken: parsed.dshToken };
+		const text = payload.token.trim();
+		if (/^https?:\/\//i.test(text)) {
+			const signIn = parseDshAuthInput(text);
+			if (!("error" in signIn)) return signIn.url === void 0 ? { dshToken: signIn.dshToken } : {
+				dshToken: signIn.dshToken,
+				url: signIn.url
+			};
+		}
+		return { error: "token" };
 	}
 	return { error: "token" };
+}
+function resolveHostUrl(rawUrl, auth) {
+	if (auth.url !== void 0) return { value: auth.url };
+	const stored = normalizeBaseUrl(rawUrl);
+	if (!("error" in stored)) return stored;
+	if (typeof rawUrl === "string") {
+		const parsed = parseDshAuthInput(rawUrl);
+		if (!("error" in parsed) && parsed.url !== void 0) return { value: parsed.url };
+	}
+	return { error: "url" };
+}
+function normalizeOAuthFlow(raw, hostId) {
+	if (!isRecord(raw)) return null;
+	const readString = (value) => typeof value === "string" ? value.trim() : "";
+	const state = readString(raw.state);
+	const verifier = readString(raw.verifier);
+	const clientId = readString(raw.clientId);
+	const tokenEndpoint = readString(raw.tokenEndpoint);
+	const resource = readString(raw.resource);
+	const redirectUri = readString(raw.redirectUri);
+	if (state === "" || verifier === "" || clientId === "" || tokenEndpoint === "" || resource === "" || redirectUri === "") return null;
+	if (typeof raw.createdAt !== "number" || !Number.isFinite(raw.createdAt)) return null;
+	return {
+		state,
+		flow: {
+			hostId,
+			verifier,
+			clientId,
+			tokenEndpoint,
+			resource,
+			redirectUri,
+			locale: normalizeLocale(raw.locale),
+			createdAt: raw.createdAt
+		}
+	};
 }
 function normalizeOAuthState(raw) {
 	if (!isRecord(raw)) return null;
@@ -339,6 +390,8 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 	const monitors = /* @__PURE__ */ new Map();
 	const oauthStates = /* @__PURE__ */ new Map();
 	const oauthFlows = /* @__PURE__ */ new Map();
+	const consumedStates = /* @__PURE__ */ new Set();
+	const stalePendingAttempts = /* @__PURE__ */ new Set();
 	let disposed = false;
 	let reconcileChain = Promise.resolve();
 	let aggregateCache = null;
@@ -351,6 +404,63 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		}
 		const state = normalizeOAuthState(rawOAuth);
 		if (state !== null) oauthStates.set(id, state);
+	}
+	function pruneOAuthFlows(nowMs) {
+		for (const [state, flow] of [...oauthFlows.entries()]) if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) oauthFlows.delete(state);
+	}
+	function evictOAuthFlows() {
+		while (oauthFlows.size > MAX_PENDING_FLOWS) {
+			let oldestState;
+			let oldestAt = Number.POSITIVE_INFINITY;
+			for (const [state, flow] of oauthFlows) if (flow.createdAt < oldestAt) {
+				oldestAt = flow.createdAt;
+				oldestState = state;
+			}
+			if (oldestState === void 0) break;
+			oauthFlows.delete(oldestState);
+		}
+	}
+	function restoreOAuthFlow(state, flow) {
+		if (consumedStates.has(state)) return;
+		if (oauthFlows.has(state)) return;
+		const nowMs = now();
+		if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) return;
+		pruneOAuthFlows(nowMs);
+		oauthFlows.set(state, flow);
+		evictOAuthFlows();
+	}
+	async function clearStaleOAuthPending(hostId, state) {
+		const attemptKey = `${hostId}:${state}`;
+		if (stalePendingAttempts.has(attemptKey)) return false;
+		stalePendingAttempts.add(attemptKey);
+		try {
+			await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+				if (current === void 0 || !isRecord(current.payload)) return void 0;
+				const pendingRaw = current.payload.oauthPending;
+				if (pendingRaw === void 0 || pendingRaw === null) return void 0;
+				const pending = normalizeOAuthFlow(pendingRaw, hostId);
+				if (pending !== null) {
+					if (now() - pending.flow.createdAt <= OAUTH_FLOW_TTL_MS) return void 0;
+					if (oauthFlows.has(pending.state)) return void 0;
+					if (state !== "" && pending.state !== state) return void 0;
+				} else {
+					const pendingState = isRecord(pendingRaw) && typeof pendingRaw.state === "string" ? pendingRaw.state.trim() : "";
+					if (pendingState !== "" && oauthFlows.has(pendingState)) return void 0;
+					if (state !== "" && pendingState !== state) return void 0;
+				}
+				const payload = { ...current.payload };
+				delete payload.oauthPending;
+				return {
+					...current,
+					payload
+				};
+			});
+			stalePendingAttempts.delete(attemptKey);
+			return true;
+		} catch (error) {
+			warn(`could not clear stale pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`);
+			return false;
+		}
 	}
 	async function loadHosts() {
 		const entries = await credentials.listRecords();
@@ -370,13 +480,32 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			const payload = readPayload(record);
 			if (payload === null) continue;
 			const name = normalizeName(payload.name) ?? id;
-			const url = normalizeBaseUrl(payload.url);
 			const auth = readAuthFields(payload);
-			if ("error" in url || "error" in auth) {
+			if ("error" in auth) {
+				warn(`skipping host ${id} with invalid stored settings`);
+				continue;
+			}
+			const url = resolveHostUrl(payload.url, auth);
+			if ("error" in url) {
 				warn(`skipping host ${id} with invalid stored settings`);
 				continue;
 			}
 			syncOAuthState(id, payload.oauth, url.value);
+			const pendingRaw = payload.oauthPending;
+			const pending = normalizeOAuthFlow(pendingRaw, id);
+			if (pending !== null) {
+				if (now() - pending.flow.createdAt <= OAUTH_FLOW_TTL_MS) restoreOAuthFlow(pending.state, pending.flow);
+				else if (!oauthFlows.has(pending.state)) {
+					if (await clearStaleOAuthPending(id, pending.state)) consumedStates.delete(pending.state);
+				}
+			} else if (pendingRaw !== void 0 && pendingRaw !== null) {
+				const pendingState = isRecord(pendingRaw) && typeof pendingRaw.state === "string" ? pendingRaw.state.trim() : "";
+				if (!(pendingState !== "" && oauthFlows.has(pendingState))) {
+					if (await clearStaleOAuthPending(id, pendingState)) {
+						if (pendingState !== "") consumedStates.delete(pendingState);
+					}
+				}
+			}
 			result.push({
 				id,
 				name,
@@ -572,6 +701,50 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			});
 		} catch (error) {
 			warn(`could not store OAuth tokens for ${hostId}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	async function persistOAuthPending(hostId, state, flow) {
+		try {
+			await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+				if (current === void 0 || !isRecord(current.payload)) return void 0;
+				return {
+					...current,
+					payload: {
+						...current.payload,
+						oauthPending: {
+							state,
+							verifier: flow.verifier,
+							clientId: flow.clientId,
+							tokenEndpoint: flow.tokenEndpoint,
+							resource: flow.resource,
+							redirectUri: flow.redirectUri,
+							locale: flow.locale,
+							createdAt: flow.createdAt
+						}
+					}
+				};
+			});
+		} catch (error) {
+			warn(`could not store pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	async function clearOAuthPending(hostId, state) {
+		try {
+			await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+				if (current === void 0 || !isRecord(current.payload)) return void 0;
+				const pending = current.payload.oauthPending;
+				if (!isRecord(pending) || pending.state !== state) return void 0;
+				const payload = { ...current.payload };
+				delete payload.oauthPending;
+				return {
+					...current,
+					payload
+				};
+			});
+			return true;
+		} catch (error) {
+			warn(`could not clear pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`);
+			return false;
 		}
 	}
 	async function cookieFor(monitor, auth, signal) {
@@ -797,7 +970,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 				if (current === void 0) throw new HubError("not-found");
 				const stored = readPayload(current);
 				const existingAuth = stored === null ? { error: "token" } : readAuthFields(stored);
-				const existingUrl = stored === null ? { error: "url" } : normalizeBaseUrl(stored.url);
+				const existingUrl = stored === null ? { error: "url" } : resolveHostUrl(stored.url, "error" in existingAuth ? {} : existingAuth);
 				urlChanged = ("error" in existingUrl ? null : existingUrl.value) !== url.value;
 				const existingDsh = "error" in existingAuth ? null : existingAuth.dshToken;
 				const nextDsh = token.value ?? existingDsh;
@@ -810,7 +983,10 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 				};
 				delete payload.token;
 				delete payload.accessToken;
-				if (urlChanged) delete payload.oauth;
+				if (urlChanged) {
+					delete payload.oauth;
+					delete payload.oauthPending;
+				}
 				return {
 					...current,
 					payload
@@ -889,13 +1065,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		const pkce = generatePkce();
 		const state = generateState();
 		const nowMs = now();
-		for (const [key, flow] of [...oauthFlows.entries()]) if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) oauthFlows.delete(key);
-		while (oauthFlows.size >= MAX_PENDING_FLOWS) {
-			const oldest = oauthFlows.keys().next();
-			if (oldest.done || oldest.value === void 0) break;
-			oauthFlows.delete(oldest.value);
-		}
-		oauthFlows.set(state, {
+		const flow = {
 			hostId: id,
 			verifier: pkce.verifier,
 			clientId,
@@ -904,7 +1074,11 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			redirectUri,
 			locale: normalizeLocale(input.locale),
 			createdAt: nowMs
-		});
+		};
+		pruneOAuthFlows(nowMs);
+		oauthFlows.set(state, flow);
+		evictOAuthFlows();
+		await persistOAuthPending(id, state, flow);
 		return {
 			authorizeUrl: buildAuthorizeUrl(metadata, {
 				clientId,
@@ -916,9 +1090,22 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		};
 	}
 	async function completeOAuth(params) {
-		const flow = typeof params.state === "string" ? oauthFlows.get(params.state) : void 0;
-		if (flow === void 0) throw new HubError("oauth-expired");
-		oauthFlows.delete(params.state);
+		const state = typeof params.state === "string" ? params.state : "";
+		if (state === "" || consumedStates.has(state)) throw new HubError("oauth-expired");
+		let found = oauthFlows.get(state);
+		if (found === void 0) {
+			await refreshHosts();
+			if (consumedStates.has(state)) throw new HubError("oauth-expired");
+			found = oauthFlows.get(state);
+			if (found === void 0) throw new HubError("oauth-expired");
+		}
+		const flow = found;
+		oauthFlows.delete(state);
+		consumedStates.add(state);
+		if (await clearOAuthPending(flow.hostId, state)) {
+			await reconcileChain;
+			consumedStates.delete(state);
+		}
 		if (now() - flow.createdAt > OAUTH_FLOW_TTL_MS) throw new HubError("oauth-expired");
 		if (typeof params.error === "string" && params.error !== "") {
 			const description = typeof params.errorDescription === "string" && params.errorDescription !== "" ? params.errorDescription : params.error;
@@ -1041,7 +1228,11 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			}), 400);
 		}
 		const state = url.searchParams.get("state") ?? "";
-		const pending = oauthFlows.get(state);
+		let pending = oauthFlows.get(state);
+		if (pending === void 0 && state !== "") {
+			await refreshHosts();
+			pending = oauthFlows.get(state);
+		}
 		const locale = pending?.locale ?? localeFromRequest(request);
 		const code = url.searchParams.get("code") ?? "";
 		const error = url.searchParams.get("error") ?? "";
@@ -1081,6 +1272,8 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		monitors.clear();
 		oauthFlows.clear();
 		oauthStates.clear();
+		consumedStates.clear();
+		stalePendingAttempts.clear();
 		aggregateCache = null;
 		aggregateInFlight = null;
 	}
