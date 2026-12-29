@@ -12,9 +12,9 @@
         "zh": "多主机中心"
       },
       "description": {
-        "en": "Adds a Multi-host hub entry to the left sidebar. On the Hosts tab, register DSH host URLs and DSH launch tokens; a host behind Cloudflare Access signs in from the Hosts tab with Cloudflare Access Managed OAuth, and the hub keeps and refreshes its OAuth tokens on this host. The Cloudflare Access setup button on each host signs in to Cloudflare, selects the host's Access application, enables Managed OAuth, and allows the hub callback URL, so the cf CLI is not needed. The hub reads each host's session list and unread turn notifications through that host's authenticated API. Sessions are grouped by project: choose a machine for a project, then open a session on that host in a new browser tab, where the target host's own browser sign-in applies. Stored tokens stay on this host. Each remote host must trust this host's authority, and each Access application must allow the hub's OAuth callback URL. Removing the plugin removes its sidebar entry and page.",
-        "ja": "左サイドバーに「マルチホストハブ」を追加します。[ホスト] タブで DSH ホストの URL と DSH 起動トークンを登録し、Cloudflare Access 配下のホストは同じ画面から Cloudflare Access の Managed OAuth でサインインします。ハブは OAuth トークンをこのホストに保存して更新します。各ホストの Cloudflare Access セットアップ ボタンから Cloudflare にログインして Access アプリを選ぶと、Managed OAuth の有効化とハブのコールバック URL の追加ができるため、cf CLI は不要です。各ホストの認証済み API からセッション一覧と未読のターン通知を取得し、セッションはプロジェクトごとにまとまります。プロジェクトのマシンを選んでそのホストのセッションを新しいブラウザタブで開けます。開く際は移行先ホストのブラウザサインインが適用されます。保存したトークンはこのホストから出ません。各リモートホストはこのホストの authority を信頼している必要があり、各 Access アプリケーションはハブの OAuth コールバック URL を許可している必要があります。プラグインを削除すると、サイドバーの項目とページが削除されます。",
-        "zh": "在左侧边栏添加“多主机中心”入口。在“主机”标签页注册 DSH 主机的 URL 和 DSH 启动令牌；位于 Cloudflare Access 之后的主机可从同一界面使用 Cloudflare Access Managed OAuth 登录，当前主机会保存并刷新其 OAuth 令牌。每台主机上的 Cloudflare Access 设置按钮可登录 Cloudflare、选择该主机的 Access 应用、启用 Managed OAuth 并允许中心的回调 URL，因此无需使用 cf CLI。中心通过各主机经过认证的 API 读取会话列表和未读回合通知。会话按项目分组：为项目选择机器，然后在新浏览器标签页中打开该主机上的会话，打开时使用目标主机自身的浏览器登录状态。保存的令牌不会离开当前主机。每台远程主机必须信任当前主机的 authority，每个 Access 应用都必须允许中心的 OAuth 回调 URL。移除插件会删除其侧边栏入口和页面。"
+        "en": "Adds a Multi-host hub entry to the left sidebar. On the Hosts tab, register DSH host URLs and DSH tokens or sign-in URLs; a host behind Cloudflare Access signs in from the Hosts tab with Cloudflare Access Managed OAuth, and the hub keeps and refreshes its OAuth tokens on this host. The Cloudflare Access setup button on each host signs in to Cloudflare, selects the host's Access application, enables Managed OAuth, and allows the hub callback URL, so the cf CLI is not needed. The hub reads each host's session list and unread turn notifications through that host's authenticated API. Sessions are grouped by project: choose a machine for a project, then open a session on that host in a new browser tab, where the target host's own browser sign-in applies. Stored tokens stay on this host. Each remote host must trust this host's authority, and each Access application must allow the hub's OAuth callback URL. Removing the plugin removes its sidebar entry and page.",
+        "ja": "左サイドバーに「マルチホストハブ」を追加します。[ホスト] タブで DSH ホストの URL と DSH 認証トークンまたは認証 URL を登録し、Cloudflare Access 配下のホストは同じ画面から Cloudflare Access の Managed OAuth でサインインします。ハブは OAuth トークンをこのホストに保存して更新します。各ホストの Cloudflare Access セットアップ ボタンから Cloudflare にログインして Access アプリを選ぶと、Managed OAuth の有効化とハブのコールバック URL の追加ができるため、cf CLI は不要です。各ホストの認証済み API からセッション一覧と未読のターン通知を取得し、セッションはプロジェクトごとにまとまります。プロジェクトのマシンを選んでそのホストのセッションを新しいブラウザタブで開けます。開く際は移行先ホストのブラウザサインインが適用されます。保存したトークンはこのホストから出ません。各リモートホストはこのホストの authority を信頼している必要があり、各 Access アプリケーションはハブの OAuth コールバック URL を許可している必要があります。プラグインを削除すると、サイドバーの項目とページが削除されます。",
+        "zh": "在左侧边栏添加“多主机中心”入口。在“主机”标签页注册 DSH 主机的 URL 和 DSH 令牌或登录 URL；位于 Cloudflare Access 之后的主机可从同一界面使用 Cloudflare Access Managed OAuth 登录，当前主机会保存并刷新其 OAuth 令牌。每台主机上的 Cloudflare Access 设置按钮可登录 Cloudflare、选择该主机的 Access 应用、启用 Managed OAuth 并允许中心的回调 URL，因此无需使用 cf CLI。中心通过各主机经过认证的 API 读取会话列表和未读回合通知。会话按项目分组：为项目选择机器，然后在新浏览器标签页中打开该主机上的会话，打开时使用目标主机自身的浏览器登录状态。保存的令牌不会离开当前主机。每台远程主机必须信任当前主机的 authority，每个 Access 应用都必须允许中心的 OAuth 回调 URL。移除插件会删除其侧边栏入口和页面。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2Ij4KICA8cGF0aCBkPSJNMTggMTggOC42IDEwTTE4IDE4IDI3LjQgMTBNMTggMThWMjgiIHN0cm9rZT0iIzI0N2JiZiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTgiIHI9IjQuNiIgZmlsbD0iIzI0N2JiZiIvPgogIDxjaXJjbGUgY3g9IjgiIGN5PSI5LjQiIHI9IjMuMiIgZmlsbD0iIzdmYjJkYyIvPgogIDxjaXJjbGUgY3g9IjI4IiBjeT0iOS40IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI5IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KPC9zdmc+Cg==",
       "author": "OJII3",
@@ -36,12 +36,12 @@
       },
       "versions": [
         {
-          "version": "0.2.0",
-          "publishTimestamp": 1798577036,
+          "version": "0.3.0",
+          "publishTimestamp": 1798578398,
           "source": {
             "type": "git",
             "url": "https://github.com/OJII3/dsh-plugins",
-            "commit": "33a6b596a102d95ec0c296454016cda0556ff223",
+            "commit": "69acfbd786a4d05ed5331243f2998280661ed33e",
             "path": "plugins/multi-host-hub"
           },
           "engines": {
