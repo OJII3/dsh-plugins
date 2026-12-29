@@ -28,6 +28,16 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Build plugins
+        run: bun run build
+
+      - name: Check built plugins are current
+        run: |
+          if [ -n "$(git status --porcelain -- plugins)" ]; then
+            git status --short -- plugins
+            exit 1
+          fi
+
       - name: Type check
         run: bun run typecheck
 

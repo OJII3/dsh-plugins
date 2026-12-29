@@ -23,7 +23,8 @@ import {
   storageKey,
   workspaceDeleteFromChange,
   workspacePutFromChange,
-} from './helpers.js'
+} from './helpers.ts'
+import type { AppliedRecord, ModelSelection, SessionMemoryState } from './helpers.ts'
 
 export const name = 'project-model-memory'
 export const inject = ['storageDomain', 'sessionProjections', 'llm']
@@ -33,9 +34,8 @@ const CATALOG_TTL_MS = 30_000
 
 /**
  * Mount the plugin.
- * @param {any} ctx - Plugin context.
  */
-export async function apply(ctx) {
+export async function apply(ctx: any): Promise<void> {
   const domain = await ctx.storageDomain.open(DOMAIN_SPEC)
   try {
     await mount(ctx, domain)
@@ -47,31 +47,26 @@ export async function apply(ctx) {
 
 /**
  * Register the projection, listeners, and storage lifecycle on an opened domain.
- * @param {any} ctx - Plugin context.
- * @param {any} domain - Opened project-model-memory storage domain.
  */
-async function mount(ctx, domain) {
+async function mount(ctx: any, domain: any): Promise<void> {
   const workspaceTable = domain.table(WORKSPACE_TABLE_NAME)
   const appliedTable = domain.table(APPLIED_TABLE_NAME)
   const projection = await ctx.sessionProjections.register(USED_PROJECTION_DEFINITION)
 
   let active = true
-  let writeTail = Promise.resolve()
-  const applyingSessions = new WeakSet()
-  /** @type {Map<string, import('./helpers.js').AppliedRecord>} */
-  const appliedByKey = new Map()
-  const warnedSessions = new WeakSet()
+  let writeTail: Promise<void> = Promise.resolve()
+  const applyingSessions = new WeakSet<object>()
+  const appliedByKey = new Map<string, AppliedRecord>()
+  const warnedSessions = new WeakSet<object>()
 
-  /** @param {string} message */
-  const logWarn = (message) => {
+  const logWarn = (message: string): void => {
     ctx.logger.warn(`project-model-memory: ${message}`)
   }
 
   /**
-   * @param {string} label - What failed.
-   * @param {Promise<unknown>} promise - Promise that must not reject unhandled.
+   * What failed.
    */
-  const ignoreRejection = (label, promise) => {
+  const ignoreRejection = (label: string, promise: Promise<unknown>): void => {
     promise.catch(error => logWarn(`${label} failed: ${String(error)}`))
   }
 
@@ -98,9 +93,8 @@ async function mount(ctx, domain) {
    * Serialize every storage mutation so a compare-then-write cannot interleave
    * with another observation or cleanup. Tasks accepted before disposal still
    * run; new tasks are refused by the callers.
-   * @param {() => Promise<void>} task - Storage work.
    */
-  const enqueue = (task) => {
+  const enqueue = (task: () => Promise<void>): void => {
     const run = async () => {
       try {
         await task()
@@ -111,30 +105,21 @@ async function mount(ctx, domain) {
     writeTail = writeTail.then(run, run)
   }
 
-  /** @type {Map<string, { valid: boolean, checkedAt: number }>} */
-  const catalogEntries = new Map()
-  /** @type {Map<string, Promise<boolean | undefined>>} */
-  const catalogChecks = new Map()
-  /** @type {Set<string>} */
-  const catalogErrorLogged = new Set()
+  const catalogEntries = new Map<string, { valid: boolean; checkedAt: number }>()
+  const catalogChecks = new Map<string, Promise<boolean | undefined>>()
+  const catalogErrorLogged = new Set<string>()
 
   /**
    * Read the last confirmed catalog result, even when its refresh interval has
    * elapsed. A stale result keeps synchronous application working while
    * `warmCatalog` refreshes it in the background.
-   * @param {import('./helpers.js').ModelSelection} selection - Selection to check.
-   * @returns {boolean | undefined} Last confirmed validity, or undefined.
    */
-  const readCatalog = (selection) => {
+  const readCatalog = (selection: ModelSelection): boolean | undefined => {
     const entry = catalogEntries.get(catalogKey(selection))
     return entry === undefined ? undefined : entry.valid
   }
 
-  /**
-   * @param {import('./helpers.js').ModelSelection} selection - Selection to check.
-   * @returns {boolean} Whether the cached result is still fresh.
-   */
-  const isCatalogFresh = (selection) => {
+  const isCatalogFresh = (selection: ModelSelection): boolean => {
     const entry = catalogEntries.get(catalogKey(selection))
     return entry !== undefined && Date.now() - entry.checkedAt < CATALOG_TTL_MS
   }
@@ -144,16 +129,14 @@ async function mount(ctx, domain) {
    * catalog. Concurrent checks of the same route share one request. A failure
    * is not cached as "not in catalog"; it is logged once per route until a
    * later check succeeds.
-   * @param {import('./helpers.js').ModelSelection} selection - Selection to check.
-   * @returns {Promise<boolean | undefined>} Validity, or undefined on error.
    */
-  const checkCatalog = (selection) => {
+  const checkCatalog = (selection: ModelSelection): Promise<boolean | undefined> => {
     const key = catalogKey(selection)
     const pending = catalogChecks.get(key)
     if (pending !== undefined) return pending
-    const check = (async () => {
+    const check = (async (): Promise<boolean | undefined> => {
       try {
-        const valid = await ctx.llm.isModelInCatalog(selection.provider, selection.model)
+        const valid: boolean = await ctx.llm.isModelInCatalog(selection.provider, selection.model)
         catalogEntries.set(key, { valid, checkedAt: Date.now() })
         catalogErrorLogged.delete(key)
         return valid
@@ -173,9 +156,8 @@ async function mount(ctx, domain) {
 
   /**
    * Start a background catalog refresh when the cached result is missing or stale.
-   * @param {import('./helpers.js').ModelSelection} selection - Selection to check.
    */
-  const warmCatalog = (selection) => {
+  const warmCatalog = (selection: ModelSelection): void => {
     if (!isCatalogFresh(selection)) {
       ignoreRejection('catalog check', checkCatalog(selection))
     }
@@ -183,10 +165,8 @@ async function mount(ctx, domain) {
 
   /**
    * Read the remembered selection for one workspace.
-   * @param {string} workspaceId - Workspace id.
-   * @returns {import('./helpers.js').ModelSelection | undefined} Remembered selection.
    */
-  const readMemory = (workspaceId) => {
+  const readMemory = (workspaceId: string): ModelSelection | undefined => {
     try {
       return workspaceTable.get(storageKey(String(workspaceId)))
     } catch (error) {
@@ -197,21 +177,16 @@ async function mount(ctx, domain) {
 
   /**
    * Read the record of the selection this plugin applied to a session.
-   * @param {string} sessionId - Session id.
-   * @returns {import('./helpers.js').AppliedRecord | null} Applied record, or null.
    */
-  const readApplied = (sessionId) => appliedByKey.get(storageKey(String(sessionId))) ?? null
+  const readApplied = (sessionId: string): AppliedRecord | null => appliedByKey.get(storageKey(String(sessionId))) ?? null
 
   /**
    * Record that this plugin applied a selection to a session. The marker is
    * kept across request headers so an older plugin-applied model can never
    * overwrite a newer remembered model; it is cleared by an explicit user
    * selection, session deletion, or workspace cleanup.
-   * @param {any} session - Session that received the selection.
-   * @param {string} workspaceId - Workspace that supplied the selection.
-   * @param {import('./helpers.js').ModelSelection} selection - Applied selection.
    */
-  const rememberApplied = (session, workspaceId, selection) => {
+  const rememberApplied = (session: any, workspaceId: string, selection: ModelSelection): void => {
     const key = storageKey(String(session.id))
     const next = { workspaceId: String(workspaceId), selection }
     const current = appliedByKey.get(key)
@@ -228,9 +203,8 @@ async function mount(ctx, domain) {
 
   /**
    * Clear a session's plugin-applied marker.
-   * @param {string} sessionId - Session id.
    */
-  const forgetApplied = (sessionId) => {
+  const forgetApplied = (sessionId: string): void => {
     const key = storageKey(String(sessionId))
     if (!appliedByKey.has(key)) return
     appliedByKey.delete(key)
@@ -242,10 +216,8 @@ async function mount(ctx, domain) {
 
   /**
    * Report a session inspection failure once per session object.
-   * @param {any} session - Session being inspected.
-   * @param {unknown} error - Failure.
    */
-  const warnSession = (session, error) => {
+  const warnSession = (session: any, error: unknown): void => {
     if (session !== null && typeof session === 'object') {
       if (warnedSessions.has(session)) return
       warnedSessions.add(session)
@@ -255,10 +227,8 @@ async function mount(ctx, domain) {
 
   /**
    * Read the plugin's projection state for one Session.
-   * @param {any} session - Session to inspect.
-   * @returns {import('./helpers.js').SessionMemoryState | undefined} Projection state.
    */
-  const readSessionState = (session) => {
+  const readSessionState = (session: any): SessionMemoryState | undefined => {
     try {
       return projection.stateOf(session)
     } catch (error) {
@@ -270,10 +240,8 @@ async function mount(ctx, domain) {
   /**
    * Whether a session is unused or holds only a replaceable plugin-applied
    * choice on a blank session.
-   * @param {any} session - Session to inspect.
-   * @returns {boolean} Whether the workspace model may be applied.
    */
-  const isEligibleForMemory = (session) => {
+  const isEligibleForMemory = (session: any): boolean => {
     const state = readSessionState(session)
     if (state === undefined) return false
     if (isUnusedState(state)) return true
@@ -282,10 +250,8 @@ async function mount(ctx, domain) {
 
   /**
    * Check that an Agent is still the live registry entry for its id.
-   * @param {any} agent - Candidate Agent.
-   * @returns {boolean} Whether the Agent may still be written to.
    */
-  const isLiveAgent = (agent) => {
+  const isLiveAgent = (agent: any): boolean => {
     const agents = ctx.get('agents')
     if (agents === undefined) return true
     return agents.get(agent.id) === agent
@@ -294,12 +260,8 @@ async function mount(ctx, domain) {
   /**
    * Select a remembered model on an eligible live Agent. The caller has already
    * validated the selection against the provider catalog.
-   * @param {any} agent - Target Agent.
-   * @param {string} workspaceId - Workspace that supplied the selection.
-   * @param {import('./helpers.js').ModelSelection} selection - Model to select.
-   * @returns {boolean} Whether the selection was applied.
    */
-  const applySelection = (agent, workspaceId, selection) => {
+  const applySelection = (agent: any, workspaceId: string, selection: ModelSelection): boolean => {
     if (!active || !isLiveAgent(agent)) return false
     if (!isEligibleForMemory(agent.session)) return false
     try {
@@ -319,12 +281,8 @@ async function mount(ctx, domain) {
    * Validate a remembered model asynchronously and then apply it only if the
    * Agent is still live, the session is still eligible, and the workspace
    * memory still names the same selection.
-   * @param {any} agent - Target Agent.
-   * @param {string} workspaceId - Workspace that supplied the selection.
-   * @param {import('./helpers.js').ModelSelection} selection - Remembered selection.
-   * @returns {Promise<boolean>} Whether the selection was applied.
    */
-  const validateThenApply = async (agent, workspaceId, selection) => {
+  const validateThenApply = async (agent: any, workspaceId: string, selection: ModelSelection): Promise<boolean> => {
     const valid = await checkCatalog(selection)
     if (valid !== true || !active) return false
     if (!isLiveAgent(agent) || !isEligibleForMemory(agent.session)) return false
@@ -336,11 +294,8 @@ async function mount(ctx, domain) {
   /**
    * Apply synchronously from the last confirmed catalog result; when no result
    * exists yet, start a background validation that cannot touch a started turn.
-   * @param {any} agent - Target Agent.
-   * @param {string} workspaceId - Workspace that supplies the memory.
-   * @returns {boolean} Whether the selection was applied immediately.
    */
-  const scheduleApply = (agent, workspaceId) => {
+  const scheduleApply = (agent: any, workspaceId: string): boolean => {
     if (!active || !isLiveAgent(agent) || !isEligibleForMemory(agent.session)) return false
     const selection = readMemory(workspaceId)
     if (selection === undefined) return false
@@ -363,9 +318,8 @@ async function mount(ctx, domain) {
    * Apply a workspace's remembered model to every eligible live session in it.
    * This updates blank sessions that were reused without an agent/created or
    * workspace-write event.
-   * @param {string} workspaceId - Workspace id.
    */
-  const applyMemoryToWorkspace = (workspaceId) => {
+  const applyMemoryToWorkspace = (workspaceId: string): void => {
     if (!active) return
     const registry = ctx.get('workspaceRegistry')
     if (registry === undefined || typeof registry.get !== 'function') return
@@ -381,10 +335,8 @@ async function mount(ctx, domain) {
 
   /**
    * Remember one selection for a workspace, skipping an unchanged write.
-   * @param {string} workspaceId - Workspace id.
-   * @param {import('./helpers.js').ModelSelection} selection - Last used selection.
    */
-  const saveSelection = (workspaceId, selection) => {
+  const saveSelection = (workspaceId: string, selection: ModelSelection): void => {
     if (!active) return
     const key = storageKey(String(workspaceId))
     // Do not skip before enqueueing: the table read would see the value before
@@ -403,12 +355,11 @@ async function mount(ctx, domain) {
 
   /**
    * Forget a deleted workspace's remembered selection.
-   * @param {string} workspaceId - Deleted workspace id.
    */
-  const deleteMemory = (workspaceId) => {
+  const deleteMemory = (workspaceId: string): void => {
     if (!active) return
     const key = storageKey(String(workspaceId))
-    const appliedKeys = []
+    const appliedKeys: string[] = []
     for (const [appliedKey, record] of appliedByKey) {
       if (record.workspaceId === String(workspaceId)) {
         appliedByKey.delete(appliedKey)
@@ -428,10 +379,8 @@ async function mount(ctx, domain) {
   /**
    * Remove remembered models whose workspace no longer exists. Runs again when
    * the Workspace registry becomes available or reloads.
-   * @param {boolean} force - Run even when an earlier cleanup already finished.
-   * @param {any} registry - Active Workspace registry.
    */
-  const scheduleCleanup = (force = false, registry = ctx.get('workspaceRegistry')) => {
+  const scheduleCleanup = (force = false, registry: any = ctx.get('workspaceRegistry')): void => {
     if (!active) return
     if (cleanupScheduled) {
       if (force) cleanupForcePending = true
@@ -445,17 +394,17 @@ async function mount(ctx, domain) {
     enqueue(async () => {
       try {
         if (!active) return
-        const liveIds = new Set()
-        const liveKeys = new Set()
+        const liveIds = new Set<string>()
+        const liveKeys = new Set<string>()
         for (const workspace of registry.list()) {
           liveIds.add(String(workspace.id))
           liveKeys.add(storageKey(String(workspace.id)))
         }
-        const stale = []
+        const stale: string[] = []
         for (const key of workspaceTable.keys()) {
           if (!liveKeys.has(key)) stale.push(key)
         }
-        const staleApplied = []
+        const staleApplied: string[] = []
         for (const [key, record] of appliedByKey) {
           if (!liveIds.has(record.workspaceId)) {
             appliedByKey.delete(key)
@@ -477,8 +426,10 @@ async function mount(ctx, domain) {
     })
   }
 
-  /** Warm catalog validation for every remembered model at startup. */
-  const warmStoredSelections = () => {
+  /**
+   * Warm catalog validation for every remembered model at startup.
+   */
+  const warmStoredSelections = (): void => {
     try {
       for (const [, stored] of workspaceTable.entries()) {
         const selection = normalizeSelection(stored)
@@ -489,11 +440,11 @@ async function mount(ctx, domain) {
     }
   }
 
-  ctx.on('session/event', (session, event) => {
+  ctx.on('session/event', (session: any, event: unknown) => {
     if (!active) return
     try {
       if (event === null || typeof event !== 'object') return
-      const type = event.type
+      const type = (event as { type?: unknown }).type
       if (type === 'model/selection') {
         // Our own application is recorded separately; the workspace already
         // holds this selection.
@@ -531,7 +482,7 @@ async function mount(ctx, domain) {
     }
   })
 
-  ctx.on('agent/created', ({ agent, source }) => {
+  ctx.on('agent/created', ({ agent, source }: any) => {
     if (!active) return
     try {
       // A fresh Session is attached to its Workspace after agent/created, so
@@ -551,7 +502,7 @@ async function mount(ctx, domain) {
     }
   })
 
-  ctx.on('agent/inbox/inserted', ({ agent }) => {
+  ctx.on('agent/inbox/inserted', ({ agent }: any) => {
     if (!active) return
     try {
       const registry = ctx.get('workspaceRegistry')
@@ -565,7 +516,7 @@ async function mount(ctx, domain) {
     }
   })
 
-  ctx.on('domain/changed', (change) => {
+  ctx.on('domain/changed', (change: unknown) => {
     if (!active) return
     try {
       const deletedId = workspaceDeleteFromChange(change)
@@ -591,7 +542,7 @@ async function mount(ctx, domain) {
     }
   })
 
-  ctx.on('workspace/session-deleted', (request) => {
+  ctx.on('workspace/session-deleted', (request: unknown) => {
     if (!active) return
     try {
       for (const sessionId of deletedSessionIds(request)) forgetApplied(sessionId)
@@ -602,7 +553,7 @@ async function mount(ctx, domain) {
 
   // Re-run cleanup whenever the Workspace registry becomes available or
   // reloads, and also attempt it immediately when it is already active.
-  ctx.inject(['workspaceRegistry'], (workspaceCtx) => {
+  ctx.inject(['workspaceRegistry'], (workspaceCtx: any) => {
     scheduleCleanup(true, workspaceCtx.workspaceRegistry)
   })
   scheduleCleanup()

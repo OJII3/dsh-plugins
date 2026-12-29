@@ -1,6 +1,23 @@
-/** Host half of the multi-host hub: persisted host settings and aggregation routes. */
-import { SCOPE, createHub } from './lib/hub.js'
-import { CLOUDFLARE_RECORD_ID, resolveCloudflareConfig } from './lib/cloudflare.js'
+import { SCOPE, createHub } from './hub.js'
+import type { CredentialsService } from './hub.js'
+import { CLOUDFLARE_RECORD_ID, resolveCloudflareConfig } from './cloudflare.js'
+
+interface HostContext {
+  credentials: CredentialsService
+  logger?: { warn: (...args: unknown[]) => void }
+  connection: {
+    fetch: {
+      register(route: {
+        path: string
+        methods: string[]
+        requestBody: string
+        fetch: (request: Request) => Promise<Response>
+      }): unknown
+    }
+  }
+  effect(fn: () => unknown, label?: string): unknown
+  on(event: string, handler: (key: unknown) => void): unknown
+}
 
 /** Stable plugin name. */
 export const name = 'multi-host-hub'
@@ -8,12 +25,7 @@ export const name = 'multi-host-hub'
 /** Host services required by the hub. */
 export const inject = ['connection', 'credentials']
 
-/**
- * Register the hub's authenticated routes and host monitors.
- * @param {any} ctx - Host plugin context.
- * @returns {Promise<void>} resolves after the first host read.
- */
-export async function apply(ctx) {
+export async function apply(ctx: HostContext): Promise<void> {
   const hub = createHub({
     credentials: ctx.credentials,
     logger: ctx.logger ?? console,

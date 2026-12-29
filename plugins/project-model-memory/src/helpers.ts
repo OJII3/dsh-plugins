@@ -5,11 +5,27 @@
  */
 import { Buffer } from 'node:buffer'
 
-/**
- * @typedef {{ provider: string, model: string, reasoningEffort?: string }} ModelSelection
- * @typedef {{ selection: ModelSelection | null, requested: boolean, started: boolean }} SessionMemoryState
- * @typedef {{ workspaceId: string, selection: ModelSelection }} AppliedRecord
- */
+export interface ModelSelection {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
+export interface SessionMemoryState {
+  selection: ModelSelection | null
+  requested: boolean
+  started: boolean
+}
+
+export interface AppliedRecord {
+  workspaceId: string
+  selection: ModelSelection
+}
+
+export interface ValidationSchema<T> {
+  parse(value: unknown): T
+  safeParse(value: unknown): { success: true; data: T } | { success: false; error: Error }
+}
 
 /** Storage domain name; must match the storage layer's unit-name rule. */
 export const DOMAIN_NAME = 'project_model_memory'
@@ -27,10 +43,8 @@ export const USED_PROJECTION_KEY = 'projectModelMemoryUsed'
  * Encode an arbitrary id as a path-safe storage key. The storage layer's
  * per-record layout requires keys matching `[a-zA-Z0-9_-]+`, while Session ids
  * are unvalidated branded strings.
- * @param {string} id - Workspace or Session id.
- * @returns {string} A path-safe key.
  */
-export function storageKey(id) {
+export function storageKey(id: string): string {
   return Buffer.from(String(id), 'utf8').toString('base64url')
 }
 
@@ -38,12 +52,10 @@ export function storageKey(id) {
  * Normalize one untrusted model selection from an event, a request header, or
  * stored data. Absent or malformed fields are rejected so a bad value never
  * reaches the Agent model selection.
- * @param {unknown} value - Candidate selection.
- * @returns {ModelSelection | undefined} A detached selection, or undefined.
  */
-export function normalizeSelection(value) {
+export function normalizeSelection(value: unknown): ModelSelection | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const record = /** @type {Record<string, unknown>} */ (value)
+  const record = value as Record<string, unknown>
   const { provider, model, reasoningEffort } = record
   if (typeof provider !== 'string' || provider.length === 0) return undefined
   if (typeof model !== 'string' || model.length === 0) return undefined
@@ -57,11 +69,11 @@ export function normalizeSelection(value) {
 /**
  * Compare two selections exactly, treating an absent reasoning effort as its
  * own value (the Agent model selection contract).
- * @param {ModelSelection | null | undefined} left - First selection.
- * @param {ModelSelection | null | undefined} right - Second selection.
- * @returns {boolean} Whether both name the same provider, model, and effort.
  */
-export function sameSelection(left, right) {
+export function sameSelection(
+  left: ModelSelection | null | undefined,
+  right: ModelSelection | null | undefined,
+): boolean {
   if (left === null || left === undefined || right === null || right === undefined) return false
   return left.provider === right.provider
     && left.model === right.model
@@ -72,20 +84,18 @@ export function sameSelection(left, right) {
  * Extract a model selection from a `request/header` event, omitting a
  * reasoning effort the adapter defaulted (mirroring the Agent's own selection
  * projection, so a defaulted effort is never pinned as a choice).
- * @param {unknown} data - The `request/header` event data.
- * @returns {ModelSelection | undefined} The selection, or undefined.
  */
-function selectionFromRequestHeader(data) {
+function selectionFromRequestHeader(data: unknown): ModelSelection | undefined {
   if (data === null || typeof data !== 'object') return undefined
-  const header = /** @type {{ header?: unknown }} */ (data).header
+  const header = (data as { header?: unknown }).header
   if (header === null || typeof header !== 'object') return undefined
-  const headerRecord = /** @type {{ config?: unknown, adapterDefaults?: unknown }} */ (header)
+  const headerRecord = header as { config?: unknown; adapterDefaults?: unknown }
   const config = headerRecord.config
   if (config === null || typeof config !== 'object') return undefined
-  const configRecord = /** @type {{ provider?: unknown, model?: unknown, reasoningEffort?: unknown }} */ (config)
+  const configRecord = config as { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
   const defaults = headerRecord.adapterDefaults
   const defaultedEffort = defaults !== null && typeof defaults === 'object'
-    && /** @type {{ reasoningEffort?: unknown }} */ (defaults).reasoningEffort === true
+    && (defaults as { reasoningEffort?: unknown }).reasoningEffort === true
   return normalizeSelection({
     provider: configRecord.provider,
     model: configRecord.model,
@@ -96,12 +106,10 @@ function selectionFromRequestHeader(data) {
 /**
  * Extract the selection a session event records. Other event types are
  * ignored cheaply so the session-wide listener stays cheap.
- * @param {unknown} event - One committed session event.
- * @returns {ModelSelection | undefined} The selection, or undefined.
  */
-export function selectionFromSessionEvent(event) {
+export function selectionFromSessionEvent(event: unknown): ModelSelection | undefined {
   if (event === null || typeof event !== 'object') return undefined
-  const record = /** @type {{ type?: unknown, data?: unknown }} */ (event)
+  const record = event as { type?: unknown; data?: unknown }
   if (record.type === 'model/selection') return normalizeSelection(record.data)
   if (record.type === 'request/header') return selectionFromRequestHeader(record.data)
   return undefined
@@ -109,22 +117,17 @@ export function selectionFromSessionEvent(event) {
 
 /**
  * Key one catalog membership check by provider and model.
- * @param {ModelSelection} selection - Selection to key.
- * @returns {string} Stable cache key.
  */
-export function catalogKey(selection) {
+export function catalogKey(selection: ModelSelection): string {
   return `${selection.provider}\u0000${selection.model}`
 }
 
 /**
  * Build a schema object compatible with the runtime's Zod usage (`parse`) and
  * Zod's `safeParse` shape.
- * @template T
- * @param {(value: unknown) => T} validate - Validator returning the normalized value or throwing.
- * @returns {{ parse(value: unknown): T, safeParse(value: unknown): { success: true, data: T } | { success: false, error: Error } }} Schema.
  */
-function makeSchema(validate) {
-  const schema = {
+function makeSchema<T>(validate: (value: unknown) => T): ValidationSchema<T> {
+  const schema: ValidationSchema<T> = {
     safeParse(value) {
       try {
         return { success: true, data: validate(value) }
@@ -146,11 +149,9 @@ function makeSchema(validate) {
 
 /**
  * Build a validation error carrying a Zod-like `issues` array.
- * @param {string} message - Failure message.
- * @returns {Error & { issues: Array<{ message: string, path: unknown[] }> }} Error.
  */
-function schemaError(message) {
-  const error = /** @type {Error & { issues: Array<{ message: string, path: unknown[] }> }} */ (new Error(message))
+function schemaError(message: string): Error & { issues: Array<{ message: string; path: unknown[] }> } {
+  const error = new Error(message) as Error & { issues: Array<{ message: string; path: unknown[] }> }
   error.name = 'SchemaError'
   error.issues = [{ message, path: [] }]
   return error
@@ -158,9 +159,8 @@ function schemaError(message) {
 
 /**
  * Validate one stored selection record at the storage-domain boundary.
- * @type {{ parse(value: unknown): ModelSelection, safeParse(value: unknown): { success: true, data: ModelSelection } | { success: false, error: Error } }}
  */
-export const SELECTION_VALUE_SCHEMA = makeSchema((value) => {
+export const SELECTION_VALUE_SCHEMA: ValidationSchema<ModelSelection> = makeSchema((value) => {
   const selection = normalizeSelection(value)
   if (selection === undefined) throw schemaError('invalid model selection record')
   return selection
@@ -168,12 +168,10 @@ export const SELECTION_VALUE_SCHEMA = makeSchema((value) => {
 
 /**
  * Normalize one stored plugin-applied record.
- * @param {unknown} value - Candidate record.
- * @returns {AppliedRecord | undefined} Normalized record, or undefined.
  */
-export function normalizeAppliedRecord(value) {
+export function normalizeAppliedRecord(value: unknown): AppliedRecord | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const record = /** @type {{ workspaceId?: unknown, selection?: unknown }} */ (value)
+  const record = value as { workspaceId?: unknown; selection?: unknown }
   if (typeof record.workspaceId !== 'string' || record.workspaceId.length === 0) return undefined
   const selection = normalizeSelection(record.selection)
   if (selection === undefined) return undefined
@@ -182,9 +180,8 @@ export function normalizeAppliedRecord(value) {
 
 /**
  * Validate one stored plugin-applied record at the storage-domain boundary.
- * @type {{ parse(value: unknown): AppliedRecord, safeParse(value: unknown): { success: true, data: AppliedRecord } | { success: false, error: Error } }}
  */
-export const APPLIED_RECORD_SCHEMA = makeSchema((value) => {
+export const APPLIED_RECORD_SCHEMA: ValidationSchema<AppliedRecord> = makeSchema((value) => {
   const record = normalizeAppliedRecord(value)
   if (record === undefined) throw schemaError('invalid applied model record')
   return record
@@ -211,17 +208,16 @@ export const DOMAIN_SPEC = {
 /**
  * Validate the plugin's host-only projection state at the persisted-cache
  * boundary.
- * @type {{ parse(value: unknown): SessionMemoryState, safeParse(value: unknown): { success: true, data: SessionMemoryState } | { success: false, error: Error } }}
  */
-export const USED_STATE_SCHEMA = makeSchema((value) => {
+export const USED_STATE_SCHEMA: ValidationSchema<SessionMemoryState> = makeSchema((value) => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw schemaError('invalid project-model-memory state')
   }
-  const record = /** @type {{ selection?: unknown, requested?: unknown, started?: unknown }} */ (value)
+  const record = value as { selection?: unknown; requested?: unknown; started?: unknown }
   if (typeof record.requested !== 'boolean' || typeof record.started !== 'boolean') {
     throw schemaError('invalid project-model-memory state')
   }
-  let selection = null
+  let selection: ModelSelection | null = null
   if (record.selection !== null && record.selection !== undefined) {
     const normalized = normalizeSelection(record.selection)
     if (normalized === undefined) throw schemaError('invalid project-model-memory state')
@@ -240,18 +236,15 @@ export const USED_PROJECTION_DEFINITION = {
   key: USED_PROJECTION_KEY,
   stateVersion: 2,
   stateSchema: USED_STATE_SCHEMA,
-  /** @returns {SessionMemoryState} */
-  init() {
+  init(): SessionMemoryState {
     return { selection: null, requested: false, started: false }
   },
   /**
-   * @param {SessionMemoryState} state - Previous state.
-   * @param {unknown} event - Next committed session event.
-   * @returns {SessionMemoryState} Same reference when the event is ignored.
+   * Same reference when the event is ignored.
    */
-  apply(state, event) {
+  apply(state: SessionMemoryState, event: unknown): SessionMemoryState {
     if (event === null || typeof event !== 'object') return state
-    const record = /** @type {{ type?: unknown, data?: unknown }} */ (event)
+    const record = event as { type?: unknown; data?: unknown }
     if (record.type === 'model/selection') {
       const selection = normalizeSelection(record.data)
       if (selection === undefined) return state
@@ -270,38 +263,33 @@ export const USED_PROJECTION_DEFINITION = {
 
 /**
  * Whether a projection state describes an unused session.
- * @param {unknown} state - Projection state.
- * @returns {boolean} True only before any choice, request, or turn.
  */
-export function isUnusedState(state) {
-  return state !== null
-    && typeof state === 'object'
-    && /** @type {{ selection?: unknown, requested?: unknown, started?: unknown }} */ (state).selection === null
-    && /** @type {{ selection?: unknown, requested?: unknown, started?: unknown }} */ (state).requested === false
-    && /** @type {{ selection?: unknown, requested?: unknown, started?: unknown }} */ (state).started === false
+export function isUnusedState(state: unknown): boolean {
+  if (state === null || typeof state !== 'object') return false
+  const record = state as { selection?: unknown; requested?: unknown; started?: unknown }
+  return record.selection === null
+    && record.requested === false
+    && record.started === false
 }
 
 /**
  * Whether a session recorded an explicit model choice.
- * @param {unknown} state - Projection state.
- * @returns {boolean} True when a `model/selection` event exists in the log.
  */
-export function hasRecordedSelection(state) {
-  return state !== null
-    && typeof state === 'object'
-    && /** @type {{ selection?: unknown }} */ (state).selection !== null
-    && /** @type {{ selection?: unknown }} */ (state).selection !== undefined
+export function hasRecordedSelection(state: unknown): boolean {
+  if (state === null || typeof state !== 'object') return false
+  const record = state as { selection?: unknown }
+  return record.selection !== null && record.selection !== undefined
 }
 
 /**
  * Whether the latest recorded choice equals one selection.
- * @param {unknown} state - Projection state.
- * @param {ModelSelection | null | undefined} selection - Selection to compare.
- * @returns {boolean} Whether they match.
  */
-export function selectionMatchesState(state, selection) {
+export function selectionMatchesState(
+  state: unknown,
+  selection: ModelSelection | null | undefined,
+): boolean {
   if (state === null || typeof state !== 'object') return false
-  const recorded = /** @type {{ selection?: ModelSelection | null }} */ (state).selection
+  const recorded = (state as { selection?: ModelSelection | null }).selection
   return recorded !== null && recorded !== undefined && sameSelection(recorded, selection)
 }
 
@@ -309,13 +297,13 @@ export function selectionMatchesState(state, selection) {
  * Whether a session is a blank session whose only choice is the selection this
  * plugin applied. Such a session may be updated to the workspace's newer
  * remembered model when it is reused or resumed.
- * @param {unknown} state - Projection state.
- * @param {ModelSelection | null | undefined} appliedSelection - Selection this plugin recorded for the session.
- * @returns {boolean} Whether replacing the choice is safe.
  */
-export function isReplaceableAppliedState(state, appliedSelection) {
+export function isReplaceableAppliedState(
+  state: unknown,
+  appliedSelection: ModelSelection | null | undefined,
+): boolean {
   if (state === null || typeof state !== 'object') return false
-  const record = /** @type {{ selection?: ModelSelection | null, requested?: unknown, started?: unknown }} */ (state)
+  const record = state as { selection?: ModelSelection | null; requested?: unknown; started?: unknown }
   if (record.started !== false || record.requested !== false) return false
   if (record.selection === null || record.selection === undefined) return false
   if (appliedSelection === null || appliedSelection === undefined) return false
@@ -324,13 +312,13 @@ export function isReplaceableAppliedState(state, appliedSelection) {
 
 /**
  * Whether the session's latest choice is one this plugin applied.
- * @param {unknown} state - Projection state.
- * @param {ModelSelection | null | undefined} appliedSelection - Selection this plugin recorded for the session.
- * @returns {boolean} Whether the latest choice is plugin-applied.
  */
-export function isPluginAppliedSelection(state, appliedSelection) {
+export function isPluginAppliedSelection(
+  state: unknown,
+  appliedSelection: ModelSelection | null | undefined,
+): boolean {
   if (state === null || typeof state !== 'object') return false
-  const recorded = /** @type {{ selection?: ModelSelection | null }} */ (state).selection
+  const recorded = (state as { selection?: ModelSelection | null }).selection
   if (recorded === null || recorded === undefined) return false
   if (appliedSelection === null || appliedSelection === undefined) return false
   return sameSelection(recorded, appliedSelection)
@@ -340,40 +328,41 @@ export function isPluginAppliedSelection(state, appliedSelection) {
  * Policy for `agent/created`: fresh sessions and history-less resumes may
  * inherit the workspace model; used sessions and clear/compact lifecycles may
  * not be overwritten.
- * @param {unknown} source - Session start source.
- * @param {boolean} eligible - Whether the session is unused or has only a replaceable plugin-applied choice.
- * @returns {boolean} Whether the workspace model may be applied.
  */
-export function canApplyOnCreated(source, eligible) {
+export function canApplyOnCreated(source: unknown, eligible: boolean): boolean {
   if (!eligible) return false
   return source === 'startup' || source === 'resume'
 }
 
 /**
  * Extract a newly written workspace record from a `domain/changed` payload.
- * @param {unknown} change - Domain change event payload.
- * @returns {{ workspaceId: string, sessionIds: string[] } | undefined} Workspace id and accounted sessions.
  */
-export function workspacePutFromChange(change) {
+export function workspacePutFromChange(
+  change: unknown,
+): { workspaceId: string; sessionIds: string[] } | undefined {
   if (change === null || typeof change !== 'object') return undefined
-  const record = /** @type {{ domain?: unknown, table?: unknown, operation?: unknown, key?: unknown, value?: unknown }} */ (change)
+  const record = change as {
+    domain?: unknown
+    table?: unknown
+    operation?: unknown
+    key?: unknown
+    value?: unknown
+  }
   if (record.domain !== WORKSPACE_DOMAIN || record.table !== WORKSPACE_TABLE || record.operation !== 'put') return undefined
   if (typeof record.key !== 'string' || record.key.length === 0) return undefined
   const value = record.value
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const rawIds = /** @type {{ sessionIds?: unknown }} */ (value).sessionIds
-  const sessionIds = Array.isArray(rawIds) ? rawIds.filter(id => typeof id === 'string') : []
+  const rawIds = (value as { sessionIds?: unknown }).sessionIds
+  const sessionIds = Array.isArray(rawIds) ? rawIds.filter((id): id is string => typeof id === 'string') : []
   return { workspaceId: record.key, sessionIds }
 }
 
 /**
  * Extract the deleted workspace id from a `domain/changed` payload.
- * @param {unknown} change - Domain change event payload.
- * @returns {string | undefined} Deleted workspace id, or undefined.
  */
-export function workspaceDeleteFromChange(change) {
+export function workspaceDeleteFromChange(change: unknown): string | undefined {
   if (change === null || typeof change !== 'object') return undefined
-  const record = /** @type {{ domain?: unknown, table?: unknown, operation?: unknown, key?: unknown }} */ (change)
+  const record = change as { domain?: unknown; table?: unknown; operation?: unknown; key?: unknown }
   if (record.domain !== WORKSPACE_DOMAIN || record.table !== WORKSPACE_TABLE || record.operation !== 'deleted') return undefined
   if (typeof record.key !== 'string' || record.key.length === 0) return undefined
   return record.key
@@ -381,11 +370,9 @@ export function workspaceDeleteFromChange(change) {
 
 /**
  * Extract deleted session ids from a `workspace/session-deleted` payload.
- * @param {unknown} request - Deletion announcement.
- * @returns {string[]} Session ids.
  */
-export function deletedSessionIds(request) {
+export function deletedSessionIds(request: unknown): string[] {
   if (request === null || typeof request !== 'object') return []
-  const raw = /** @type {{ sessionIds?: unknown }} */ (request).sessionIds
-  return Array.isArray(raw) ? raw.filter(id => typeof id === 'string') : []
+  const raw = (request as { sessionIds?: unknown }).sessionIds
+  return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []
 }

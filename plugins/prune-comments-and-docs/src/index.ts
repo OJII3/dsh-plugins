@@ -4,21 +4,50 @@ import { fileURLToPath } from 'node:url'
 const PROVIDER_NAME = 'prune-comments-and-docs'
 const FALLBACK_NAME = 'prune-comments-and-docs'
 const FALLBACK_DESCRIPTION = 'Removes comments and documentation that only restate the code.'
-const SKILL_URL = new URL('./assets/SKILL.md', import.meta.url)
+const SKILL_URL = new URL('../assets/SKILL.md', import.meta.url)
 const SKILL_PATH = fileURLToPath(SKILL_URL)
 const RESOURCE_BASE = {
   kind: 'directory',
-  path: fileURLToPath(new URL('./assets/', import.meta.url)),
+  path: fileURLToPath(new URL('../assets/', import.meta.url)),
 }
 const INVOCATION = { modelInvocable: true, userInvocable: true }
 
-function parseFrontmatter(source) {
+interface Frontmatter {
+  data: Record<string, string>
+  body: string
+}
+
+interface SkillFields {
+  name: string
+  description: string
+}
+
+interface SkillCandidate extends SkillFields {
+  invocation: typeof INVOCATION
+  provider: string
+  source: string
+  resourceBase: typeof RESOURCE_BASE
+  path: string
+  rank: number
+  locator: URL
+}
+
+interface SkillContent extends SkillFields {
+  invocation: typeof INVOCATION
+  provider: string
+  source: string
+  resourceBase: typeof RESOURCE_BASE
+  path: string
+  content: string
+}
+
+function parseFrontmatter(source: string): Frontmatter {
   const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source)
   if (match === null) {
     return { data: {}, body: source.trim() }
   }
-  const data = {}
-  for (const line of match[1].split(/\r?\n/)) {
+  const data: Record<string, string> = {}
+  for (const line of (match[1] ?? '').split(/\r?\n/)) {
     const field = /^([A-Za-z0-9_-]+):[ \t]*(.*)$/.exec(line)
     if (field === null) continue
     const key = field[1]
@@ -37,14 +66,14 @@ function parseFrontmatter(source) {
   return { data, body: source.slice(match[0].length).trim() }
 }
 
-function skillFields(data) {
+function skillFields(data: Record<string, string>): SkillFields {
   return {
     name: data.name ?? FALLBACK_NAME,
     description: data.description ?? FALLBACK_DESCRIPTION,
   }
 }
 
-function createCandidate(name, description) {
+function createCandidate(name: string, description: string): SkillCandidate {
   return {
     name,
     description,
@@ -60,8 +89,8 @@ function createCandidate(name, description) {
 
 const provider = {
   name: PROVIDER_NAME,
-  async list() {
-    let data = {}
+  async list(): Promise<SkillCandidate[]> {
+    let data: Record<string, string> = {}
     try {
       const source = await readFile(SKILL_URL, 'utf8')
       data = parseFrontmatter(source).data
@@ -71,8 +100,8 @@ const provider = {
     const { name, description } = skillFields(data)
     return [createCandidate(name, description)]
   },
-  async get() {
-    let source
+  async get(): Promise<SkillContent | undefined> {
+    let source: string
     try {
       source = await readFile(SKILL_URL, 'utf8')
     } catch (error) {
@@ -99,6 +128,12 @@ const provider = {
 export const name = 'prune-comments-and-docs'
 export const inject = ['skills']
 
-export function apply(ctx) {
+interface SkillContext {
+  skills: {
+    registerProvider(factory: () => typeof provider): void
+  }
+}
+
+export function apply(ctx: SkillContext): void {
   ctx.skills.registerProvider(() => provider)
 }

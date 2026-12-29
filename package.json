@@ -4,13 +4,16 @@
   "private": true,
   "workspaces": ["plugins/*"],
   "scripts": {
+    "build": "bun run --filter '*' build",
     "typecheck": "bun check",
-    "test": "bun test && bun run test:multi-host-hub",
+    "test": "bun run build && bun test && bun run test:multi-host-hub",
     "test:multi-host-hub": "bun plugins/multi-host-hub/tests/run.mjs",
     "build:index": "bun run scripts/build-index.ts"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "@types/react": "^19.3.4",
+    "tsdown": "^0.23.13"
   },
   "peerDependencies": {
     "typescript": "^7"
