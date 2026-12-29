@@ -1,11 +1,11 @@
-window.__ModuleLoader__.load({
-  id: '@ojii3/dsh-plugin-multi-host-hub',
-  factory(require) {
-    const React = require('react')
-    const h = React.createElement
-    const { useCallback, useEffect, useMemo, useRef, useState } = React
+import * as React from 'react'
 
-    const NS = 'multi-host-hub'
+const h = React.createElement as (...args: any[]) => any
+const { useCallback, useEffect, useMemo, useRef, useState } = React
+
+type Translate = (key: string, params?: Record<string, string>) => string
+
+const NS = 'multi-host-hub'
     const PANEL_ID = 'multi-host-hub'
     const API_ROOT = '/api/multi-host-hub'
 
@@ -1201,13 +1201,79 @@ html[data-platform='darwin'] .mhh-heading {
   }
 }`
 
-    function isObject(value) {
+    interface HostListEntry {
+      id: string
+      name: string
+      url: string
+      oauth: HostOAuth
+    }
+
+    interface HostOAuth {
+      connected: boolean
+      expiresAt: number | null
+    }
+
+    interface AggregateHost {
+      id: string
+      name?: string
+      url?: string
+      status?: string
+      error?: { code?: string; detail?: string } | null
+      notifications?: string
+      notificationsError?: { code?: string; detail?: string } | null
+      [key: string]: any
+    }
+
+    interface Session {
+      hostId: string
+      sessionId: string
+      title?: string | null
+      cwd?: string | null
+      updatedAt?: number
+      running?: boolean
+      unread?: boolean
+      failed?: boolean
+      origin?: string | null
+      blank?: boolean
+      hostName?: string
+      hostUrl?: string
+      [key: string]: any
+    }
+
+    interface NotificationItem {
+      hostId: string
+      sessionId: string
+      hostName?: string
+      hostUrl?: string
+      title?: string | null
+      kind?: string
+      completedTurn?: number
+      updatedAt: number
+      [key: string]: any
+    }
+
+    interface Aggregate {
+      hosts: AggregateHost[]
+      sessions: Session[]
+      notifications: NotificationItem[]
+    }
+
+    interface ProjectGroup {
+      key: string
+      cwd: string | null
+      sessions: Session[]
+      hostIds: string[]
+      latestByHost: Map<string, number>
+      latest: number
+    }
+
+    function isObject(value: unknown): value is Record<string, any> {
       return typeof value === 'object' && value !== null
     }
 
-    function normalizeHostList(data) {
+    function normalizeHostList(data: unknown): HostListEntry[] | null {
       if (!isObject(data) || !Array.isArray(data.hosts)) return null
-      const hosts = []
+      const hosts: HostListEntry[] = []
       for (const host of data.hosts) {
         if (!isObject(host) || typeof host.id !== 'string' || typeof host.name !== 'string' || typeof host.url !== 'string') continue
         const oauth = isObject(host.oauth)
@@ -1221,20 +1287,20 @@ html[data-platform='darwin'] .mhh-heading {
       return hosts
     }
 
-    function normalizeAggregate(data) {
+    function normalizeAggregate(data: unknown): Aggregate | null {
       if (!isObject(data) || !Array.isArray(data.hosts) || !Array.isArray(data.sessions) || !Array.isArray(data.notifications)) return null
       return {
-        hosts: data.hosts.filter(host => isObject(host) && typeof host.id === 'string'),
-        sessions: data.sessions.filter(session => isObject(session) && typeof session.sessionId === 'string' && typeof session.hostId === 'string'),
-        notifications: data.notifications.filter(item => isObject(item) && typeof item.sessionId === 'string' && typeof item.hostId === 'string'),
+        hosts: data.hosts.filter((host: any) => isObject(host) && typeof host.id === 'string'),
+        sessions: data.sessions.filter((session: any) => isObject(session) && typeof session.sessionId === 'string' && typeof session.hostId === 'string'),
+        notifications: data.notifications.filter((item: any) => isObject(item) && typeof item.sessionId === 'string' && typeof item.hostId === 'string'),
       }
     }
 
-    async function requestJson(path, init) {
-      const options = init === undefined ? {} : init
+    async function requestJson(path: string, init?: RequestInit): Promise<{ ok: boolean; status: number; data: any }> {
+      const options: RequestInit = init === undefined ? {} : init
       const headers = Object.assign({ accept: 'application/json' }, options.headers === undefined ? {} : options.headers)
-      const response = await fetch(`${API_ROOT}${path}`, Object.assign({ cache: 'no-store' }, options, { headers }))
-      let data = null
+      const response = await fetch(`${API_ROOT}${path}`, { cache: 'no-store', ...options, headers })
+      let data: unknown = null
       try {
         data = await response.json()
       } catch {
@@ -1243,12 +1309,12 @@ html[data-platform='darwin'] .mhh-heading {
       return { ok: response.ok, status: response.status, data }
     }
 
-    function sessionUrl(hostUrl, sessionId) {
+    function sessionUrl(hostUrl: unknown, sessionId: string): string {
       const base = typeof hostUrl === 'string' ? hostUrl.replace(/\/+$/, '') : ''
       return `${base}/#session=${encodeURIComponent(sessionId)}`
     }
 
-    function formatTimestamp(value) {
+    function formatTimestamp(value: unknown): string {
       if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return ''
       try {
         const lang = typeof document !== 'undefined' && document.documentElement.lang ? document.documentElement.lang : undefined
@@ -1258,17 +1324,18 @@ html[data-platform='darwin'] .mhh-heading {
       }
     }
 
-    function projectLabel(cwd, t) {
+    function projectLabel(cwd: unknown, t: Translate): string {
       if (typeof cwd !== 'string' || cwd === '') return t('project.noProject')
       const parts = cwd.split(/[\\/]+/).filter(Boolean)
-      return parts.length > 0 ? parts[parts.length - 1] : cwd
+      const last = parts[parts.length - 1]
+      return last !== undefined ? last : cwd
     }
 
-    function displayTitle(title, t) {
+    function displayTitle(title: unknown, t: Translate): string {
       return typeof title === 'string' && title.trim() !== '' ? title : t('session.untitled')
     }
 
-    function errorMessage(error, t) {
+    function errorMessage(error: unknown, t: Translate): string {
       const codes = ['access-required', 'auth-failed', 'timeout', 'unreachable', 'forbidden', 'http', 'protocol', 'remote-error']
       const code = isObject(error) && typeof error.code === 'string' && codes.includes(error.code) ? error.code : 'unreachable'
       const base = t(`error.${code}`)
@@ -1276,7 +1343,7 @@ html[data-platform='darwin'] .mhh-heading {
       return detail === '' ? base : `${base} (${detail})`
     }
 
-    const HOST_ERROR_KEYS = {
+    const HOST_ERROR_KEYS: Record<string, string> = {
       'invalid-name': 'hosts.error.name',
       'invalid-url': 'hosts.error.url',
       'invalid-token': 'hosts.error.dshToken',
@@ -1285,11 +1352,11 @@ html[data-platform='darwin'] .mhh-heading {
       storage: 'hosts.error.storage',
     }
 
-    function formErrorKey(code) {
+    function formErrorKey(code: unknown): string {
       return typeof code === 'string' && HOST_ERROR_KEYS[code] !== undefined ? HOST_ERROR_KEYS[code] : 'hosts.error.generic'
     }
 
-    const OAUTH_ERROR_KEYS = {
+    const OAUTH_ERROR_KEYS: Record<string, string> = {
       'oauth-unavailable': 'hosts.oauth.error.unavailable',
       'oauth-registration-failed': 'hosts.oauth.error.registration',
       'oauth-denied': 'hosts.oauth.error.denied',
@@ -1300,14 +1367,14 @@ html[data-platform='darwin'] .mhh-heading {
       'not-found': 'hosts.error.notFound',
     }
 
-    function oauthErrorText(code, detail, redirectUri, t) {
+    function oauthErrorText(code: unknown, detail: unknown, redirectUri: string, t: Translate): string {
       const key = typeof code === 'string' && OAUTH_ERROR_KEYS[code] !== undefined ? OAUTH_ERROR_KEYS[code] : 'hosts.oauth.error.generic'
       const base = t(key, { uri: redirectUri })
       const extra = typeof detail === 'string' ? detail.trim() : ''
       return extra === '' ? base : `${base} (${extra})`
     }
 
-    const CF_SETUP_ERROR_KEYS = {
+    const CF_SETUP_ERROR_KEYS: Record<string, string> = {
       'cf-not-configured': 'hosts.cfSetup.error.notConfigured',
       'cf-login-required': 'hosts.cfSetup.error.loginRequired',
       'cf-denied': 'hosts.cfSetup.error.denied',
@@ -1323,15 +1390,15 @@ html[data-platform='darwin'] .mhh-heading {
       'bad-request': 'hosts.cfSetup.error.request',
     }
 
-    function cfSetupErrorText(code, detail, t) {
+    function cfSetupErrorText(code: unknown, detail: unknown, t: Translate): string {
       const key = typeof code === 'string' && CF_SETUP_ERROR_KEYS[code] !== undefined ? CF_SETUP_ERROR_KEYS[code] : 'hosts.cfSetup.error.generic'
       const base = t(key)
       const extra = typeof detail === 'string' ? detail.trim() : ''
       return extra === '' ? base : `${base} (${extra})`
     }
 
-    function groupProjects(sessions) {
-      const groups = new Map()
+    function groupProjects(sessions: Session[]): ProjectGroup[] {
+      const groups = new Map<string, ProjectGroup>()
       for (const session of sessions) {
         const key = typeof session.cwd === 'string' && session.cwd !== '' ? session.cwd : ''
         let group = groups.get(key)
@@ -1361,7 +1428,7 @@ html[data-platform='darwin'] .mhh-heading {
       return list
     }
 
-    function hostDisplay(hostById, item) {
+    function hostDisplay(hostById: Map<string, any>, item: { hostId: string; hostName?: string; hostUrl?: string }): { name: string; url: string } {
       const host = hostById.get(item.hostId)
       if (host !== undefined && typeof host.name === 'string' && typeof host.url === 'string') {
         return { name: host.name, url: host.url }
@@ -1372,7 +1439,7 @@ html[data-platform='darwin'] .mhh-heading {
       }
     }
 
-    function HubIcon(props) {
+    function HubIcon(props: { size?: number }) {
       const size = typeof props.size === 'number' ? props.size : 16
       return h('svg', {
         width: size,
@@ -1395,7 +1462,7 @@ html[data-platform='darwin'] .mhh-heading {
       }))
     }
 
-    function HostStatus(props) {
+    function HostStatus(props: { t: Translate; aggregate: Aggregate | null }) {
       const { t, aggregate } = props
       if (aggregate === null) return null
       const hosts = aggregate.hosts
@@ -1426,7 +1493,7 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function NotificationList(props) {
+    function NotificationList(props: { t: Translate; notifications: NotificationItem[]; hostById: Map<string, any> }) {
       const { t, notifications, hostById } = props
       return h('section', { className: 'mhh-section', 'aria-labelledby': 'mhh-notifications-title' },
         h('h2', { id: 'mhh-notifications-title', className: 'mhh-section-title' }, t('notifications.title')),
@@ -1457,7 +1524,7 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function SessionRow(props) {
+    function SessionRow(props: { t: Translate; session: Session; host: { name: string; url: string } }) {
       const { t, session, host } = props
       const time = formatTimestamp(session.updatedAt)
       const badges = []
@@ -1481,14 +1548,20 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function ProjectCard(props) {
+    function ProjectCard(props: {
+      t: Translate
+      project: ProjectGroup
+      hostById: Map<string, any>
+      selectedHostId: string | undefined
+      onSelectHost: (projectKey: string, hostId: string) => void
+    }) {
       const { t, project, hostById, selectedHostId, onSelectHost } = props
       const label = projectLabel(project.cwd, t)
       const hostOptions = project.hostIds.map((hostId) => {
         const host = hostById.get(hostId)
         return { id: hostId, name: host !== undefined && typeof host.name === 'string' ? host.name : hostId }
       })
-      const selected = hostOptions.some(option => option.id === selectedHostId) ? selectedHostId : hostOptions[0].id
+      const selected = hostOptions.some(option => option.id === selectedHostId) ? selectedHostId : hostOptions[0]?.id ?? ''
       const sessions = project.sessions
         .filter(session => session.hostId === selected)
         .sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0))
@@ -1506,7 +1579,7 @@ html[data-platform='darwin'] .mhh-heading {
               className: 'mhh-select',
               'aria-label': t('project.machineLabel', { project: label }),
               value: selected,
-              onChange: (event) => { onSelectHost(project.key, event.target.value) },
+              onChange: (event: any) => { onSelectHost(project.key, event.target.value) },
             }, hostOptions.map(option => h('option', { key: option.id, value: option.id }, option.name))),
             h('button', {
               type: 'button',
@@ -1532,11 +1605,19 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function SessionsTab(props) {
+    function SessionsTab(props: {
+      t: Translate
+      aggregate: Aggregate | null
+      hosts: HostListEntry[]
+      hostsLoaded: boolean
+      loading: boolean
+      loadError: string | null
+      onOpenHosts: () => void
+    }) {
       const { t, aggregate, hosts, hostsLoaded, loading, loadError, onOpenHosts } = props
       const byId = aggregate === null ? hosts : aggregate.hosts
       const hostById = useMemo(() => {
-        const map = new Map()
+        const map = new Map<string, any>()
         for (const host of byId) {
           if (isObject(host) && typeof host.id === 'string' && typeof host.name === 'string' && typeof host.url === 'string') {
             map.set(host.id, host)
@@ -1545,8 +1626,8 @@ html[data-platform='darwin'] .mhh-heading {
         return map
       }, [byId])
       const projects = useMemo(() => groupProjects(aggregate === null ? [] : aggregate.sessions), [aggregate])
-      const [machineByProject, setMachineByProject] = useState({})
-      const selectHost = useCallback((projectKey, hostId) => {
+      const [machineByProject, setMachineByProject] = useState<Record<string, string>>({})
+      const selectHost = useCallback((projectKey: string, hostId: string) => {
         setMachineByProject(previous => Object.assign({}, previous, { [projectKey]: hostId }))
       }, [])
       if (loading && aggregate === null) {
@@ -1570,7 +1651,7 @@ html[data-platform='darwin'] .mhh-heading {
             : h('div', { className: 'mhh-projects' },
               projects.map((project) => {
                 const chosen = machineByProject[project.key]
-                const selectedHostId = project.hostIds.includes(chosen) ? chosen : project.hostIds[0]
+                const selectedHostId = chosen !== undefined && project.hostIds.includes(chosen) ? chosen : project.hostIds[0]
                 return h(ProjectCard, {
                   key: project.key === '' ? '__no_project__' : project.key,
                   t,
@@ -1585,21 +1666,26 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function HostForm(props) {
+    function HostForm(props: {
+      t: Translate
+      host: HostListEntry | null
+      onSaved: (host: any) => void | Promise<void>
+      onCancel: () => void
+    }) {
       const { t, host, onSaved, onCancel } = props
       const editing = host !== null
-      const [name, setName] = useState(editing ? host.name : '')
-      const [url, setUrl] = useState(editing ? host.url : '')
+      const [name, setName] = useState(host !== null ? host.name : '')
+      const [url, setUrl] = useState(host !== null ? host.url : '')
       const [dshToken, setDshToken] = useState('')
-      const [saving, setSaving] = useState(false)
-      const [errorKey, setErrorKey] = useState(null)
-      const submit = useCallback(async (event) => {
+      const [saving, setSaving] = useState<boolean>(false)
+      const [errorKey, setErrorKey] = useState<string | null>(null)
+      const submit = useCallback(async (event: any) => {
         event.preventDefault()
         if (saving) return
         setSaving(true)
         setErrorKey(null)
-        const payload = { action: 'save', name, url, dshToken }
-        if (editing) payload.id = host.id
+        const payload: Record<string, any> = { action: 'save', name, url, dshToken }
+        if (host !== null) payload.id = host.id
         try {
           const result = await requestJson('/hosts', {
             method: 'POST',
@@ -1634,7 +1720,7 @@ html[data-platform='darwin'] .mhh-heading {
             maxLength: 80,
             required: true,
             disabled: saving,
-            onChange: (event) => { setName(event.target.value) },
+            onChange: (event: any) => { setName(event.target.value) },
           }),
         ),
         h('label', { className: 'mhh-field' },
@@ -1651,7 +1737,7 @@ html[data-platform='darwin'] .mhh-heading {
             maxLength: 2048,
             required: true,
             disabled: saving,
-            onChange: (event) => { setUrl(event.target.value) },
+            onChange: (event: any) => { setUrl(event.target.value) },
           }),
         ),
         h('label', { className: 'mhh-field' },
@@ -1666,7 +1752,7 @@ html[data-platform='darwin'] .mhh-heading {
             spellCheck: false,
             maxLength: 4096,
             disabled: saving,
-            onChange: (event) => { setDshToken(event.target.value) },
+            onChange: (event: any) => { setDshToken(event.target.value) },
           }),
         ),
         h('p', { className: 'mhh-help' }, t('hosts.dshTokenHelp')),
@@ -1677,26 +1763,26 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function CfSetupDialog(props) {
+    function CfSetupDialog(props: { t: Translate; host: HostListEntry; onClose: () => void; onSignIn: () => void }) {
       const { t, host, onClose, onSignIn } = props
       const origin = typeof window !== 'undefined' && window.location ? window.location.origin : ''
-      const [view, setView] = useState('loading')
-      const [accounts, setAccounts] = useState([])
-      const [accountId, setAccountId] = useState(null)
-      const [apps, setApps] = useState(null)
-      const [appId, setAppId] = useState(null)
-      const [preview, setPreview] = useState(null)
-      const [applied, setApplied] = useState(null)
-      const [error, setError] = useState(null)
-      const [busy, setBusy] = useState(false)
-      const [loginFlow, setLoginFlow] = useState(null)
-      const popupRef = useRef(null)
-      const loginRef = useRef(null)
+      const [view, setView] = useState<string>('loading')
+      const [accounts, setAccounts] = useState<any[]>([])
+      const [accountId, setAccountId] = useState<string | null>(null)
+      const [apps, setApps] = useState<any[] | null>(null)
+      const [appId, setAppId] = useState<string | null>(null)
+      const [preview, setPreview] = useState<any>(null)
+      const [applied, setApplied] = useState<{ verified: boolean } | null>(null)
+      const [error, setError] = useState<{ code: string; detail: string } | null>(null)
+      const [busy, setBusy] = useState<boolean>(false)
+      const [loginFlow, setLoginFlow] = useState<{ state: string; relayOrigin: string } | null>(null)
+      const popupRef = useRef<Window | null>(null)
+      const loginRef = useRef<{ state: string; relayOrigin: string } | null>(null)
       const aliveRef = useRef(true)
-      const dialogRef = useRef(null)
-      const closeRef = useRef(null)
+      const dialogRef = useRef<HTMLDivElement | null>(null)
+      const closeRef = useRef<HTMLButtonElement | null>(null)
 
-      const post = useCallback(async (body) => {
+      const post = useCallback(async (body: Record<string, any>): Promise<{ ok: true; data: any } | { ok: false; code: string; detail: string }> => {
         const controller = typeof AbortController === 'function' ? new AbortController() : null
         const timer = controller === null ? null : setTimeout(() => { controller.abort() }, 30000)
         try {
@@ -1738,17 +1824,18 @@ html[data-platform='darwin'] .mhh-heading {
           return
         }
         const list = Array.isArray(result.data.accounts)
-          ? result.data.accounts.filter(account => isObject(account) && typeof account.id === 'string')
+          ? result.data.accounts.filter((account: any) => isObject(account) && typeof account.id === 'string')
           : []
         setAccounts(list)
-        if (list.length === 1) {
-          void selectAccount(list[0].id)
+        const firstAccount = list[0]
+        if (list.length === 1 && firstAccount !== undefined) {
+          void selectAccount(firstAccount.id)
           return
         }
         setView('accounts')
       }
 
-      async function selectAccount(id) {
+      async function selectAccount(id: string) {
         if (!aliveRef.current) return
         setAccountId(id)
         setApps(null)
@@ -1769,14 +1856,15 @@ html[data-platform='darwin'] .mhh-heading {
           return
         }
         const list = Array.isArray(result.data.apps)
-          ? result.data.apps.filter(app => isObject(app) && typeof app.id === 'string')
+          ? result.data.apps.filter((app: any) => isObject(app) && typeof app.id === 'string')
           : []
         setApps(list)
-        const matching = list.filter(app => app.matchesHost === true)
-        if (matching.length === 1) void selectApp(matching[0].id, id)
+        const matching = list.filter((app: any) => app.matchesHost === true)
+        const firstMatch = matching[0]
+        if (matching.length === 1 && firstMatch !== undefined) void selectApp(firstMatch.id, id)
       }
 
-      async function selectApp(id, account) {
+      async function selectApp(id: string, account: string) {
         if (!aliveRef.current) return
         setAppId(id)
         setPreview(null)
@@ -1820,7 +1908,7 @@ html[data-platform='darwin'] .mhh-heading {
         setView('done')
       }
 
-      async function completeLogin(data) {
+      async function completeLogin(data: any) {
         setBusy(true)
         setError(null)
         const result = await post({
@@ -1852,7 +1940,7 @@ html[data-platform='darwin'] .mhh-heading {
         if (typeof window === 'undefined' || typeof window.open !== 'function') return
         setBusy(true)
         const popup = window.open('about:blank', 'multi-host-hub-cf-login', 'popup,width=560,height=720')
-        if (popup === null || popup === undefined) {
+        if (popup == null) {
           setBusy(false)
           setError({ code: 'popup-blocked', detail: '' })
           return
@@ -1885,17 +1973,17 @@ html[data-platform='darwin'] .mhh-heading {
       }, [])
 
       useEffect(() => {
-        const previous = typeof document !== 'undefined' ? document.activeElement : null
+        const previous: HTMLElement | null = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null
         const closeButton = closeRef.current
-        if (closeButton !== null && closeButton !== undefined && typeof closeButton.focus === 'function') closeButton.focus()
+        if (closeButton != null && typeof closeButton.focus === 'function') closeButton.focus()
         return () => {
-          if (previous !== null && previous !== undefined && typeof previous.focus === 'function') previous.focus()
+          if (previous != null && typeof previous.focus === 'function') previous.focus()
         }
       }, [])
 
       useEffect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
-        const onKeyDown = (event) => {
+        const onKeyDown = (event: KeyboardEvent): void => {
           if (event.key === 'Escape') {
             if (typeof event.preventDefault === 'function') event.preventDefault()
             onClose()
@@ -1903,9 +1991,9 @@ html[data-platform='darwin'] .mhh-heading {
           }
           if (event.key !== 'Tab') return
           const container = dialogRef.current
-          if (container === null || container === undefined || typeof container.querySelectorAll !== 'function') return
-          const focusable = [...container.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
-            .filter(node => node.disabled !== true)
+          if (container == null || typeof container.querySelectorAll !== 'function') return
+          const focusable: any[] = [...container.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+            .filter((node: any) => node.disabled !== true)
           if (focusable.length === 0) return
           const first = focusable[0]
           const last = focusable[focusable.length - 1]
@@ -1928,15 +2016,16 @@ html[data-platform='darwin'] .mhh-heading {
         const popup = popupRef.current
         popupRef.current = null
         loginRef.current = null
-        if (popup !== null && popup !== undefined) {
+        if (popup != null) {
           try { popup.close() } catch { /* popup already closed */ }
         }
       }, [])
 
       useEffect(() => {
         if (loginFlow === null || typeof window === 'undefined') return undefined
-        const onMessage = (event) => {
-          if (event.origin !== loginFlow.relayOrigin) return
+        const flowOrigin = loginFlow.relayOrigin
+        const onMessage = (event: MessageEvent): void => {
+          if (event.origin !== flowOrigin) return
           if (event.source === null || event.source !== popupRef.current) return
           const data = event.data
           if (!isObject(data) || data.type !== 'multi-host-hub:cf-oauth') return
@@ -2040,7 +2129,7 @@ html[data-platform='darwin'] .mhh-heading {
                       type: 'button',
                       className: 'mhh-cf-item',
                       disabled: busy,
-                      onClick: () => { void selectApp(app.id, accountId) },
+                      onClick: () => { if (accountId !== null) void selectApp(app.id, accountId) },
                     },
                       h('span', { className: 'mhh-cf-item-name' }, app.name !== '' ? app.name : app.id),
                       h('span', { className: 'mhh-cf-item-meta' },
@@ -2058,8 +2147,8 @@ html[data-platform='darwin'] .mhh-heading {
           if (preview === null) {
             return error !== null ? [errorNode] : [h('p', { className: 'mhh-loading', role: 'status' }, t('hosts.cfSetup.loading'))]
           }
-          const onOff = (value) => value === true ? t('hosts.cfSetup.preview.on') : t('hosts.cfSetup.preview.off')
-          const change = (before, after) => t('hosts.cfSetup.preview.change', { before, after })
+          const onOff = (value: unknown): string => value === true ? t('hosts.cfSetup.preview.on') : t('hosts.cfSetup.preview.off')
+          const change = (before: string, after: string): string => t('hosts.cfSetup.preview.change', { before, after })
           const grantBefore = isObject(preview.grantBefore) ? preview.grantBefore : {}
           const grantAfter = isObject(preview.grantAfter) ? preview.grantAfter : {}
           const added = Array.isArray(preview.addedUris) ? preview.addedUris : []
@@ -2088,11 +2177,11 @@ html[data-platform='darwin'] .mhh-heading {
                 h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.addedUris')),
                 added.length === 0
                   ? h('span', null, t('hosts.cfSetup.preview.none'))
-                  : h('ul', { className: 'mhh-cf-uris' }, added.map(uri => h('li', { key: uri }, uri))),
+                  : h('ul', { className: 'mhh-cf-uris' }, added.map((uri: any) => h('li', { key: uri }, uri))),
               ),
               h('div', { className: 'mhh-cf-detail-row' },
                 h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.allowedUris')),
-                h('ul', { className: 'mhh-cf-uris' }, allowedAfter.map(uri => h('li', { key: uri }, uri))),
+                h('ul', { className: 'mhh-cf-uris' }, allowedAfter.map((uri: any) => h('li', { key: uri }, uri))),
               ),
               h('div', { className: 'mhh-cf-detail-row' },
                 h('span', { className: 'mhh-cf-detail-label' }, t('hosts.cfSetup.preview.grant')),
@@ -2144,7 +2233,7 @@ html[data-platform='darwin'] .mhh-heading {
           : [h('p', { className: 'mhh-loading', role: 'status' }, t('hosts.cfSetup.loading'))]
       })()
 
-      let retry = null
+      let retry: (() => void) | null = null
       if (error !== null) {
         if (view === 'loading') retry = () => { void loadAccounts() }
         else if (view === 'apps' && accountId !== null) retry = () => { void selectAccount(accountId) }
@@ -2174,16 +2263,23 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function HostsTab(props) {
+    function HostsTab(props: {
+      t: Translate
+      hosts: HostListEntry[]
+      hostStatus: Record<string, any> | undefined
+      loaded: boolean
+      loading: boolean
+      onChanged: (kind: string) => void | Promise<void>
+    }) {
       const { t, hosts, hostStatus, loaded, loading, onChanged } = props
-      const [editing, setEditing] = useState(null)
-      const [confirming, setConfirming] = useState(null)
-      const [busy, setBusy] = useState(false)
-      const [errorKey, setErrorKey] = useState(null)
-      const [oauthError, setOauthError] = useState(null)
-      const [pendingFlow, setPendingFlow] = useState(null)
-      const [setupHost, setSetupHost] = useState(null)
-      const popupRef = useRef(null)
+      const [editing, setEditing] = useState<string | null>(null)
+      const [confirming, setConfirming] = useState<string | null>(null)
+      const [busy, setBusy] = useState<boolean>(false)
+      const [errorKey, setErrorKey] = useState<string | null>(null)
+      const [oauthError, setOauthError] = useState<{ code: string; detail: string } | null>(null)
+      const [pendingFlow, setPendingFlow] = useState<{ hostId: string; wasConnected: boolean; expiresAt: number | null } | null>(null)
+      const [setupHost, setSetupHost] = useState<HostListEntry | null>(null)
+      const popupRef = useRef<Window | null>(null)
       const redirectUri = typeof window !== 'undefined' && window.location ? `${window.location.origin}/api/multi-host-hub/oauth/callback` : ''
       useEffect(() => {
         if (editing !== null && editing !== 'new' && !hosts.some(host => host.id === editing)) {
@@ -2197,7 +2293,7 @@ html[data-platform='darwin'] .mhh-heading {
       }, [hosts, setupHost])
       useEffect(() => {
         if (typeof window === 'undefined') return undefined
-        const onMessage = (event) => {
+        const onMessage = (event: MessageEvent): void => {
           if (event.origin !== window.location.origin) return
           const data = event.data
           if (!isObject(data) || data.type !== 'multi-host-hub:oauth') return
@@ -2218,17 +2314,18 @@ html[data-platform='darwin'] .mhh-heading {
       }, [onChanged])
       useEffect(() => {
         if (pendingFlow === null) return undefined
+        const flow = pendingFlow
         let cancelled = false
         const timer = setInterval(async () => {
           if (cancelled) return
           try {
             const result = await requestJson('/hosts')
             if (cancelled || !result.ok || !isObject(result.data) || !Array.isArray(result.data.hosts)) return
-            const target = result.data.hosts.find(host => isObject(host) && host.id === pendingFlow.hostId)
+            const target = result.data.hosts.find((host: any) => isObject(host) && host.id === flow.hostId)
             const oauth = isObject(target) && isObject(target.oauth) ? target.oauth : null
             if (oauth !== null && oauth.connected === true) {
               const expiresAt = typeof oauth.expiresAt === 'number' ? oauth.expiresAt : null
-              if (pendingFlow.wasConnected !== true || expiresAt !== pendingFlow.expiresAt) {
+              if (flow.wasConnected !== true || expiresAt !== flow.expiresAt) {
                 clearInterval(timer)
                 setPendingFlow(null)
                 setOauthError(null)
@@ -2255,7 +2352,7 @@ html[data-platform='darwin'] .mhh-heading {
         }
       }, [pendingFlow, onChanged])
       const editingHost = editing !== null && editing !== 'new' ? hosts.find(host => host.id === editing) || null : null
-      const signIn = useCallback(async (host) => {
+      const signIn = useCallback(async (host: HostListEntry) => {
         setOauthError(null)
         setErrorKey(null)
         if (typeof window === 'undefined' || typeof window.open !== 'function') return
@@ -2299,7 +2396,7 @@ html[data-platform='darwin'] .mhh-heading {
           expiresAt: typeof hostOAuth.expiresAt === 'number' ? hostOAuth.expiresAt : null,
         })
       }, [])
-      const remove = useCallback(async (id) => {
+      const remove = useCallback(async (id: string) => {
         setBusy(true)
         setErrorKey(null)
         try {
@@ -2455,21 +2552,21 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function HubPage(props) {
+    function HubPage(props: { t: Translate; closePanel: () => void }) {
       const t = props.t
       const closePanel = props.closePanel
-      const [tab, setTab] = useState('sessions')
-      const [hosts, setHosts] = useState([])
-      const [hostsLoaded, setHostsLoaded] = useState(false)
-      const [aggregate, setAggregate] = useState(null)
-      const [initialLoading, setInitialLoading] = useState(true)
-      const [refreshing, setRefreshing] = useState(false)
-      const [loadError, setLoadError] = useState(null)
-      const [activityKey, setActivityKey] = useState(null)
+      const [tab, setTab] = useState<'sessions' | 'hosts'>('sessions')
+      const [hosts, setHosts] = useState<HostListEntry[]>([])
+      const [hostsLoaded, setHostsLoaded] = useState<boolean>(false)
+      const [aggregate, setAggregate] = useState<Aggregate | null>(null)
+      const [initialLoading, setInitialLoading] = useState<boolean>(true)
+      const [refreshing, setRefreshing] = useState<boolean>(false)
+      const [loadError, setLoadError] = useState<string | null>(null)
+      const [activityKey, setActivityKey] = useState<string | null>(null)
       const seqRef = useRef(0)
-      const activityTimer = useRef(null)
+      const activityTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-      const announce = useCallback((key) => {
+      const announce = useCallback((key: string) => {
         setActivityKey(key)
         if (activityTimer.current !== null) clearTimeout(activityTimer.current)
         activityTimer.current = setTimeout(() => {
@@ -2478,15 +2575,13 @@ html[data-platform='darwin'] .mhh-heading {
         }, 4000)
       }, [])
 
-      const refresh = useCallback(async (quiet) => {
+      const refresh = useCallback(async (quiet: boolean) => {
         const seq = seqRef.current + 1
         seqRef.current = seq
         if (quiet !== true) setRefreshing(true)
         try {
-          const results = await Promise.all([requestJson('/hosts'), requestJson('/aggregate')])
+          const [hostsResult, aggregateResult] = await Promise.all([requestJson('/hosts'), requestJson('/aggregate')] as const)
           if (seq !== seqRef.current) return false
-          const hostsResult = results[0]
-          const aggregateResult = results[1]
           const nextHosts = hostsResult.ok ? normalizeHostList(hostsResult.data) : null
           const nextAggregate = aggregateResult.ok ? normalizeAggregate(aggregateResult.data) : null
           if (nextHosts === null || nextAggregate === null) {
@@ -2535,12 +2630,12 @@ html[data-platform='darwin'] .mhh-heading {
         if (activityTimer.current !== null) clearTimeout(activityTimer.current)
       }, [])
 
-      const hostsChanged = useCallback(async (kind) => {
+      const hostsChanged = useCallback(async (kind: string) => {
         const ok = await refresh(false)
         if (ok) announce(kind === 'removed' ? 'hosts.removed' : kind === 'oauth' ? 'hosts.oauthConnected' : 'hosts.saved')
       }, [refresh, announce])
       const hostStatus = useMemo(() => {
-        const map = {}
+        const map: Record<string, any> = {}
         if (aggregate !== null && Array.isArray(aggregate.hosts)) {
           for (const host of aggregate.hosts) {
             if (isObject(host) && typeof host.id === 'string') map[host.id] = host
@@ -2607,7 +2702,9 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
-    function apply(ctx) {
+    export const inject = ['slots', 'locale', 'layout']
+
+    export function apply(ctx: any): void {
       ctx.effect(() => ctx.locale.register(NS, { en, ja, zh }), 'multi-host-hub: dictionaries')
       const t = ctx.locale.bind(NS)
       ctx.slots.inject('main', () => ctx.slots.register({
@@ -2632,7 +2729,3 @@ html[data-platform='darwin'] .mhh-heading {
         }
       }, 'multi-host-hub: leave panel')
     }
-
-    return { inject: ['slots', 'locale', 'layout'], apply }
-  },
-})

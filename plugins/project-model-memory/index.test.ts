@@ -20,8 +20,14 @@ import {
   storageKey,
   workspaceDeleteFromChange,
   workspacePutFromChange,
-} from './helpers.js'
-import { apply, inject, name } from './index.js'
+} from './src/helpers.ts'
+interface PluginEntry {
+  apply: (ctx: any) => unknown
+  inject: string[]
+  name: string
+}
+
+const { apply, inject, name } = (await import('./lib/index.js')) as unknown as PluginEntry
 
 const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0))
 

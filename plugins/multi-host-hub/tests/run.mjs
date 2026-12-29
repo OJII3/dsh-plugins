@@ -380,7 +380,7 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   records.set('other-plugin/host-x', { kind: 'grant', payload: { name: 'Other', url: 'https://other.example', token: 'x' } })
   const credentials = createCredentials(records)
   hostContext = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   assert.equal(index.name, 'multi-host-hub')
   assert.deepEqual(index.inject, ['connection', 'credentials'])
   await index.apply(hostContext.ctx)
@@ -657,7 +657,7 @@ await test('removing and re-adding a host restores the sidebar configuration onl
   // A second apply uses the same credentials store; deleting a host record removes it from the next load.
   const credentials = createCredentials(new Map())
   const first = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(first.ctx)
   const saved = await postHosts(first.routes, { action: 'save', name: 'Temp', url: 'https://example.invalid', token: 'token-value' })
   assert.equal(saved.data.ok, true)
@@ -680,7 +680,7 @@ await test('OAuth sign-in reports registration failures when the hub callback UR
   })
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   const saved = await postHosts(context.routes, { action: 'save', name: 'Restricted', url: host.url, dshToken: 'tokR' })
   assert.equal(saved.data.ok, true)
@@ -752,7 +752,7 @@ await test('Cloudflare Access setup signs in, previews, applies Managed OAuth, a
   const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   try {
     const saved = await postHosts(context.routes, { action: 'save', name: 'CF host', url: dsh.url, dshToken: 'tokCF' })
@@ -1096,7 +1096,7 @@ await test('Cloudflare refresh failures keep tokens for transient errors and cle
   const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   try {
     const saved = await postHosts(context.routes, { action: 'save', name: 'Refresh host', url: dsh.url, dshToken: 'tokRefresh' })
@@ -1154,7 +1154,7 @@ await test('Cloudflare token persistence failures surface on login and keep the 
     },
   }
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   try {
     const saved = await postHosts(context.routes, { action: 'save', name: 'Store host', url: dsh.url, dshToken: 'tokStore' })
@@ -1220,7 +1220,7 @@ await test('Cloudflare token cache is not poisoned by a failed credentials read'
     },
   }
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   try {
     const saved = await postHosts(context.routes, { action: 'save', name: 'Read host', url: dsh.url, dshToken: 'tokRead' })
@@ -1276,7 +1276,7 @@ await test('Cloudflare setup reads every page of accounts and applications', asy
   const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   try {
     const saved = await postHosts(context.routes, { action: 'save', name: 'Pages host', url: dsh.url, dshToken: 'tokPages' })
@@ -1358,7 +1358,7 @@ await test('Cloudflare setup matches wildcard app domains and rejects a mismatch
   const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   try {
     const saved = await postHosts(context.routes, { action: 'save', name: 'Wild host', url: dsh.url, dshToken: 'tokWild' })
@@ -1422,7 +1422,7 @@ await test('the reserved Cloudflare token record is skipped without a host warni
   records.set('multi-host-hub/host-broken', { kind: 'grant', payload: { name: 'Broken', url: 'not a url', token: 'x' } })
   const credentials = createCredentials(records)
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   try {
     assert.ok(context.warnings.some(line => line.includes('invalid stored settings')), 'malformed host still warns')
@@ -1445,7 +1445,7 @@ await test('Cloudflare access tokens near expiry refresh before an API call', as
   const restoreEnv = setCfEnv(cfEnvFor(fakeCf))
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'index.js')).href)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
   await index.apply(context.ctx)
   try {
     const saved = await postHosts(context.routes, { action: 'save', name: 'Short host', url: dsh.url, dshToken: 'tokShort' })
@@ -1520,12 +1520,12 @@ await test('relay page posts the Cloudflare OAuth response to the opener', async
 })
 
 await test('Client bundle registers the sidebar entry and main page with complete locale dictionaries', async () => {
-  const source = readFileSync(join(pkgDir, 'client.js'), 'utf8')
+  const source = readFileSync(join(pkgDir, 'lib', 'client.js'), 'utf8')
   let entry
   const previousWindow = globalThis.window
   globalThis.window = { __ModuleLoader__: { load(value) { entry = value } } }
   try {
-    await import(`${pathToFileURL(join(pkgDir, 'client.js')).href}?case=${Date.now()}`)
+    await import(`${pathToFileURL(join(pkgDir, 'lib', 'client.js')).href}?case=${Date.now()}`)
   } finally {
     globalThis.window = previousWindow
   }
@@ -1591,8 +1591,7 @@ await test('Client bundle registers the sidebar entry and main page with complet
     assert.equal((en[key].match(/\{(\w+)\}/g) ?? []).sort().join(','), (zh[key].match(/\{(\w+)\}/g) ?? []).sort().join(','), `placeholder parity for ${key}`)
   }
   const usedKeys = new Set()
-  for (const match of source.matchAll(/\bt\(\s*'([^']+)'/g)) usedKeys.add(match[1])
-  for (const match of source.matchAll(/\bt\(\s*"([^"]+)"/g)) usedKeys.add(match[1])
+  for (const match of source.matchAll(/\bt\(\s*(['"])([^'"]+)\1/g)) usedKeys.add(match[2])
   for (const key of usedKeys) assert.ok(key in en, `used key exists: ${key}`)
   for (const code of ['access-required', 'auth-failed', 'timeout', 'unreachable', 'forbidden', 'http', 'protocol', 'remote-error']) {
     assert.ok(`error.${code}` in en, `dynamic key exists: error.${code}`)
@@ -1732,8 +1731,8 @@ await test('Client bundle registers the sidebar entry and main page with complet
 })
 
 await test('styles use host theme tokens only for colors', async () => {
-  const source = readFileSync(join(pkgDir, 'client.js'), 'utf8')
-  const cssMatch = source.match(/const CSS = String\.raw`([\s\S]*?)`\n/)
+  const source = readFileSync(join(pkgDir, 'lib', 'client.js'), 'utf8')
+  const cssMatch = source.match(/const CSS = String\.raw`([\s\S]*?)`;\n/)
   assert.ok(cssMatch, 'styles are present')
   const css = cssMatch[1]
   const colors = css.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(/g) ?? []

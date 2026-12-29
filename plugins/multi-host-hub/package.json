@@ -13,17 +13,18 @@
   ],
   "type": "module",
   "exports": {
-    ".": "./index.js",
-    "./client": "./client.js",
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "icon": "./icon.svg",
+  "scripts": {
+    "build": "tsdown"
+  },
   "files": [
-    "index.js",
-    "client.js",
     "lib",
     "cordis.patch.yml",
     "locale/*.json",
