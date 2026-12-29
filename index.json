@@ -37,11 +37,11 @@
       "versions": [
         {
           "version": "0.2.0",
-          "publishTimestamp": 1798575005,
+          "publishTimestamp": 1798577036,
           "source": {
             "type": "git",
             "url": "https://github.com/OJII3/dsh-plugins",
-            "commit": "8b1bd850327de85a5c2acad0363b676c0231900d",
+            "commit": "33a6b596a102d95ec0c296454016cda0556ff223",
             "path": "plugins/multi-host-hub"
           },
           "engines": {
