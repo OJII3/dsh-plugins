@@ -280,6 +280,40 @@ await test('remote helpers validate URLs and tokens', async () => {
   for (const bad of ['', 'a b', 'token\nwith-newline', 7]) {
     assert.deepEqual(remote.normalizeDshToken(bad), { error: 'token' }, `rejects DSH token ${JSON.stringify(bad)}`)
   }
+  assert.deepEqual(remote.parseDshAuthInput(' dsh-token '), { dshToken: 'dsh-token' })
+  assert.deepEqual(remote.parseDshAuthInput('https://h.example/?token=abc'), { dshToken: 'abc', url: 'https://h.example' })
+  assert.deepEqual(remote.parseDshAuthInput('HTTPS://H.EXAMPLE/?token=abc'), { dshToken: 'abc', url: 'https://h.example' })
+  assert.deepEqual(remote.parseDshAuthInput('https://h.example/ui/?token=abc'), { dshToken: 'abc', url: 'https://h.example/ui' })
+  assert.deepEqual(remote.parseDshAuthInput('https://h.example/connect?token=abc'), { dshToken: 'abc', url: 'https://h.example' })
+  assert.deepEqual(remote.parseDshAuthInput('https://h.example/ui/connect?token=abc'), { dshToken: 'abc', url: 'https://h.example/ui' })
+  assert.deepEqual(remote.parseDshAuthInput('https://h.example/connect/?token=abc'), { dshToken: 'abc', url: 'https://h.example' })
+  assert.deepEqual(remote.parseDshAuthInput('https://h.example/ui/?foo=1&token=abc&bar=2'), { dshToken: 'abc', url: 'https://h.example/ui' })
+  assert.deepEqual(remote.parseDshAuthInput('https://h.example:443/?token=abc'), { dshToken: 'abc', url: 'https://h.example' })
+  assert.deepEqual(remote.parseDshAuthInput('http://h.example:80/?token=abc'), { dshToken: 'abc', url: 'http://h.example' })
+  for (const bad of [
+    'https://h.example/?token=',
+    'https://h.example/',
+    'https://h.example/?token=a&token=b',
+    'https://h.example/?foo=abc',
+    'ftp://h.example/?token=abc',
+    'https:/h.example/?token=abc',
+    'http:/h.example/?token=abc',
+    'ssh:host',
+    'https://user:pass@h.example/?token=abc',
+    'https://h.example/?token=abc#frag',
+    'https://h.example/?token=a b',
+    'https://h.example/?token=a\u0001b',
+    'https://h.example/\u0007?token=abc',
+    'https://',
+    'http://[',
+    'a'.repeat(4097),
+    `https://h.example/?token=${'a'.repeat(4097)}`,
+    'token with space',
+    7,
+    '',
+  ]) {
+    assert.ok('error' in remote.parseDshAuthInput(bad), `rejects auth input ${JSON.stringify(bad)}`)
+  }
   // Legacy stored records still parse their combined token field; the stored Access pair is accepted and ignored.
   assert.deepEqual(remote.parseAuthToken('dsh-token'), { dshToken: 'dsh-token', accessId: '', accessSecret: '' })
   assert.deepEqual(remote.parseAuthToken('dsh-token client.access:secret'), { dshToken: 'dsh-token', accessId: 'client.access', accessSecret: 'secret' })
@@ -652,6 +686,99 @@ function listenersLeft(context) {
   for (const handlers of context.listeners.values()) count += handlers.size
   return count
 }
+
+await test('Host save accepts a DSH sign-in URL as the token source', async () => {
+  const dsh = await startFakeDsh({ token: 'tokUrl', sessions: [] })
+  let dsh2
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const signInUrl = `${dsh.url}/?token=tokUrl`
+    const saved = await postHosts(context.routes, { action: 'save', name: 'URL host', dshToken: signInUrl })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.data.ok, true)
+    assert.equal(saved.data.host.url, dsh.url, 'the sign-in URL base URL is derived when url is omitted')
+    const hostId = saved.data.host.id
+    const record = credentials.records.get(`multi-host-hub/${hostId}`)
+    assert.equal(record.payload.dshToken, 'tokUrl')
+    assert.equal(record.payload.url, dsh.url)
+    assert.ok(!JSON.stringify(record).includes('?token='), 'the sign-in URL itself is not stored')
+
+    const hosts = await getHosts(context.routes)
+    assert.equal(hosts.data.hosts.length, 1)
+    assert.equal(hosts.data.hosts[0].url, dsh.url)
+    const hostsText = JSON.stringify(hosts.data)
+    assert.ok(!hostsText.includes('tokUrl') && !hostsText.includes('?token='), 'GET /hosts hides the token and sign-in URL')
+
+    const aggregate = await waitFor(async () => {
+      const { data } = await getAggregate(context.routes)
+      const host = data.hosts.find(entry => entry.id === hostId)
+      return host?.status === 'ok' ? data : null
+    }, 'aggregate for sign-in URL host')
+    const aggregateText = JSON.stringify(aggregate)
+    assert.ok(!aggregateText.includes('tokUrl') && !aggregateText.includes('?token='), 'aggregate hides the token and sign-in URL')
+
+    const matching = await postHosts(context.routes, {
+      action: 'save',
+      id: hostId,
+      name: 'URL host',
+      url: `${dsh.url}/`,
+      dshToken: `${dsh.url}/connect?token=tokUrl`,
+    })
+    assert.equal(matching.status, 200)
+    assert.equal(matching.data.ok, true)
+
+    // A stored OAuth connection is discarded when the host URL changes.
+    credentials.records.get(`multi-host-hub/${hostId}`).payload.oauth = {
+      clientId: 'client-url',
+      tokenEndpoint: 'https://team.example/oauth/token',
+      resource: dsh.url,
+      redirectUri: 'https://hub.example/api/multi-host-hub/oauth/callback',
+      accessToken: 'oauth:access-secret',
+      refreshToken: 'oauth:refresh-secret',
+      expiresAt: Date.now() + 3600_000,
+    }
+    const connected = await getHosts(context.routes)
+    assert.equal(connected.data.hosts.find(host => host.id === hostId).oauth.connected, true)
+
+    const beforeMismatch = JSON.stringify(credentials.records.get(`multi-host-hub/${hostId}`))
+    const mismatch = await postHosts(context.routes, {
+      action: 'save',
+      id: hostId,
+      name: 'URL host',
+      url: 'https://other.example',
+      dshToken: signInUrl,
+    })
+    assert.equal(mismatch.status, 400)
+    assert.equal(mismatch.data.error.code, 'auth-url-mismatch')
+    assert.ok(!JSON.stringify(mismatch.data).includes('tokUrl'), 'auth-url-mismatch detail carries no token')
+    assert.equal(JSON.stringify(credentials.records.get(`multi-host-hub/${hostId}`)), beforeMismatch, 'auth-url-mismatch leaves the stored record and OAuth state unchanged')
+    const stillConnected = await getHosts(context.routes)
+    assert.equal(stillConnected.data.hosts.find(host => host.id === hostId).oauth.connected, true)
+
+    dsh2 = await startFakeDsh({ token: 'tokOther', sessions: [] })
+    const edited = await postHosts(context.routes, {
+      action: 'save',
+      id: hostId,
+      name: 'URL host',
+      dshToken: `${dsh2.url}/?token=tokNew`,
+    })
+    assert.equal(edited.status, 200)
+    const updated = credentials.records.get(`multi-host-hub/${hostId}`)
+    assert.equal(updated.payload.dshToken, 'tokNew')
+    assert.equal(updated.payload.url, dsh2.url, 'the derived URL replaces the stored host URL')
+    assert.equal(updated.payload.oauth, undefined, 'a URL change discards the stored OAuth tokens')
+    assert.ok(!JSON.stringify(updated).includes('?token='), 'edited record does not store the sign-in URL')
+    const afterEdit = await getHosts(context.routes)
+    assert.equal(afterEdit.data.hosts.find(host => host.id === hostId).oauth.connected, false, 'GET /hosts reports the discarded OAuth state')
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    await dsh.close()
+    if (dsh2 !== undefined) await dsh2.close()
+  }
+})
 
 await test('removing and re-adding a host restores the sidebar configuration only through persisted records', async () => {
   // A second apply uses the same credentials store; deleting a host record removes it from the next load.
@@ -1603,6 +1730,7 @@ await test('Client bundle registers the sidebar entry and main page with complet
     'hosts.error.name',
     'hosts.error.url',
     'hosts.error.dshToken',
+    'hosts.error.authUrlMismatch',
     'hosts.error.notFound',
     'hosts.error.storage',
     'hosts.oauth.help',

@@ -50,6 +50,43 @@ function normalizeDshToken(raw) {
 	if (/[\s\u0000-\u001f\u007f]/.test(text)) return { error: "token" };
 	return { value: text };
 }
+/**
+* Accepts either a bare DSH token or a DSH sign-in URL carrying a single
+* `token` query parameter. A sign-in URL also yields its base URL.
+*/
+function parseDshAuthInput(raw) {
+	if (typeof raw !== "string") return { error: "token" };
+	const text = raw.trim();
+	if (text === "" || text.length > 4096) return { error: "token" };
+	if (/[\s\u0000-\u001f\u007f]/.test(text)) return { error: "token" };
+	if (/^https?:\/\//i.test(text)) {
+		let url;
+		try {
+			url = new URL(text);
+		} catch {
+			return { error: "url" };
+		}
+		if (url.protocol !== "http:" && url.protocol !== "https:") return { error: "url" };
+		if (url.username !== "" || url.password !== "" || url.hash !== "") return { error: "url" };
+		const tokens = url.searchParams.getAll("token");
+		if (tokens.length !== 1) return { error: "url" };
+		const normalized = normalizeDshToken(tokens[0]);
+		if ("error" in normalized) return { error: "url" };
+		let path = url.pathname.replace(/\/+$/, "");
+		if (path === "/connect") path = "";
+		else if (path.endsWith("/connect")) path = path.slice(0, -8);
+		const base = normalizeBaseUrl(`${url.origin}${path}`);
+		if ("error" in base) return { error: "url" };
+		return {
+			dshToken: normalized.value,
+			url: base.value
+		};
+	}
+	if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return { error: "url" };
+	const normalized = normalizeDshToken(text);
+	if ("error" in normalized) return { error: "token" };
+	return { dshToken: normalized.value };
+}
 function parseAuthToken(raw) {
 	if (typeof raw !== "string") return { error: "token" };
 	const text = raw.trim();
@@ -337,4 +374,4 @@ async function followSessionStatus(base, auth, cookie, signal) {
 	};
 }
 
-export { HostError, apiCall, authorizationHeaders, connectApi, followSessionStatus, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, sessionDeepLink, toHostError };
+export { HostError, apiCall, authorizationHeaders, connectApi, followSessionStatus, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, sessionDeepLink, toHostError };
