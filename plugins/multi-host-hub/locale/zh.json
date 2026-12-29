@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "多主机中心",
-    "description": "在左侧边栏添加“多主机中心”入口。在“主机”标签页注册 DSH 主机的 URL 和 DSH 启动令牌；位于 Cloudflare Access 之后的主机可从同一界面使用 Cloudflare Access Managed OAuth 登录，当前主机会保存并刷新其 OAuth 令牌。中心通过各主机经过认证的 API 读取会话列表和未读回合通知。会话按项目分组：为项目选择机器，然后在新浏览器标签页中打开该主机上的会话，打开时使用目标主机自身的浏览器登录状态。保存的令牌不会离开当前主机。每台远程主机必须信任当前主机的 authority，每个 Access 应用都必须允许中心的 OAuth 回调 URL。移除插件会删除其侧边栏入口和页面。",
+    "description": "在左侧边栏添加“多主机中心”入口。在“主机”标签页注册 DSH 主机的 URL 和 DSH 启动令牌；位于 Cloudflare Access 之后的主机可从同一界面使用 Cloudflare Access Managed OAuth 登录，当前主机会保存并刷新其 OAuth 令牌。每台主机上的 Cloudflare Access 设置按钮可登录 Cloudflare、选择该主机的 Access 应用、启用 Managed OAuth 并允许中心的回调 URL，因此无需使用 cf CLI。中心通过各主机经过认证的 API 读取会话列表和未读回合通知。会话按项目分组：为项目选择机器，然后在新浏览器标签页中打开该主机上的会话，打开时使用目标主机自身的浏览器登录状态。保存的令牌不会离开当前主机。每台远程主机必须信任当前主机的 authority，每个 Access 应用都必须允许中心的 OAuth 回调 URL。移除插件会删除其侧边栏入口和页面。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Cloudflare Access setup</title>
+<style>
+body{font-family:system-ui,sans-serif;line-height:1.6;margin:0;padding:32px;color:#1f2937;background:#f8fafc}
+main{max-width:480px;margin:0 auto;padding:24px;border:1px solid #dbe3ec;border-radius:10px;background:#fff}
+h1{font-size:18px;margin:0 0 12px}
+p{margin:8px 0}
+#message{white-space:pre-line}
+</style>
+</head>
+<body>
+<main>
+<h1>Cloudflare Access setup</h1>
+<p id="message">You can close this window and return to the Multi-host hub.</p>
+<p lang="ja">このウィンドウを閉じてマルチホストハブに戻ってください。</p>
+<p lang="zh">请关闭此窗口并返回多主机中心。</p>
+</main>
+<script>
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var payload = {
+    type: 'multi-host-hub:cf-oauth',
+    code: params.get('code') || '',
+    state: params.get('state') || '',
+    error: params.get('error') || '',
+    error_description: params.get('error_description') || ''
+  };
+  history.replaceState(null, '', window.location.pathname);
+  var message = document.getElementById('message');
+  var opener = window.opener;
+  if (!opener || opener.closed) {
+    message.textContent = 'Open the Cloudflare Access setup from the Multi-host hub to finish signing in.\n'
+      + 'Cloudflare Access セットアップをマルチホストハブから開いてサインインを完了してください。\n'
+      + '请从多主机中心打开 Cloudflare Access 设置以完成登录。';
+    return;
+  }
+  try {
+    // A static page cannot know the hub origin. The authorization code is bound
+    // to the PKCE verifier and the state value; the hub checks the origin,
+    // source window, and state before it accepts the result.
+    opener.postMessage(payload, '*');
+  } catch (error) {
+    message.textContent = 'Could not return the sign-in result. Close this window and try again.';
+    return;
+  }
+  window.setTimeout(function () { window.close(); }, 50);
+})();
+</script>
+</body>
+</html>

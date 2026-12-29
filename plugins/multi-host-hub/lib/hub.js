@@ -25,6 +25,21 @@ import {
   refreshOAuthToken,
   registerOAuthClient,
 } from './oauth.js'
+import {
+  CLOUDFLARE_API_BASE,
+  CLOUDFLARE_OAUTH_AUTHORIZE_URL,
+  CLOUDFLARE_OAUTH_CLIENT_ID,
+  CLOUDFLARE_OAUTH_REDIRECT_URI,
+  CLOUDFLARE_OAUTH_TOKEN_URL,
+  CLOUDFLARE_RECORD_ID,
+  appDomainMatchesHost,
+  buildCloudflareAuthorizeUrl,
+  cloudflareApiErrorDetail,
+  isCloudflareAccountId,
+  isCloudflareAppId,
+  mergeAccessOAuthConfiguration,
+  toAccessAppUpdateBody,
+} from './cloudflare.js'
 
 /** Credential-record scope owned by this plugin. */
 export const SCOPE = 'multi-host-hub'
@@ -37,11 +52,18 @@ const OAUTH_FLOW_TTL_MS = 10 * 60 * 1000
 const OAUTH_REFRESH_MARGIN_MS = 60 * 1000
 const MAX_PENDING_FLOWS = 50
 const OAUTH_CALLBACK_PATH = '/api/multi-host-hub/oauth/callback'
+const CLOUDFLARE_REFRESH_MARGIN_MS = 60 * 1000
+const CLOUDFLARE_REQUEST_TIMEOUT_MS = 25000
+const CLOUDFLARE_TOKEN_RECORD_KEY = `${SCOPE}/${CLOUDFLARE_RECORD_ID}`
+const CLOUDFLARE_ACCOUNTS_PER_PAGE = 50
+const CLOUDFLARE_APPS_PER_PAGE = 1000
+const CLOUDFLARE_MAX_PAGES = 20
+const CLOUDFLARE_VERIFY_RETRY_MS = 300
 
 /** Localized failure carrying a stable code for host mutations and requests. */
 export class HubError extends Error {
   /**
-   * @param {string} code - stable error code (`invalid-name`, `invalid-url`, `invalid-dsh-token`, `invalid-id`, `not-found`, `bad-request`, `too-large`, `storage`, OAuth codes).
+   * @param {string} code - stable error code (`invalid-name`, `invalid-url`, `invalid-dsh-token`, `invalid-id`, `not-found`, `bad-request`, `too-large`, `storage`, OAuth codes, `cf-*` setup codes).
    * @param {string} [detail] - technical detail.
    */
   constructor(code, detail = '') {
@@ -172,6 +194,111 @@ function snapshotOAuth(state) {
     refreshToken: state.refreshToken,
     expiresAt: state.expiresAt,
   }
+}
+
+/**
+ * Read the hub-wide Cloudflare OAuth tokens from a credential record.
+ * @param {unknown} record - credential record.
+ * @returns {{accessToken: string, refreshToken: string, expiresAt: number} | null} stored tokens, or null when absent.
+ */
+function readCloudflareTokens(record) {
+  if (!isRecord(record) || record.kind !== 'grant' || !isRecord(record.payload)) return null
+  const raw = record.payload.cloudflare
+  if (!isRecord(raw)) return null
+  const accessToken = typeof raw.accessToken === 'string' ? raw.accessToken : ''
+  const refreshToken = typeof raw.refreshToken === 'string' ? raw.refreshToken : ''
+  const expiresAt = typeof raw.expiresAt === 'number' && Number.isFinite(raw.expiresAt) ? raw.expiresAt : 0
+  if (accessToken === '' && refreshToken === '') return null
+  return { accessToken, refreshToken, expiresAt }
+}
+
+/**
+ * Project the persistable fields of one Cloudflare token set.
+ * @param {{accessToken: string, refreshToken: string, expiresAt: number}} tokens - token set.
+ * @returns {{accessToken: string, refreshToken: string, expiresAt: number}} credential payload object.
+ */
+function snapshotCloudflareTokens(tokens) {
+  return {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: tokens.expiresAt,
+  }
+}
+
+/**
+ * Pick one string option, falling back when it is not a string. An empty
+ * string is kept so a caller can explicitly disable the Cloudflare client.
+ * @param {unknown} value - candidate option.
+ * @param {string} fallback - default value.
+ * @returns {string} chosen value.
+ */
+function cloudflareOption(value, fallback) {
+  if (typeof value !== 'string') return fallback
+  return value.trim()
+}
+
+/**
+ * Read the browser Origin header of one request.
+ * @param {Request | null | undefined} request - incoming request.
+ * @returns {string} trimmed Origin header, or an empty string when absent.
+ */
+function requestOriginHeader(request) {
+  const headers = request === undefined || request === null ? undefined : request.headers
+  if (headers === undefined || headers === null || typeof headers.get !== 'function') return ''
+  const value = headers.get('origin')
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/**
+ * Wait for a short delay before retrying a Cloudflare API read.
+ * @param {number} ms - delay in milliseconds.
+ * @returns {Promise<void>} resolves after the delay.
+ */
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * Test whether a refresh failure means the stored refresh token is unusable.
+ * Transport failures, timeouts, and server errors keep the stored tokens so a
+ * later attempt can retry.
+ * @param {OAuthError} error - token endpoint failure.
+ * @returns {boolean} whether the stored tokens should be cleared.
+ */
+function isTerminalRefreshFailure(error) {
+  if (error.network) return false
+  if (error.providerError === 'invalid_grant' || error.providerError === 'invalid_token') return true
+  return /^HTTP (400|401)\b/.test(error.detail)
+}
+
+/**
+ * Test whether an Access application already enables Managed OAuth with the
+ * hub callback URL.
+ * @param {unknown} raw - stored `oauth_configuration` value.
+ * @param {string} callbackUri - hub OAuth callback URL.
+ * @returns {boolean} whether the application keeps the settings.
+ */
+function hasManagedOAuth(raw, callbackUri) {
+  if (!isRecord(raw)) return false
+  if (raw.enabled !== true) return false
+  const registration = isRecord(raw.dynamic_client_registration) ? raw.dynamic_client_registration : {}
+  if (registration.enabled !== true) return false
+  const allowedUris = Array.isArray(registration.allowed_uris) ? registration.allowed_uris : []
+  return allowedUris.includes(callbackUri)
+}
+
+/**
+ * Test whether an Access application needs no update: Managed OAuth is
+ * enabled, the callback URL is allowed, and both grant values are set.
+ * @param {unknown} raw - stored `oauth_configuration` value.
+ * @param {string} callbackUri - hub OAuth callback URL.
+ * @returns {boolean} whether an apply would change nothing.
+ */
+function isAccessOAuthUpToDate(raw, callbackUri) {
+  if (!hasManagedOAuth(raw, callbackUri)) return false
+  const grant = isRecord(raw.grant) ? raw.grant : {}
+  return typeof grant.access_token_lifetime === 'string' && grant.access_token_lifetime !== ''
+    && typeof grant.session_duration === 'string' && grant.session_duration !== ''
 }
 
 /**
@@ -358,8 +485,8 @@ const CALLBACK_TEXT = {
     reasons: {
       'oauth-expired': 'The sign-in session expired. Start the sign-in again from the hub.',
       'oauth-denied': 'Cloudflare Access denied the sign-in.',
-      'oauth-unavailable': 'Managed OAuth is not available for this host. Enable it in the host Access application with the cf CLI (see the README).',
-      'oauth-registration-failed': 'Client registration failed. Allow the hub callback URL as a redirect URI in the host Access application with the cf CLI (see the README).',
+      'oauth-unavailable': 'Managed OAuth is not available for this host. Use Cloudflare Access setup on the Hosts tab to enable it (see the README).',
+      'oauth-registration-failed': 'Client registration failed. Use Cloudflare Access setup on the Hosts tab to allow the hub callback URL as a redirect URI (see the README).',
       'oauth-token-failed': 'The authorization code could not be exchanged for a token.',
       'not-found': 'The host was removed before sign-in finished.',
     },
@@ -372,8 +499,8 @@ const CALLBACK_TEXT = {
     reasons: {
       'oauth-expired': 'サインインの有効期限が切れました。ハブからもう一度サインインしてください。',
       'oauth-denied': 'Cloudflare Access によりサインインが拒否されました。',
-      'oauth-unavailable': 'このホストでは Managed OAuth を利用できません。cf CLI でホストの Access アプリの Managed OAuth を有効にしてください（手順は README を参照）。',
-      'oauth-registration-failed': 'クライアント登録に失敗しました。cf CLI でホストの Access アプリのリダイレクト URI にハブのコールバック URL を追加してください（手順は README を参照）。',
+      'oauth-unavailable': 'このホストでは Managed OAuth を利用できません。「ホスト」タブの Cloudflare Access セットアップで有効にしてください（手順は README を参照）。',
+      'oauth-registration-failed': 'クライアント登録に失敗しました。「ホスト」タブの Cloudflare Access セットアップでハブのコールバック URL をリダイレクト URI に追加してください（手順は README を参照）。',
       'oauth-token-failed': '認可コードをトークンに交換できませんでした。',
       'not-found': 'サインインの完了前にホストが削除されました。',
     },
@@ -386,8 +513,8 @@ const CALLBACK_TEXT = {
     reasons: {
       'oauth-expired': '登录会话已过期。请从多主机中心重新开始登录。',
       'oauth-denied': 'Cloudflare Access 拒绝了此次登录。',
-      'oauth-unavailable': '此主机无法使用 Managed OAuth。请用 cf CLI 在主机的 Access 应用中启用 Managed OAuth（步骤见 README）。',
-      'oauth-registration-failed': '客户端注册失败。请用 cf CLI 在主机的 Access 应用中允许多主机中心的回调 URL 作为重定向 URI（步骤见 README）。',
+      'oauth-unavailable': '此主机无法使用 Managed OAuth。请在“主机”标签页使用 Cloudflare Access 设置启用它（步骤见 README）。',
+      'oauth-registration-failed': '客户端注册失败。请在“主机”标签页使用 Cloudflare Access 设置允许中心的回调 URL 作为重定向 URI（步骤见 README）。',
       'oauth-token-failed': '无法用授权码换取令牌。',
       'not-found': '登录完成前主机已被移除。',
     },
@@ -461,11 +588,20 @@ function localeFromRequest(request) {
  * @param {{warn: (...args: unknown[]) => void}} [deps.logger] - logger for contained failures.
  * @param {typeof fetch} [deps.fetchImpl] - fetch implementation for tests.
  * @param {() => number} [deps.now] - clock for tests.
+ * @param {{clientId?: string, redirectUri?: string, authorizeUrl?: string, tokenUrl?: string, apiBase?: string}} [deps.cloudflare] - Cloudflare OAuth client configuration.
  * @returns {object} hub runtime.
  */
-export function createHub({ credentials, logger = console, fetchImpl = fetch, now = () => Date.now() }) {
+export function createHub({ credentials, logger = console, fetchImpl = fetch, now = () => Date.now(), cloudflare }) {
   if (credentials === undefined || credentials === null) {
     throw new Error('multi-host-hub: credentials service is required')
+  }
+  const cloudflareOptions = isRecord(cloudflare) ? cloudflare : {}
+  const cloudflareConfig = {
+    clientId: cloudflareOption(cloudflareOptions.clientId, CLOUDFLARE_OAUTH_CLIENT_ID),
+    redirectUri: cloudflareOption(cloudflareOptions.redirectUri, CLOUDFLARE_OAUTH_REDIRECT_URI),
+    authorizeUrl: cloudflareOption(cloudflareOptions.authorizeUrl, CLOUDFLARE_OAUTH_AUTHORIZE_URL),
+    tokenUrl: cloudflareOption(cloudflareOptions.tokenUrl, CLOUDFLARE_OAUTH_TOKEN_URL),
+    apiBase: cloudflareOption(cloudflareOptions.apiBase, CLOUDFLARE_API_BASE),
   }
   const warn = (message) => {
     try {
@@ -482,6 +618,12 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
   const oauthStates = new Map()
   /** @type {Map<string, object>} */
   const oauthFlows = new Map()
+  /** @type {Map<string, object>} */
+  const cfFlows = new Map()
+  /** @type {{accessToken: string, refreshToken: string, expiresAt: number} | null | undefined} */
+  let cloudflareTokens
+  let cloudflareTokensLoad = null
+  let cloudflareRefresh = null
   let disposed = false
   let reconcileChain = Promise.resolve()
   /** @type {{at: number, body: object} | null} */
@@ -515,6 +657,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       const key = typeof entry?.key === 'string' ? entry.key : ''
       if (!key.startsWith(`${SCOPE}/`)) continue
       const id = key.slice(SCOPE.length + 1)
+      if (id === CLOUDFLARE_RECORD_ID) continue
       let record
       try {
         record = await credentials.readRecord(key)
@@ -759,6 +902,224 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
   }
 
   /**
+   * Load the hub-wide Cloudflare OAuth tokens from the credentials store.
+   * @returns {Promise<{accessToken: string, refreshToken: string, expiresAt: number} | null>} stored tokens.
+   */
+  async function loadCloudflareTokens() {
+    if (cloudflareTokens !== undefined) return cloudflareTokens
+    if (cloudflareTokensLoad !== null) return cloudflareTokensLoad
+    const pending = (async () => {
+      try {
+        const record = await credentials.readRecord(CLOUDFLARE_TOKEN_RECORD_KEY)
+        cloudflareTokens = readCloudflareTokens(record)
+      } catch (error) {
+        warn(`could not read Cloudflare tokens: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+      }
+      return cloudflareTokens
+    })()
+    cloudflareTokensLoad = pending
+    try {
+      return await pending
+    } finally {
+      if (cloudflareTokensLoad === pending) cloudflareTokensLoad = null
+    }
+  }
+
+  /** Forget the cached Cloudflare tokens so the next read reloads them from the credentials store. */
+  function invalidateCloudflareTokens() {
+    cloudflareTokens = undefined
+    cloudflareTokensLoad = null
+  }
+
+  /**
+   * Persist the hub-wide Cloudflare OAuth tokens in the credentials store.
+   * @param {{accessToken: string, refreshToken: string, expiresAt: number}} tokens - token set.
+   * @param {{keepInMemory?: boolean}} [options] - keep the tokens cached when the write fails.
+   * @returns {Promise<void>} resolves after the write succeeds.
+   */
+  async function persistCloudflareTokens(tokens, options = {}) {
+    const snapshot = snapshotCloudflareTokens(tokens)
+    try {
+      await credentials.modifyRecord(CLOUDFLARE_TOKEN_RECORD_KEY, async (current) => {
+        const base = isRecord(current) ? current : { kind: 'grant', payload: {} }
+        const payload = isRecord(base.payload) ? base.payload : {}
+        return { ...base, kind: 'grant', payload: { ...payload, cloudflare: snapshotCloudflareTokens(snapshot) } }
+      })
+    } catch (error) {
+      if (options.keepInMemory === true) cloudflareTokens = snapshot
+      throw new HubError('storage', error instanceof Error ? error.message : String(error))
+    }
+    cloudflareTokens = snapshot
+  }
+
+  /**
+   * Remove the stored Cloudflare OAuth tokens.
+   * @returns {Promise<void>} resolves after the delete attempt.
+   */
+  async function clearCloudflareTokens() {
+    cloudflareTokens = null
+    try {
+      await credentials.deleteRecord(CLOUDFLARE_TOKEN_RECORD_KEY)
+    } catch (error) {
+      warn(`could not clear Cloudflare tokens: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Refresh the hub-wide Cloudflare access token, sharing concurrent refreshes.
+   * @returns {Promise<string>} fresh access token.
+   */
+  async function refreshCloudflareToken() {
+    if (cloudflareRefresh !== null) return cloudflareRefresh
+    const pending = (async () => {
+      const tokens = await loadCloudflareTokens()
+      if (tokens === null || tokens.refreshToken === '') {
+        await clearCloudflareTokens()
+        throw new HubError('cf-login-required')
+      }
+      let refreshed
+      try {
+        refreshed = await refreshOAuthToken(cloudflareConfig.tokenUrl, {
+          clientId: cloudflareConfig.clientId,
+          refreshToken: tokens.refreshToken,
+        }, fetchImpl, AbortSignal.timeout(CLOUDFLARE_REQUEST_TIMEOUT_MS))
+      } catch (error) {
+        const detail = error instanceof OAuthError ? error.detail : error instanceof Error ? error.message : String(error)
+        if (error instanceof OAuthError && isTerminalRefreshFailure(error)) {
+          await clearCloudflareTokens()
+          throw new HubError('cf-login-required', detail)
+        }
+        throw new HubError('cf-api-failed', detail)
+      }
+      const next = {
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken === '' ? tokens.refreshToken : refreshed.refreshToken,
+        expiresAt: now() + refreshed.expiresIn * 1000,
+      }
+      try {
+        await persistCloudflareTokens(next, { keepInMemory: true })
+      } catch (error) {
+        warn(`could not store refreshed Cloudflare tokens: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return next.accessToken
+    })()
+    cloudflareRefresh = pending
+    try {
+      return await pending
+    } finally {
+      if (cloudflareRefresh === pending) cloudflareRefresh = null
+    }
+  }
+
+  /**
+   * Resolve a usable Cloudflare API access token, refreshing it near expiry or
+   * when the API rejected the current token.
+   * @param {boolean} forceRefresh - refresh even when the stored token looks valid.
+   * @returns {Promise<string>} access token.
+   */
+  async function cloudflareAccessToken(forceRefresh) {
+    if (forceRefresh) return refreshCloudflareToken()
+    const tokens = await loadCloudflareTokens()
+    if (tokens === null) throw new HubError('cf-login-required')
+    const nowMs = now()
+    if (tokens.accessToken !== '' && tokens.expiresAt - CLOUDFLARE_REFRESH_MARGIN_MS > nowMs) return tokens.accessToken
+    if (tokens.refreshToken === '') {
+      if (tokens.accessToken !== '' && tokens.expiresAt > nowMs) return tokens.accessToken
+      await clearCloudflareTokens()
+      throw new HubError('cf-login-required')
+    }
+    return refreshCloudflareToken()
+  }
+
+  /**
+   * Call one Cloudflare API endpoint and return its result payload.
+   * @param {string} method - HTTP method.
+   * @param {string} path - API path below the configured base URL.
+   * @param {{body?: unknown, signal?: AbortSignal}} [options] - request controls.
+   * @returns {Promise<any>} API `result` value.
+   */
+  async function cloudflareApi(method, path, options = {}) {
+    const envelope = await cloudflareApiEnvelope(method, path, options)
+    return envelope.result
+  }
+
+  /**
+   * Call one Cloudflare API endpoint and return its result plus page metadata.
+   * @param {string} method - HTTP method.
+   * @param {string} path - API path below the configured base URL.
+   * @param {{body?: unknown, signal?: AbortSignal}} [options] - request controls.
+   * @returns {Promise<{result: any, info: Record<string, any> | null}>} result and `result_info`.
+   */
+  async function cloudflareApiEnvelope(method, path, options = {}) {
+    const signal = options.signal ?? AbortSignal.timeout(CLOUDFLARE_REQUEST_TIMEOUT_MS)
+    let accessToken = await cloudflareAccessToken(false)
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let response
+      try {
+        response = await fetchImpl(`${cloudflareConfig.apiBase.replace(/\/+$/, '')}${path}`, {
+          method,
+          headers: {
+            accept: 'application/json',
+            authorization: `Bearer ${accessToken}`,
+            ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+          },
+          ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+          signal,
+        })
+      } catch (error) {
+        throw new HubError('cf-api-failed', error instanceof Error ? error.message : String(error))
+      }
+      let payload = null
+      try {
+        payload = await response.json()
+      } catch {
+        payload = null
+      }
+      if (response.status === 401) {
+        if (attempt === 0) {
+          accessToken = await cloudflareAccessToken(true)
+          continue
+        }
+        throw new HubError('cf-login-required', cloudflareApiErrorDetail(payload, response.status))
+      }
+      if (response.status === 403) {
+        throw new HubError('cf-forbidden', cloudflareApiErrorDetail(payload, response.status))
+      }
+      if (!response.ok || !isRecord(payload) || payload.success !== true) {
+        throw new HubError('cf-api-failed', cloudflareApiErrorDetail(payload, response.status))
+      }
+      return { result: payload.result, info: isRecord(payload.result_info) ? payload.result_info : null }
+    }
+    throw new HubError('cf-api-failed', 'Cloudflare API request was not authorized.')
+  }
+
+  /**
+   * Read every page of one Cloudflare list endpoint.
+   * @param {string} path - API path without query parameters.
+   * @param {number} perPage - page size to request.
+   * @returns {Promise<unknown[]>} concatenated `result` rows.
+   */
+  async function cloudflareListPages(path, perPage) {
+    const rows = []
+    for (let page = 1; page <= CLOUDFLARE_MAX_PAGES; page += 1) {
+      const before = rows.length
+      const envelope = await cloudflareApiEnvelope('GET', `${path}?per_page=${perPage}&page=${page}`)
+      if (Array.isArray(envelope.result)) rows.push(...envelope.result)
+      const info = envelope.info
+      if (info === null || rows.length === before) break
+      const totalPages = typeof info.total_pages === 'number' && Number.isFinite(info.total_pages) ? info.total_pages : null
+      if (totalPages !== null) {
+        if (page >= totalPages) break
+        continue
+      }
+      const totalCount = typeof info.total_count === 'number' && Number.isFinite(info.total_count) ? info.total_count : null
+      if (totalCount === null || rows.length >= totalCount) break
+    }
+    return rows
+  }
+
+  /**
    * Read or exchange the cached DSH HTTP API cookie of one monitor.
    * @param {object} monitor - owning monitor.
    * @param {{dshToken: string, accessToken: string}} auth - current credentials.
@@ -846,6 +1207,9 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     }
     for (const [state, flow] of [...oauthFlows.entries()]) {
       if (!desired.has(flow.hostId)) oauthFlows.delete(state)
+    }
+    for (const [state, flow] of [...cfFlows.entries()]) {
+      if (!desired.has(flow.hostId)) cfFlows.delete(state)
     }
     hosts = next
     for (const host of next) {
@@ -1021,6 +1385,9 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       for (const [state, flow] of [...oauthFlows.entries()]) {
         if (flow.hostId === id) oauthFlows.delete(state)
       }
+      for (const [state, flow] of [...cfFlows.entries()]) {
+        if (flow.hostId === id) cfFlows.delete(state)
+      }
     }
     invalidateAggregate()
     await refreshHosts()
@@ -1056,6 +1423,9 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     oauthStates.delete(id)
     for (const [state, flow] of [...oauthFlows.entries()]) {
       if (flow.hostId === id) oauthFlows.delete(state)
+    }
+    for (const [state, flow] of [...cfFlows.entries()]) {
+      if (flow.hostId === id) cfFlows.delete(state)
     }
     invalidateAggregate()
     await refreshHosts()
@@ -1176,6 +1546,234 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     return { hostId: flow.hostId, hostName: host.name }
   }
 
+  /** Refuse Cloudflare setup actions while the OAuth client id is unset. */
+  function requireCloudflareConfigured() {
+    if (cloudflareConfig.clientId === '') throw new HubError('cf-not-configured')
+  }
+
+  /**
+   * Drop expired Cloudflare login flows and cap the number kept in memory.
+   * @param {number} nowMs - current time.
+   */
+  function pruneCloudflareFlows(nowMs) {
+    for (const [key, flow] of [...cfFlows.entries()]) {
+      if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) cfFlows.delete(key)
+    }
+    while (cfFlows.size >= MAX_PENDING_FLOWS) {
+      const oldest = cfFlows.keys().next()
+      if (oldest.done) break
+      cfFlows.delete(oldest.value)
+    }
+  }
+
+  /**
+   * Begin a Cloudflare OAuth login for Access application setup.
+   * @param {Record<string, any>} input - `{id}`; extra fields are ignored.
+   * @returns {Promise<{authorizeUrl: string, redirectUri: string}>} browser authorization target.
+   */
+  async function startCloudflareLogin(input) {
+    requireCloudflareConfigured()
+    const id = typeof input.id === 'string' ? input.id : ''
+    if (!/^host-[a-z0-9-]{1,80}$/.test(id)) throw new HubError('invalid-id')
+    await refreshHosts()
+    const host = hosts.find(entry => entry.id === id)
+    if (host === undefined) throw new HubError('not-found')
+    const pkce = generatePkce()
+    const state = generateState()
+    const nowMs = now()
+    pruneCloudflareFlows(nowMs)
+    cfFlows.set(state, {
+      hostId: id,
+      verifier: pkce.verifier,
+      redirectUri: cloudflareConfig.redirectUri,
+      createdAt: nowMs,
+    })
+    const authorizeUrl = buildCloudflareAuthorizeUrl(cloudflareConfig, { challenge: pkce.challenge, state })
+    return { authorizeUrl, redirectUri: cloudflareConfig.redirectUri }
+  }
+
+  /**
+   * Finish one Cloudflare OAuth login and store the hub-wide tokens.
+   * @param {{state: string, code: string, error: string, errorDescription: string}} params - relay response parameters.
+   * @returns {Promise<void>} resolves after the tokens are stored.
+   */
+  async function completeCloudflareLogin(params) {
+    requireCloudflareConfigured()
+    const flow = typeof params.state === 'string' ? cfFlows.get(params.state) : undefined
+    if (flow === undefined) throw new HubError('cf-expired')
+    cfFlows.delete(params.state)
+    if (now() - flow.createdAt > OAUTH_FLOW_TTL_MS) throw new HubError('cf-expired')
+    if (typeof params.error === 'string' && params.error !== '') {
+      const description = typeof params.errorDescription === 'string' && params.errorDescription !== '' ? params.errorDescription : params.error
+      throw new HubError(params.error === 'access_denied' ? 'cf-denied' : 'cf-token-failed', description)
+    }
+    if (typeof params.code !== 'string' || params.code === '') throw new HubError('cf-token-failed', 'missing authorization code')
+    let tokens
+    try {
+      tokens = await exchangeOAuthCode(cloudflareConfig.tokenUrl, {
+        code: params.code,
+        clientId: cloudflareConfig.clientId,
+        redirectUri: flow.redirectUri,
+        verifier: flow.verifier,
+      }, fetchImpl, AbortSignal.timeout(CLOUDFLARE_REQUEST_TIMEOUT_MS))
+    } catch (error) {
+      const detail = error instanceof OAuthError ? error.detail : error instanceof Error ? error.message : String(error)
+      throw new HubError('cf-token-failed', detail)
+    }
+    await persistCloudflareTokens({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresAt: now() + tokens.expiresIn * 1000,
+    })
+  }
+
+  /**
+   * List Cloudflare accounts visible to the stored login.
+   * @returns {Promise<{id: string, name: string}[]>} accounts.
+   */
+  async function listCloudflareAccounts() {
+    requireCloudflareConfigured()
+    const result = await cloudflareListPages('/accounts', CLOUDFLARE_ACCOUNTS_PER_PAGE)
+    const accounts = []
+    if (Array.isArray(result)) {
+      for (const entry of result) {
+        if (!isRecord(entry) || !isCloudflareAccountId(entry.id)) continue
+        const name = typeof entry.name === 'string' && entry.name.trim() !== '' ? entry.name.trim() : entry.id
+        accounts.push({ id: entry.id, name })
+      }
+    }
+    return accounts
+  }
+
+  /**
+   * List Access applications of one account, matching host applications first.
+   * @param {Record<string, any>} input - `{hostId, accountId}`.
+   * @returns {Promise<{id: string, name: string, domain: string, type: string, matchesHost: boolean}[]>} applications.
+   */
+  async function listCloudflareApps(input) {
+    requireCloudflareConfigured()
+    const hostId = typeof input.hostId === 'string' ? input.hostId : ''
+    if (!/^host-[a-z0-9-]{1,80}$/.test(hostId)) throw new HubError('invalid-id')
+    const accountId = typeof input.accountId === 'string' ? input.accountId : ''
+    if (!isCloudflareAccountId(accountId)) throw new HubError('invalid-id')
+    await refreshHosts()
+    const host = hosts.find(entry => entry.id === hostId)
+    if (host === undefined) throw new HubError('not-found')
+    const hostHostname = new URL(host.url).hostname.toLowerCase()
+    const result = await cloudflareListPages(`/accounts/${accountId}/access/apps`, CLOUDFLARE_APPS_PER_PAGE)
+    const apps = []
+    if (Array.isArray(result)) {
+      for (const entry of result) {
+        if (!isRecord(entry) || !isCloudflareAppId(entry.id)) continue
+        const domain = typeof entry.domain === 'string' ? entry.domain : ''
+        apps.push({
+          id: entry.id,
+          name: typeof entry.name === 'string' ? entry.name : '',
+          domain,
+          type: typeof entry.type === 'string' ? entry.type : '',
+          matchesHost: appDomainMatchesHost(domain, hostHostname),
+        })
+      }
+    }
+    apps.sort((left, right) => Number(right.matchesHost) - Number(left.matchesHost))
+    return apps
+  }
+
+  /**
+   * Validate the shared inputs of the preview and apply actions.
+   * @param {Record<string, any>} input - `{hostId, accountId, appId, origin}`.
+   * @param {Request | undefined} request - incoming request whose Origin header must match.
+   * @returns {Promise<{host: object, accountId: string, appId: string, origin: string}>} validated inputs.
+   */
+  async function resolveCloudflareSetupInput(input, request) {
+    const hostId = typeof input.hostId === 'string' ? input.hostId : ''
+    if (!/^host-[a-z0-9-]{1,80}$/.test(hostId)) throw new HubError('invalid-id')
+    const accountId = typeof input.accountId === 'string' ? input.accountId : ''
+    if (!isCloudflareAccountId(accountId)) throw new HubError('invalid-id')
+    const appId = typeof input.appId === 'string' ? input.appId : ''
+    if (!isCloudflareAppId(appId)) throw new HubError('invalid-id')
+    const origin = normalizeOrigin(input.origin)
+    if ('error' in origin) throw new HubError('invalid-origin')
+    const requestOrigin = requestOriginHeader(request)
+    if (requestOrigin !== '') {
+      const header = normalizeOrigin(requestOrigin)
+      if ('error' in header || header.value !== origin.value) throw new HubError('invalid-origin')
+    }
+    await refreshHosts()
+    const host = hosts.find(entry => entry.id === hostId)
+    if (host === undefined) throw new HubError('not-found')
+    return { host, accountId, appId, origin: origin.value }
+  }
+
+  /**
+   * Read one Access application from the Cloudflare API.
+   * @param {string} accountId - validated account id.
+   * @param {string} appId - validated application id.
+   * @returns {Promise<Record<string, any>>} application object.
+   */
+  async function getCloudflareApp(accountId, appId) {
+    const result = await cloudflareApi('GET', `/accounts/${accountId}/access/apps/${appId}`)
+    if (!isRecord(result)) throw new HubError('cf-api-failed', 'Cloudflare returned an invalid Access application.')
+    return result
+  }
+
+  /**
+   * Preview the Managed OAuth change for one Access application.
+   * @param {Record<string, any>} input - `{hostId, accountId, appId, origin}`.
+   * @param {Request | undefined} request - incoming request whose Origin header must match.
+   * @returns {Promise<object>} preview object.
+   */
+  async function previewCloudflareSetup(input, request) {
+    requireCloudflareConfigured()
+    const { host, accountId, appId, origin } = await resolveCloudflareSetupInput(input, request)
+    const app = await getCloudflareApp(accountId, appId)
+    const merged = mergeAccessOAuthConfiguration(app.oauth_configuration, `${origin}${OAUTH_CALLBACK_PATH}`)
+    const domain = typeof app.domain === 'string' ? app.domain : ''
+    return {
+      app: {
+        name: typeof app.name === 'string' ? app.name : '',
+        domain,
+      },
+      matchesHost: appDomainMatchesHost(domain, new URL(host.url).hostname),
+      ...merged.preview,
+    }
+  }
+
+  /**
+   * Enable Managed OAuth on one Access application and probe the host.
+   * @param {Record<string, any>} input - `{hostId, accountId, appId, origin}`.
+   * @param {Request | undefined} request - incoming request whose Origin header must match.
+   * @returns {Promise<{verified: boolean}>} whether the host now advertises Managed OAuth.
+   */
+  async function applyCloudflareSetup(input, request) {
+    requireCloudflareConfigured()
+    const { host, accountId, appId, origin } = await resolveCloudflareSetupInput(input, request)
+    const app = await getCloudflareApp(accountId, appId)
+    const callbackUri = `${origin}${OAUTH_CALLBACK_PATH}`
+    if (!isAccessOAuthUpToDate(app.oauth_configuration, callbackUri)) {
+      const merged = mergeAccessOAuthConfiguration(app.oauth_configuration, callbackUri)
+      const body = toAccessAppUpdateBody(app)
+      body.oauth_configuration = merged.oauthConfiguration
+      await cloudflareApi('PUT', `/accounts/${accountId}/access/apps/${appId}`, { body })
+      let saved = await getCloudflareApp(accountId, appId)
+      if (!hasManagedOAuth(saved.oauth_configuration, callbackUri)) {
+        await delay(CLOUDFLARE_VERIFY_RETRY_MS)
+        saved = await getCloudflareApp(accountId, appId)
+      }
+      if (!hasManagedOAuth(saved.oauth_configuration, callbackUri)) {
+        throw new HubError('cf-api-failed', 'Cloudflare did not keep the Managed OAuth settings on the Access application.')
+      }
+    }
+    let verified = false
+    try {
+      await discoverOAuth(host.url, fetchImpl, AbortSignal.timeout(CLOUDFLARE_REQUEST_TIMEOUT_MS))
+      verified = true
+    } catch {
+      verified = false
+    }
+    return { verified }
+  }
+
   /**
    * Handle GET and POST on the hosts route.
    * @param {Request} request - authenticated owner request.
@@ -1225,6 +1823,35 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       if (input.action === 'oauth-start') {
         const started = await startOAuth(input)
         return jsonResponse({ ok: true, authorizeUrl: started.authorizeUrl, redirectUri: started.redirectUri })
+      }
+      if (input.action === 'cf-login-start') {
+        const started = await startCloudflareLogin(input)
+        return jsonResponse({ ok: true, authorizeUrl: started.authorizeUrl, redirectUri: started.redirectUri })
+      }
+      if (input.action === 'cf-login-complete') {
+        await completeCloudflareLogin({
+          state: typeof input.state === 'string' ? input.state : '',
+          code: typeof input.code === 'string' ? input.code : '',
+          error: typeof input.error === 'string' ? input.error : '',
+          errorDescription: typeof input.error_description === 'string' ? input.error_description : '',
+        })
+        return jsonResponse({ ok: true })
+      }
+      if (input.action === 'cf-setup-accounts') {
+        const accounts = await listCloudflareAccounts()
+        return jsonResponse({ ok: true, accounts })
+      }
+      if (input.action === 'cf-setup-apps') {
+        const apps = await listCloudflareApps(input)
+        return jsonResponse({ ok: true, apps })
+      }
+      if (input.action === 'cf-setup-preview') {
+        const preview = await previewCloudflareSetup(input, request)
+        return jsonResponse({ ok: true, preview })
+      }
+      if (input.action === 'cf-setup-apply') {
+        const applied = await applyCloudflareSetup(input, request)
+        return jsonResponse({ ok: true, applied: true, verified: applied.verified })
       }
       throw new HubError('bad-request')
     } catch (error) {
@@ -1293,7 +1920,10 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     for (const monitor of monitors.values()) monitor.stop()
     monitors.clear()
     oauthFlows.clear()
+    cfFlows.clear()
     oauthStates.clear()
+    invalidateCloudflareTokens()
+    cloudflareRefresh = null
     aggregateCache = null
     aggregateInFlight = null
   }
@@ -1303,6 +1933,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     dispose,
     refreshHosts,
     invalidateAggregate,
+    invalidateCloudflareTokens,
     handleHosts,
     handleAggregate,
     handleOAuthCallback,
