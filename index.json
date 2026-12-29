@@ -37,11 +37,11 @@
       "versions": [
         {
           "version": "0.2.0",
-          "publishTimestamp": 1798498728,
+          "publishTimestamp": 1798575005,
           "source": {
             "type": "git",
             "url": "https://github.com/OJII3/dsh-plugins",
-            "commit": "4bfe24b157fa29216b7ccf2463ace61dfac9d855",
+            "commit": "8b1bd850327de85a5c2acad0363b676c0231900d",
             "path": "plugins/multi-host-hub"
           },
           "engines": {
@@ -78,11 +78,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798412784,
+          "publishTimestamp": 1798575005,
           "source": {
             "type": "git",
             "url": "https://github.com/OJII3/dsh-plugins",
-            "commit": "8183990c4b45b3461677117b9b4ed3cba41a93f3",
+            "commit": "8b1bd850327de85a5c2acad0363b676c0231900d",
             "path": "plugins/project-model-memory"
           },
           "engines": {
@@ -120,11 +120,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798210591,
+          "publishTimestamp": 1798575005,
           "source": {
             "type": "git",
             "url": "https://github.com/OJII3/dsh-plugins",
-            "commit": "18b415a54bb7274e872507179a611c098500315d",
+            "commit": "8b1bd850327de85a5c2acad0363b676c0231900d",
             "path": "plugins/prune-comments-and-docs"
           },
           "engines": {
