@@ -8,8 +8,6 @@
         "@types/bun": "latest",
         "@types/react": "^19.3.4",
         "tsdown": "^0.23.13",
-      },
-      "peerDependencies": {
         "typescript": "^7",
       },
     },
