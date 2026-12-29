@@ -1,9 +1,13 @@
 import * as React from 'react'
+import type { Context } from '@deepseek-ai/cordis'
+import type { LocaleDictOf, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 
 const h = React.createElement as (...args: any[]) => any
 const { useCallback, useEffect, useMemo, useRef, useState } = React
-
-type Translate = (key: string, params?: Record<string, string>) => string
 
 const NS = 'multi-host-hub'
     const PANEL_ID = 'multi-host-hub'
@@ -146,7 +150,17 @@ const NS = 'multi-host-hub'
       'error.remote-error': 'The host reported an error.',
     }
 
-    const ja = {
+    type HubKey = keyof typeof en
+
+    declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+      interface LocaleNamespaceMap {
+        'multi-host-hub': HubKey
+      }
+    }
+
+    type Translate = TranslateNS<'multi-host-hub'>
+
+    const ja: LocaleDictOf<'multi-host-hub'> = {
       panel: 'マルチホストハブ',
       title: 'マルチホストハブ',
       refresh: '更新',
@@ -283,7 +297,7 @@ const NS = 'multi-host-hub'
       'error.remote-error': 'ホストがエラーを報告しました。',
     }
 
-    const zh = {
+    const zh: LocaleDictOf<'multi-host-hub'> = {
       panel: '多主机中心',
       title: '多主机中心',
       refresh: '刷新',
@@ -1336,14 +1350,16 @@ html[data-platform='darwin'] .mhh-heading {
     }
 
     function errorMessage(error: unknown, t: Translate): string {
-      const codes = ['access-required', 'auth-failed', 'timeout', 'unreachable', 'forbidden', 'http', 'protocol', 'remote-error']
-      const code = isObject(error) && typeof error.code === 'string' && codes.includes(error.code) ? error.code : 'unreachable'
+      const codes = ['access-required', 'auth-failed', 'timeout', 'unreachable', 'forbidden', 'http', 'protocol', 'remote-error'] as const
+      const code = isObject(error) && typeof error.code === 'string' && (codes as readonly string[]).includes(error.code)
+        ? error.code as typeof codes[number]
+        : 'unreachable'
       const base = t(`error.${code}`)
       const detail = isObject(error) && typeof error.detail === 'string' ? error.detail.trim() : ''
       return detail === '' ? base : `${base} (${detail})`
     }
 
-    const HOST_ERROR_KEYS: Record<string, string> = {
+    const HOST_ERROR_KEYS: Record<string, HubKey> = {
       'invalid-name': 'hosts.error.name',
       'invalid-url': 'hosts.error.url',
       'invalid-token': 'hosts.error.dshToken',
@@ -1352,11 +1368,11 @@ html[data-platform='darwin'] .mhh-heading {
       storage: 'hosts.error.storage',
     }
 
-    function formErrorKey(code: unknown): string {
+    function formErrorKey(code: unknown): HubKey {
       return typeof code === 'string' && HOST_ERROR_KEYS[code] !== undefined ? HOST_ERROR_KEYS[code] : 'hosts.error.generic'
     }
 
-    const OAUTH_ERROR_KEYS: Record<string, string> = {
+    const OAUTH_ERROR_KEYS: Record<string, HubKey> = {
       'oauth-unavailable': 'hosts.oauth.error.unavailable',
       'oauth-registration-failed': 'hosts.oauth.error.registration',
       'oauth-denied': 'hosts.oauth.error.denied',
@@ -1374,7 +1390,7 @@ html[data-platform='darwin'] .mhh-heading {
       return extra === '' ? base : `${base} (${extra})`
     }
 
-    const CF_SETUP_ERROR_KEYS: Record<string, string> = {
+    const CF_SETUP_ERROR_KEYS: Record<string, HubKey> = {
       'cf-not-configured': 'hosts.cfSetup.error.notConfigured',
       'cf-login-required': 'hosts.cfSetup.error.loginRequired',
       'cf-denied': 'hosts.cfSetup.error.denied',
@@ -1678,7 +1694,7 @@ html[data-platform='darwin'] .mhh-heading {
       const [url, setUrl] = useState(host !== null ? host.url : '')
       const [dshToken, setDshToken] = useState('')
       const [saving, setSaving] = useState<boolean>(false)
-      const [errorKey, setErrorKey] = useState<string | null>(null)
+      const [errorKey, setErrorKey] = useState<HubKey | null>(null)
       const submit = useCallback(async (event: any) => {
         event.preventDefault()
         if (saving) return
@@ -2275,7 +2291,7 @@ html[data-platform='darwin'] .mhh-heading {
       const [editing, setEditing] = useState<string | null>(null)
       const [confirming, setConfirming] = useState<string | null>(null)
       const [busy, setBusy] = useState<boolean>(false)
-      const [errorKey, setErrorKey] = useState<string | null>(null)
+      const [errorKey, setErrorKey] = useState<HubKey | null>(null)
       const [oauthError, setOauthError] = useState<{ code: string; detail: string } | null>(null)
       const [pendingFlow, setPendingFlow] = useState<{ hostId: string; wasConnected: boolean; expiresAt: number | null } | null>(null)
       const [setupHost, setSetupHost] = useState<HostListEntry | null>(null)
@@ -2562,11 +2578,11 @@ html[data-platform='darwin'] .mhh-heading {
       const [initialLoading, setInitialLoading] = useState<boolean>(true)
       const [refreshing, setRefreshing] = useState<boolean>(false)
       const [loadError, setLoadError] = useState<string | null>(null)
-      const [activityKey, setActivityKey] = useState<string | null>(null)
+      const [activityKey, setActivityKey] = useState<HubKey | null>(null)
       const seqRef = useRef(0)
       const activityTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-      const announce = useCallback((key: string) => {
+      const announce = useCallback((key: HubKey) => {
         setActivityKey(key)
         if (activityTimer.current !== null) clearTimeout(activityTimer.current)
         activityTimer.current = setTimeout(() => {
@@ -2704,7 +2720,7 @@ html[data-platform='darwin'] .mhh-heading {
 
     export const inject = ['slots', 'locale', 'layout']
 
-    export function apply(ctx: any): void {
+    export function apply(ctx: Context): void {
       ctx.effect(() => ctx.locale.register(NS, { en, ja, zh }), 'multi-host-hub: dictionaries')
       const t = ctx.locale.bind(NS)
       ctx.slots.inject('main', () => ctx.slots.register({
