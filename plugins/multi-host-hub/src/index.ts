@@ -1,6 +1,5 @@
 import { SCOPE, createHub } from './hub.js'
 import type { CredentialsService } from './hub.js'
-import { CLOUDFLARE_RECORD_ID, resolveCloudflareConfig } from './cloudflare.js'
 
 interface HostContext {
   credentials: CredentialsService
@@ -29,7 +28,6 @@ export async function apply(ctx: HostContext): Promise<void> {
   const hub = createHub({
     credentials: ctx.credentials,
     logger: ctx.logger ?? console,
-    cloudflare: resolveCloudflareConfig(typeof process === 'undefined' ? {} : process.env),
   })
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/multi-host-hub/hosts',
@@ -53,7 +51,6 @@ export async function apply(ctx: HostContext): Promise<void> {
   ctx.on('credentials/record-updated', (key) => {
     const recordKey = String(key)
     if (!recordKey.startsWith(`${SCOPE}/`)) return
-    if (recordKey === `${SCOPE}/${CLOUDFLARE_RECORD_ID}`) hub.invalidateCloudflareTokens()
     hub.invalidateAggregate()
     hub.refreshHosts().catch(() => {})
   })

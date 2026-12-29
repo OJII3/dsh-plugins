@@ -16,4 +16,4 @@ https://raw.githubusercontent.com/OJII3/dsh-plugins/main/index.json
 
 ## Development
 
-`bun install`, `bun run build`, `bun run typecheck`, `bun run test`, `bun run build:index`. Plugin sources are TypeScript under `plugins/*/src`; tsdown builds the committed JavaScript under `plugins/*/lib` (and `plugins/multi-host-hub/relay/worker.js`). GitHub Actions updates `index.json` on `main`; Actions dependencies are locked with `gh actions-lock`.
+`bun install`, `bun run build`, `bun run typecheck`, `bun run test`, `bun run build:index`. Plugin sources are TypeScript under `plugins/*/src`; tsdown builds the committed JavaScript under `plugins/*/lib`. GitHub Actions updates `index.json` on `main`; Actions dependencies are locked with `gh actions-lock`.

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { HostError, connectApi, followSessionStatus, listSessions, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, toHostError } from "./remote.js";
 import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, generatePkce, generateState, refreshOAuthToken, registerOAuthClient } from "./oauth.js";
-import { CLOUDFLARE_API_BASE, CLOUDFLARE_OAUTH_AUTHORIZE_URL, CLOUDFLARE_OAUTH_CLIENT_ID, CLOUDFLARE_OAUTH_REDIRECT_URI, CLOUDFLARE_OAUTH_TOKEN_URL, CLOUDFLARE_RECORD_ID, appDomainMatchesHost, buildCloudflareAuthorizeUrl, cloudflareApiErrorDetail, isCloudflareAccountId, isCloudflareAppId, mergeAccessOAuthConfiguration, toAccessAppUpdateBody } from "./cloudflare.js";
 
 // src/hub.ts
 /**
@@ -20,13 +19,6 @@ const OAUTH_FLOW_TTL_MS = 6e5;
 const OAUTH_REFRESH_MARGIN_MS = 6e4;
 const MAX_PENDING_FLOWS = 50;
 const OAUTH_CALLBACK_PATH = "/api/multi-host-hub/oauth/callback";
-const CLOUDFLARE_REFRESH_MARGIN_MS = 6e4;
-const CLOUDFLARE_REQUEST_TIMEOUT_MS = 25e3;
-const CLOUDFLARE_TOKEN_RECORD_KEY = `${SCOPE}/${CLOUDFLARE_RECORD_ID}`;
-const CLOUDFLARE_ACCOUNTS_PER_PAGE = 50;
-const CLOUDFLARE_APPS_PER_PAGE = 1e3;
-const CLOUDFLARE_MAX_PAGES = 20;
-const CLOUDFLARE_VERIFY_RETRY_MS = 300;
 /** Localized failure carrying a stable code for host mutations and requests. */
 var HubError = class extends Error {
 	code;
@@ -121,58 +113,6 @@ function snapshotOAuth(state) {
 		refreshToken: state.refreshToken,
 		expiresAt: state.expiresAt
 	};
-}
-function readCloudflareTokens(record) {
-	if (!isRecord(record) || record.kind !== "grant" || !isRecord(record.payload)) return null;
-	const raw = record.payload.cloudflare;
-	if (!isRecord(raw)) return null;
-	const accessToken = typeof raw.accessToken === "string" ? raw.accessToken : "";
-	const refreshToken = typeof raw.refreshToken === "string" ? raw.refreshToken : "";
-	const expiresAt = typeof raw.expiresAt === "number" && Number.isFinite(raw.expiresAt) ? raw.expiresAt : 0;
-	if (accessToken === "" && refreshToken === "") return null;
-	return {
-		accessToken,
-		refreshToken,
-		expiresAt
-	};
-}
-function snapshotCloudflareTokens(tokens) {
-	return {
-		accessToken: tokens.accessToken,
-		refreshToken: tokens.refreshToken,
-		expiresAt: tokens.expiresAt
-	};
-}
-function cloudflareOption(value, fallback) {
-	if (typeof value !== "string") return fallback;
-	return value.trim();
-}
-function requestOriginHeader(request) {
-	const headers = request === void 0 || request === null ? void 0 : request.headers;
-	if (headers === void 0 || headers === null || typeof headers.get !== "function") return "";
-	const value = headers.get("origin");
-	return typeof value === "string" ? value.trim() : "";
-}
-function delay(ms) {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-function isTerminalRefreshFailure(error) {
-	if (error.network) return false;
-	if (error.providerError === "invalid_grant" || error.providerError === "invalid_token") return true;
-	return /^HTTP (400|401)\b/.test(error.detail);
-}
-function hasManagedOAuth(raw, callbackUri) {
-	if (!isRecord(raw)) return false;
-	if (raw.enabled !== true) return false;
-	const registration = isRecord(raw.dynamic_client_registration) ? raw.dynamic_client_registration : {};
-	if (registration.enabled !== true) return false;
-	return (Array.isArray(registration.allowed_uris) ? registration.allowed_uris : []).includes(callbackUri);
-}
-function isAccessOAuthUpToDate(raw, callbackUri) {
-	if (!hasManagedOAuth(raw, callbackUri)) return false;
-	if (!isRecord(raw)) return false;
-	const grant = isRecord(raw.grant) ? raw.grant : {};
-	return typeof grant.access_token_lifetime === "string" && grant.access_token_lifetime !== "" && typeof grant.session_duration === "string" && grant.session_duration !== "";
 }
 function readSaveDshToken(input) {
 	if (input.dshToken !== void 0) {
@@ -305,8 +245,8 @@ const CALLBACK_TEXT = {
 		reasons: {
 			"oauth-expired": "The sign-in session expired. Start the sign-in again from the hub.",
 			"oauth-denied": "Cloudflare Access denied the sign-in.",
-			"oauth-unavailable": "Managed OAuth is not available for this host. Use Cloudflare Access setup on the Hosts tab to enable it (see the README).",
-			"oauth-registration-failed": "Client registration failed. Use Cloudflare Access setup on the Hosts tab to allow the hub callback URL as a redirect URI (see the README).",
+			"oauth-unavailable": "Managed OAuth is not available for this host. Enable Managed OAuth on its Access application and allow the hub callback URL as a redirect URI (see the README).",
+			"oauth-registration-failed": "Client registration failed. Allow the hub callback URL as a redirect URI on the host's Access application (see the README).",
 			"oauth-token-failed": "The authorization code could not be exchanged for a token.",
 			"not-found": "The host was removed before sign-in finished."
 		}
@@ -319,8 +259,8 @@ const CALLBACK_TEXT = {
 		reasons: {
 			"oauth-expired": "サインインの有効期限が切れました。ハブからもう一度サインインしてください。",
 			"oauth-denied": "Cloudflare Access によりサインインが拒否されました。",
-			"oauth-unavailable": "このホストでは Managed OAuth を利用できません。「ホスト」タブの Cloudflare Access セットアップで有効にしてください（手順は README を参照）。",
-			"oauth-registration-failed": "クライアント登録に失敗しました。「ホスト」タブの Cloudflare Access セットアップでハブのコールバック URL をリダイレクト URI に追加してください（手順は README を参照）。",
+			"oauth-unavailable": "このホストでは Managed OAuth を利用できません。Access アプリケーションで Managed OAuth を有効にし、ハブのコールバック URL をリダイレクト URI に追加してください（手順は README を参照）。",
+			"oauth-registration-failed": "クライアント登録に失敗しました。Access アプリケーションでハブのコールバック URL をリダイレクト URI に追加してください（手順は README を参照）。",
 			"oauth-token-failed": "認可コードをトークンに交換できませんでした。",
 			"not-found": "サインインの完了前にホストが削除されました。"
 		}
@@ -333,8 +273,8 @@ const CALLBACK_TEXT = {
 		reasons: {
 			"oauth-expired": "登录会话已过期。请从多主机中心重新开始登录。",
 			"oauth-denied": "Cloudflare Access 拒绝了此次登录。",
-			"oauth-unavailable": "此主机无法使用 Managed OAuth。请在“主机”标签页使用 Cloudflare Access 设置启用它（步骤见 README）。",
-			"oauth-registration-failed": "客户端注册失败。请在“主机”标签页使用 Cloudflare Access 设置允许中心的回调 URL 作为重定向 URI（步骤见 README）。",
+			"oauth-unavailable": "此主机无法使用 Managed OAuth。请在其 Access 应用上启用 Managed OAuth 并允许中心的回调 URL 作为重定向 URI（步骤见 README）。",
+			"oauth-registration-failed": "客户端注册失败。请在主机的 Access 应用上允许中心的回调 URL 作为重定向 URI（步骤见 README）。",
 			"oauth-token-failed": "无法用授权码换取令牌。",
 			"not-found": "登录完成前主机已被移除。"
 		}
@@ -388,16 +328,8 @@ ${detailHtml}
 function localeFromRequest(request) {
 	return normalizeLocale(request.headers.get("accept-language") ?? "");
 }
-function createHub({ credentials, logger = console, fetchImpl = fetch, now = () => Date.now(), cloudflare }) {
+function createHub({ credentials, logger = console, fetchImpl = fetch, now = () => Date.now() }) {
 	if (credentials === void 0 || credentials === null) throw new Error("multi-host-hub: credentials service is required");
-	const cloudflareOptions = isRecord(cloudflare) ? cloudflare : {};
-	const cloudflareConfig = {
-		clientId: cloudflareOption(cloudflareOptions.clientId, CLOUDFLARE_OAUTH_CLIENT_ID),
-		redirectUri: cloudflareOption(cloudflareOptions.redirectUri, CLOUDFLARE_OAUTH_REDIRECT_URI),
-		authorizeUrl: cloudflareOption(cloudflareOptions.authorizeUrl, CLOUDFLARE_OAUTH_AUTHORIZE_URL),
-		tokenUrl: cloudflareOption(cloudflareOptions.tokenUrl, CLOUDFLARE_OAUTH_TOKEN_URL),
-		apiBase: cloudflareOption(cloudflareOptions.apiBase, CLOUDFLARE_API_BASE)
-	};
 	const warn = (message) => {
 		try {
 			logger.warn(`multi-host-hub: ${message}`);
@@ -407,10 +339,6 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 	const monitors = /* @__PURE__ */ new Map();
 	const oauthStates = /* @__PURE__ */ new Map();
 	const oauthFlows = /* @__PURE__ */ new Map();
-	const cfFlows = /* @__PURE__ */ new Map();
-	let cloudflareTokens;
-	let cloudflareTokensLoad = null;
-	let cloudflareRefresh = null;
 	let disposed = false;
 	let reconcileChain = Promise.resolve();
 	let aggregateCache = null;
@@ -646,177 +574,6 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			warn(`could not store OAuth tokens for ${hostId}: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
-	async function loadCloudflareTokens() {
-		if (cloudflareTokens !== void 0) return cloudflareTokens;
-		if (cloudflareTokensLoad !== null) return cloudflareTokensLoad;
-		const pending = (async () => {
-			try {
-				cloudflareTokens = readCloudflareTokens(await credentials.readRecord(CLOUDFLARE_TOKEN_RECORD_KEY));
-			} catch (error) {
-				warn(`could not read Cloudflare tokens: ${error instanceof Error ? error.message : String(error)}`);
-				return null;
-			}
-			return cloudflareTokens;
-		})();
-		cloudflareTokensLoad = pending;
-		try {
-			return await pending;
-		} finally {
-			if (cloudflareTokensLoad === pending) cloudflareTokensLoad = null;
-		}
-	}
-	function invalidateCloudflareTokens() {
-		cloudflareTokens = void 0;
-		cloudflareTokensLoad = null;
-	}
-	async function persistCloudflareTokens(tokens, options = {}) {
-		const snapshot = snapshotCloudflareTokens(tokens);
-		try {
-			await credentials.modifyRecord(CLOUDFLARE_TOKEN_RECORD_KEY, async (current) => {
-				const base = isRecord(current) ? current : {
-					kind: "grant",
-					payload: {}
-				};
-				const payload = isRecord(base.payload) ? base.payload : {};
-				return {
-					...base,
-					kind: "grant",
-					payload: {
-						...payload,
-						cloudflare: snapshotCloudflareTokens(snapshot)
-					}
-				};
-			});
-		} catch (error) {
-			if (options.keepInMemory === true) cloudflareTokens = snapshot;
-			throw new HubError("storage", error instanceof Error ? error.message : String(error));
-		}
-		cloudflareTokens = snapshot;
-	}
-	async function clearCloudflareTokens() {
-		cloudflareTokens = null;
-		try {
-			await credentials.deleteRecord(CLOUDFLARE_TOKEN_RECORD_KEY);
-		} catch (error) {
-			warn(`could not clear Cloudflare tokens: ${error instanceof Error ? error.message : String(error)}`);
-		}
-	}
-	async function refreshCloudflareToken() {
-		if (cloudflareRefresh !== null) return cloudflareRefresh;
-		const pending = (async () => {
-			const tokens = await loadCloudflareTokens();
-			if (tokens === null || tokens.refreshToken === "") {
-				await clearCloudflareTokens();
-				throw new HubError("cf-login-required");
-			}
-			let refreshed;
-			try {
-				refreshed = await refreshOAuthToken(cloudflareConfig.tokenUrl, {
-					clientId: cloudflareConfig.clientId,
-					refreshToken: tokens.refreshToken
-				}, fetchImpl, AbortSignal.timeout(CLOUDFLARE_REQUEST_TIMEOUT_MS));
-			} catch (error) {
-				const detail = error instanceof OAuthError ? error.detail : error instanceof Error ? error.message : String(error);
-				if (error instanceof OAuthError && isTerminalRefreshFailure(error)) {
-					await clearCloudflareTokens();
-					throw new HubError("cf-login-required", detail);
-				}
-				throw new HubError("cf-api-failed", detail);
-			}
-			const next = {
-				accessToken: refreshed.accessToken,
-				refreshToken: refreshed.refreshToken === "" ? tokens.refreshToken : refreshed.refreshToken,
-				expiresAt: now() + refreshed.expiresIn * 1e3
-			};
-			try {
-				await persistCloudflareTokens(next, { keepInMemory: true });
-			} catch (error) {
-				warn(`could not store refreshed Cloudflare tokens: ${error instanceof Error ? error.message : String(error)}`);
-			}
-			return next.accessToken;
-		})();
-		cloudflareRefresh = pending;
-		try {
-			return await pending;
-		} finally {
-			if (cloudflareRefresh === pending) cloudflareRefresh = null;
-		}
-	}
-	async function cloudflareAccessToken(forceRefresh) {
-		if (forceRefresh) return refreshCloudflareToken();
-		const tokens = await loadCloudflareTokens();
-		if (tokens === null) throw new HubError("cf-login-required");
-		const nowMs = now();
-		if (tokens.accessToken !== "" && tokens.expiresAt - CLOUDFLARE_REFRESH_MARGIN_MS > nowMs) return tokens.accessToken;
-		if (tokens.refreshToken === "") {
-			if (tokens.accessToken !== "" && tokens.expiresAt > nowMs) return tokens.accessToken;
-			await clearCloudflareTokens();
-			throw new HubError("cf-login-required");
-		}
-		return refreshCloudflareToken();
-	}
-	async function cloudflareApi(method, path, options = {}) {
-		return (await cloudflareApiEnvelope(method, path, options)).result;
-	}
-	async function cloudflareApiEnvelope(method, path, options = {}) {
-		const signal = options.signal ?? AbortSignal.timeout(CLOUDFLARE_REQUEST_TIMEOUT_MS);
-		let accessToken = await cloudflareAccessToken(false);
-		for (let attempt = 0; attempt < 2; attempt += 1) {
-			let response;
-			try {
-				response = await fetchImpl(`${cloudflareConfig.apiBase.replace(/\/+$/, "")}${path}`, {
-					method,
-					headers: {
-						accept: "application/json",
-						authorization: `Bearer ${accessToken}`,
-						...options.body === void 0 ? {} : { "content-type": "application/json" }
-					},
-					...options.body === void 0 ? {} : { body: JSON.stringify(options.body) },
-					signal
-				});
-			} catch (error) {
-				throw new HubError("cf-api-failed", error instanceof Error ? error.message : String(error));
-			}
-			let payload = null;
-			try {
-				payload = await response.json();
-			} catch {
-				payload = null;
-			}
-			if (response.status === 401) {
-				if (attempt === 0) {
-					accessToken = await cloudflareAccessToken(true);
-					continue;
-				}
-				throw new HubError("cf-login-required", cloudflareApiErrorDetail(payload, response.status));
-			}
-			if (response.status === 403) throw new HubError("cf-forbidden", cloudflareApiErrorDetail(payload, response.status));
-			if (!response.ok || !isRecord(payload) || payload.success !== true) throw new HubError("cf-api-failed", cloudflareApiErrorDetail(payload, response.status));
-			return {
-				result: payload.result,
-				info: isRecord(payload.result_info) ? payload.result_info : null
-			};
-		}
-		throw new HubError("cf-api-failed", "Cloudflare API request was not authorized.");
-	}
-	async function cloudflareListPages(path, perPage) {
-		const rows = [];
-		for (let page = 1; page <= CLOUDFLARE_MAX_PAGES; page += 1) {
-			const before = rows.length;
-			const envelope = await cloudflareApiEnvelope("GET", `${path}?per_page=${perPage}&page=${page}`);
-			if (Array.isArray(envelope.result)) rows.push(...envelope.result);
-			const info = envelope.info;
-			if (info === null || rows.length === before) break;
-			const totalPages = typeof info.total_pages === "number" && Number.isFinite(info.total_pages) ? info.total_pages : null;
-			if (totalPages !== null) {
-				if (page >= totalPages) break;
-				continue;
-			}
-			const totalCount = typeof info.total_count === "number" && Number.isFinite(info.total_count) ? info.total_count : null;
-			if (totalCount === null || rows.length >= totalCount) break;
-		}
-		return rows;
-	}
 	async function cookieFor(monitor, auth, signal) {
 		const current = monitor.httpCookie;
 		if (current !== null && current.expiresAt - 6e4 > now()) return current.cookie;
@@ -882,7 +639,6 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			if (state !== void 0 && state.resource !== new URL(host.url).origin) oauthStates.delete(id);
 		}
 		for (const [state, flow] of [...oauthFlows.entries()]) if (!desired.has(flow.hostId)) oauthFlows.delete(state);
-		for (const [state, flow] of [...cfFlows.entries()]) if (!desired.has(flow.hostId)) cfFlows.delete(state);
 		hosts = next;
 		for (const host of next) if (!monitors.has(host.id)) startMonitor(host);
 	}
@@ -1067,7 +823,6 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		if (urlChanged) {
 			oauthStates.delete(id);
 			for (const [state, flow] of [...oauthFlows.entries()]) if (flow.hostId === id) oauthFlows.delete(state);
-			for (const [state, flow] of [...cfFlows.entries()]) if (flow.hostId === id) cfFlows.delete(state);
 		}
 		invalidateAggregate();
 		await refreshHosts();
@@ -1100,7 +855,6 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		}
 		oauthStates.delete(id);
 		for (const [state, flow] of [...oauthFlows.entries()]) if (flow.hostId === id) oauthFlows.delete(state);
-		for (const [state, flow] of [...cfFlows.entries()]) if (flow.hostId === id) cfFlows.delete(state);
 		invalidateAggregate();
 		await refreshHosts();
 	}
@@ -1209,180 +963,6 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			hostName: host.name
 		};
 	}
-	function requireCloudflareConfigured() {
-		if (cloudflareConfig.clientId === "") throw new HubError("cf-not-configured");
-	}
-	function pruneCloudflareFlows(nowMs) {
-		for (const [key, flow] of [...cfFlows.entries()]) if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) cfFlows.delete(key);
-		while (cfFlows.size >= MAX_PENDING_FLOWS) {
-			const oldest = cfFlows.keys().next();
-			if (oldest.done || oldest.value === void 0) break;
-			cfFlows.delete(oldest.value);
-		}
-	}
-	async function startCloudflareLogin(input) {
-		requireCloudflareConfigured();
-		const id = typeof input.id === "string" ? input.id : "";
-		if (!/^host-[a-z0-9-]{1,80}$/.test(id)) throw new HubError("invalid-id");
-		await refreshHosts();
-		if (hosts.find((entry) => entry.id === id) === void 0) throw new HubError("not-found");
-		const pkce = generatePkce();
-		const state = generateState();
-		const nowMs = now();
-		pruneCloudflareFlows(nowMs);
-		cfFlows.set(state, {
-			hostId: id,
-			verifier: pkce.verifier,
-			redirectUri: cloudflareConfig.redirectUri,
-			createdAt: nowMs
-		});
-		return {
-			authorizeUrl: buildCloudflareAuthorizeUrl(cloudflareConfig, {
-				challenge: pkce.challenge,
-				state
-			}),
-			redirectUri: cloudflareConfig.redirectUri
-		};
-	}
-	async function completeCloudflareLogin(params) {
-		requireCloudflareConfigured();
-		const flow = typeof params.state === "string" ? cfFlows.get(params.state) : void 0;
-		if (flow === void 0) throw new HubError("cf-expired");
-		cfFlows.delete(params.state);
-		if (now() - flow.createdAt > OAUTH_FLOW_TTL_MS) throw new HubError("cf-expired");
-		if (typeof params.error === "string" && params.error !== "") {
-			const description = typeof params.errorDescription === "string" && params.errorDescription !== "" ? params.errorDescription : params.error;
-			throw new HubError(params.error === "access_denied" ? "cf-denied" : "cf-token-failed", description);
-		}
-		if (typeof params.code !== "string" || params.code === "") throw new HubError("cf-token-failed", "missing authorization code");
-		let tokens;
-		try {
-			tokens = await exchangeOAuthCode(cloudflareConfig.tokenUrl, {
-				code: params.code,
-				clientId: cloudflareConfig.clientId,
-				redirectUri: flow.redirectUri,
-				verifier: flow.verifier
-			}, fetchImpl, AbortSignal.timeout(CLOUDFLARE_REQUEST_TIMEOUT_MS));
-		} catch (error) {
-			const detail = error instanceof OAuthError ? error.detail : error instanceof Error ? error.message : String(error);
-			throw new HubError("cf-token-failed", detail);
-		}
-		await persistCloudflareTokens({
-			accessToken: tokens.accessToken,
-			refreshToken: tokens.refreshToken,
-			expiresAt: now() + tokens.expiresIn * 1e3
-		});
-	}
-	async function listCloudflareAccounts() {
-		requireCloudflareConfigured();
-		const result = await cloudflareListPages("/accounts", CLOUDFLARE_ACCOUNTS_PER_PAGE);
-		const accounts = [];
-		if (Array.isArray(result)) for (const entry of result) {
-			if (!isRecord(entry) || !isCloudflareAccountId(entry.id)) continue;
-			const name = typeof entry.name === "string" && entry.name.trim() !== "" ? entry.name.trim() : entry.id;
-			accounts.push({
-				id: entry.id,
-				name
-			});
-		}
-		return accounts;
-	}
-	async function listCloudflareApps(input) {
-		requireCloudflareConfigured();
-		const hostId = typeof input.hostId === "string" ? input.hostId : "";
-		if (!/^host-[a-z0-9-]{1,80}$/.test(hostId)) throw new HubError("invalid-id");
-		const accountId = typeof input.accountId === "string" ? input.accountId : "";
-		if (!isCloudflareAccountId(accountId)) throw new HubError("invalid-id");
-		await refreshHosts();
-		const host = hosts.find((entry) => entry.id === hostId);
-		if (host === void 0) throw new HubError("not-found");
-		const hostHostname = new URL(host.url).hostname.toLowerCase();
-		const result = await cloudflareListPages(`/accounts/${accountId}/access/apps`, CLOUDFLARE_APPS_PER_PAGE);
-		const apps = [];
-		if (Array.isArray(result)) for (const entry of result) {
-			if (!isRecord(entry) || !isCloudflareAppId(entry.id)) continue;
-			const domain = typeof entry.domain === "string" ? entry.domain : "";
-			apps.push({
-				id: entry.id,
-				name: typeof entry.name === "string" ? entry.name : "",
-				domain,
-				type: typeof entry.type === "string" ? entry.type : "",
-				matchesHost: appDomainMatchesHost(domain, hostHostname)
-			});
-		}
-		apps.sort((left, right) => Number(right.matchesHost) - Number(left.matchesHost));
-		return apps;
-	}
-	async function resolveCloudflareSetupInput(input, request) {
-		const hostId = typeof input.hostId === "string" ? input.hostId : "";
-		if (!/^host-[a-z0-9-]{1,80}$/.test(hostId)) throw new HubError("invalid-id");
-		const accountId = typeof input.accountId === "string" ? input.accountId : "";
-		if (!isCloudflareAccountId(accountId)) throw new HubError("invalid-id");
-		const appId = typeof input.appId === "string" ? input.appId : "";
-		if (!isCloudflareAppId(appId)) throw new HubError("invalid-id");
-		const origin = normalizeOrigin(input.origin);
-		if ("error" in origin) throw new HubError("invalid-origin");
-		const requestOrigin = requestOriginHeader(request);
-		if (requestOrigin !== "") {
-			const header = normalizeOrigin(requestOrigin);
-			if ("error" in header || header.value !== origin.value) throw new HubError("invalid-origin");
-		}
-		await refreshHosts();
-		const host = hosts.find((entry) => entry.id === hostId);
-		if (host === void 0) throw new HubError("not-found");
-		return {
-			host,
-			accountId,
-			appId,
-			origin: origin.value
-		};
-	}
-	async function getCloudflareApp(accountId, appId) {
-		const result = await cloudflareApi("GET", `/accounts/${accountId}/access/apps/${appId}`);
-		if (!isRecord(result)) throw new HubError("cf-api-failed", "Cloudflare returned an invalid Access application.");
-		return result;
-	}
-	async function previewCloudflareSetup(input, request) {
-		requireCloudflareConfigured();
-		const { host, accountId, appId, origin } = await resolveCloudflareSetupInput(input, request);
-		const app = await getCloudflareApp(accountId, appId);
-		const merged = mergeAccessOAuthConfiguration(app.oauth_configuration, `${origin}${OAUTH_CALLBACK_PATH}`);
-		const domain = typeof app.domain === "string" ? app.domain : "";
-		return {
-			app: {
-				name: typeof app.name === "string" ? app.name : "",
-				domain
-			},
-			matchesHost: appDomainMatchesHost(domain, new URL(host.url).hostname),
-			...merged.preview
-		};
-	}
-	async function applyCloudflareSetup(input, request) {
-		requireCloudflareConfigured();
-		const { host, accountId, appId, origin } = await resolveCloudflareSetupInput(input, request);
-		const app = await getCloudflareApp(accountId, appId);
-		const callbackUri = `${origin}${OAUTH_CALLBACK_PATH}`;
-		if (!isAccessOAuthUpToDate(app.oauth_configuration, callbackUri)) {
-			const merged = mergeAccessOAuthConfiguration(app.oauth_configuration, callbackUri);
-			const body = toAccessAppUpdateBody(app);
-			body.oauth_configuration = merged.oauthConfiguration;
-			await cloudflareApi("PUT", `/accounts/${accountId}/access/apps/${appId}`, { body });
-			let saved = await getCloudflareApp(accountId, appId);
-			if (!hasManagedOAuth(saved.oauth_configuration, callbackUri)) {
-				await delay(CLOUDFLARE_VERIFY_RETRY_MS);
-				saved = await getCloudflareApp(accountId, appId);
-			}
-			if (!hasManagedOAuth(saved.oauth_configuration, callbackUri)) throw new HubError("cf-api-failed", "Cloudflare did not keep the Managed OAuth settings on the Access application.");
-		}
-		let verified = false;
-		try {
-			await discoverOAuth(host.url, fetchImpl, AbortSignal.timeout(CLOUDFLARE_REQUEST_TIMEOUT_MS));
-			verified = true;
-		} catch {
-			verified = false;
-		}
-		return { verified };
-	}
 	async function handleHosts(request) {
 		if (request.method === "GET") {
 			await refreshHosts();
@@ -1434,40 +1014,6 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 					redirectUri: started.redirectUri
 				});
 			}
-			if (input.action === "cf-login-start") {
-				const started = await startCloudflareLogin(input);
-				return jsonResponse({
-					ok: true,
-					authorizeUrl: started.authorizeUrl,
-					redirectUri: started.redirectUri
-				});
-			}
-			if (input.action === "cf-login-complete") {
-				await completeCloudflareLogin({
-					state: typeof input.state === "string" ? input.state : "",
-					code: typeof input.code === "string" ? input.code : "",
-					error: typeof input.error === "string" ? input.error : "",
-					errorDescription: typeof input.error_description === "string" ? input.error_description : ""
-				});
-				return jsonResponse({ ok: true });
-			}
-			if (input.action === "cf-setup-accounts") return jsonResponse({
-				ok: true,
-				accounts: await listCloudflareAccounts()
-			});
-			if (input.action === "cf-setup-apps") return jsonResponse({
-				ok: true,
-				apps: await listCloudflareApps(input)
-			});
-			if (input.action === "cf-setup-preview") return jsonResponse({
-				ok: true,
-				preview: await previewCloudflareSetup(input, request)
-			});
-			if (input.action === "cf-setup-apply") return jsonResponse({
-				ok: true,
-				applied: true,
-				verified: (await applyCloudflareSetup(input, request)).verified
-			});
 			throw new HubError("bad-request");
 		} catch (error) {
 			const failure = error instanceof HubError ? error : new HubError("storage", error instanceof Error ? error.message : String(error));
@@ -1534,10 +1080,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		for (const monitor of monitors.values()) monitor.stop();
 		monitors.clear();
 		oauthFlows.clear();
-		cfFlows.clear();
 		oauthStates.clear();
-		invalidateCloudflareTokens();
-		cloudflareRefresh = null;
 		aggregateCache = null;
 		aggregateInFlight = null;
 	}
@@ -1546,7 +1089,6 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		dispose,
 		refreshHosts,
 		invalidateAggregate,
-		invalidateCloudflareTokens,
 		handleHosts,
 		handleAggregate,
 		handleOAuthCallback
