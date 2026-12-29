@@ -51,7 +51,7 @@ const NS = 'multi-host-hub'
       'session.open': 'Open session',
       'hosts.title': 'Hosts',
       'hosts.empty': 'No hosts yet.',
-      'hosts.emptyHint': 'Add a DSH host with its URL and DSH token. Settings stay on this host.',
+      'hosts.emptyHint': 'Add a DSH host with its URL and DSH token or sign-in URL. Settings stay on this host.',
       'hosts.add': 'Add host',
       'hosts.edit': 'Edit',
       'hosts.remove': 'Remove',
@@ -66,12 +66,12 @@ const NS = 'multi-host-hub'
       'hosts.tokenSaved': 'DSH token saved',
       'hosts.name': 'Name',
       'hosts.url': 'URL',
-      'hosts.dshToken': 'DSH token',
+      'hosts.dshToken': 'DSH token or sign-in URL',
       'hosts.namePlaceholder': 'Work desktop',
       'hosts.urlPlaceholder': 'https://dsh.example.com',
-      'hosts.dshTokenPlaceholderNew': 'DSH launch token',
+      'hosts.dshTokenPlaceholderNew': 'DSH token or sign-in URL',
       'hosts.dshTokenPlaceholderKeep': 'Leave blank to keep the saved token',
-      'hosts.dshTokenHelp': 'Paste the DSH launch token from the host sign-in URL.',
+      'hosts.dshTokenHelp': 'Paste the DSH token or the host sign-in URL that contains it. Pasting a sign-in URL fills the URL field when it is empty.',
       'hosts.oauth.help': 'For a host behind Cloudflare Access, use Cloudflare Access setup to enable Managed OAuth and allow {uri} as a redirect URI, then use Sign in.',
       'hosts.oauth.signIn': 'Sign in with Cloudflare Access',
       'hosts.oauth.reconnect': 'Re-authenticate',
@@ -136,7 +136,8 @@ const NS = 'multi-host-hub'
       'hosts.formTitleEdit': 'Edit host',
       'hosts.error.name': 'Enter a name of 80 characters or fewer.',
       'hosts.error.url': 'Enter an http(s) URL without a query or fragment.',
-      'hosts.error.dshToken': "Enter the host's DSH token.",
+      'hosts.error.dshToken': "Enter the host's DSH token or sign-in URL.",
+      'hosts.error.authUrlMismatch': 'The sign-in URL does not match the host URL. Update the URL or use the sign-in URL for this host.',
       'hosts.error.notFound': 'The host no longer exists. Refresh and try again.',
       'hosts.error.storage': 'Could not save host settings. Try again.',
       'hosts.error.generic': 'The host settings were not accepted.',
@@ -198,7 +199,7 @@ const NS = 'multi-host-hub'
       'session.open': 'セッションを開く',
       'hosts.title': 'ホスト',
       'hosts.empty': 'ホストはまだありません。',
-      'hosts.emptyHint': 'DSH ホストの URL と認証トークンを追加します。設定はこのホストに保存されます。',
+      'hosts.emptyHint': 'DSH ホストの URL と認証トークンまたは認証 URL を追加します。設定はこのホストに保存されます。',
       'hosts.add': 'ホストを追加',
       'hosts.edit': '編集',
       'hosts.remove': '削除',
@@ -213,12 +214,12 @@ const NS = 'multi-host-hub'
       'hosts.tokenSaved': 'DSH トークン保存済み',
       'hosts.name': '名前',
       'hosts.url': 'URL',
-      'hosts.dshToken': 'DSH 認証トークン',
+      'hosts.dshToken': 'DSH 認証トークンまたは認証 URL',
       'hosts.namePlaceholder': '仕事用デスクトップ',
       'hosts.urlPlaceholder': 'https://dsh.example.com',
-      'hosts.dshTokenPlaceholderNew': 'DSH の起動トークン',
+      'hosts.dshTokenPlaceholderNew': 'DSH 認証トークンまたは認証 URL',
       'hosts.dshTokenPlaceholderKeep': '空欄のまま保存済みトークンを使用',
-      'hosts.dshTokenHelp': 'ホストのサインイン URL にある DSH 起動トークンを貼り付けます。',
+      'hosts.dshTokenHelp': 'DSH 認証トークン、またはトークンを含むホストの認証 URL を貼り付けます。認証 URL を貼り付けると、URL 欄が空のときは URL を自動入力します。',
       'hosts.oauth.help': 'Cloudflare Access 配下のホストでは、Cloudflare Access セットアップで Managed OAuth を有効にしてリダイレクト URI に {uri} を追加してから「サインイン」を押してください。',
       'hosts.oauth.signIn': 'Cloudflare Access でサインイン',
       'hosts.oauth.reconnect': '再認証',
@@ -283,7 +284,8 @@ const NS = 'multi-host-hub'
       'hosts.formTitleEdit': 'ホストを編集',
       'hosts.error.name': '80 文字以内の名前を入力してください。',
       'hosts.error.url': 'クエリやフラグメントを含まない http(s) URL を入力してください。',
-      'hosts.error.dshToken': 'ホストの DSH 認証トークンを入力してください。',
+      'hosts.error.dshToken': 'ホストの DSH 認証トークンまたは認証 URL を入力してください。',
+      'hosts.error.authUrlMismatch': '認証 URL がホストの URL と一致しません。URL を修正するか、このホストの認証 URL を使用してください。',
       'hosts.error.notFound': 'ホストは存在しません。更新してからもう一度お試しください。',
       'hosts.error.storage': 'ホスト設定を保存できませんでした。もう一度お試しください。',
       'hosts.error.generic': 'ホスト設定が受け付けられませんでした。',
@@ -335,7 +337,7 @@ const NS = 'multi-host-hub'
       'session.open': '打开会话',
       'hosts.title': '主机',
       'hosts.empty': '尚无主机。',
-      'hosts.emptyHint': '添加 DSH 主机的 URL 和认证令牌。设置保存在当前主机上。',
+      'hosts.emptyHint': '添加 DSH 主机的 URL 和认证令牌或登录 URL。设置保存在当前主机上。',
       'hosts.add': '添加主机',
       'hosts.edit': '编辑',
       'hosts.remove': '移除',
@@ -350,12 +352,12 @@ const NS = 'multi-host-hub'
       'hosts.tokenSaved': 'DSH 令牌已保存',
       'hosts.name': '名称',
       'hosts.url': 'URL',
-      'hosts.dshToken': 'DSH 令牌',
+      'hosts.dshToken': 'DSH 令牌或登录 URL',
       'hosts.namePlaceholder': '工作台式机',
       'hosts.urlPlaceholder': 'https://dsh.example.com',
-      'hosts.dshTokenPlaceholderNew': 'DSH 启动令牌',
+      'hosts.dshTokenPlaceholderNew': 'DSH 令牌或登录 URL',
       'hosts.dshTokenPlaceholderKeep': '留空以保留已保存的令牌',
-      'hosts.dshTokenHelp': '粘贴主机登录 URL 中的 DSH 启动令牌。',
+      'hosts.dshTokenHelp': '粘贴 DSH 令牌或包含该令牌的主机登录 URL。粘贴登录 URL 时，如果 URL 字段为空，会自动填入其 URL。',
       'hosts.oauth.help': '对于位于 Cloudflare Access 后的主机，请使用 Cloudflare Access 设置启用 Managed OAuth 并允许重定向 URI {uri}，然后登录。',
       'hosts.oauth.signIn': '使用 Cloudflare Access 登录',
       'hosts.oauth.reconnect': '重新认证',
@@ -420,7 +422,8 @@ const NS = 'multi-host-hub'
       'hosts.formTitleEdit': '编辑主机',
       'hosts.error.name': '请输入不超过 80 个字符的名称。',
       'hosts.error.url': '请输入不带查询参数或片段的 http(s) URL。',
-      'hosts.error.dshToken': '请输入主机的 DSH 令牌。',
+      'hosts.error.dshToken': '请输入主机的 DSH 令牌或登录 URL。',
+      'hosts.error.authUrlMismatch': '登录 URL 与主机 URL 不一致。请修改 URL，或使用该主机的登录 URL。',
       'hosts.error.notFound': '主机已不存在。请刷新后重试。',
       'hosts.error.storage': '无法保存主机设置。请重试。',
       'hosts.error.generic': '主机设置未被接受。',
@@ -1364,6 +1367,7 @@ html[data-platform='darwin'] .mhh-heading {
       'invalid-url': 'hosts.error.url',
       'invalid-token': 'hosts.error.dshToken',
       'invalid-dsh-token': 'hosts.error.dshToken',
+      'auth-url-mismatch': 'hosts.error.authUrlMismatch',
       'not-found': 'hosts.error.notFound',
       storage: 'hosts.error.storage',
     }
@@ -1682,6 +1686,28 @@ html[data-platform='darwin'] .mhh-heading {
       )
     }
 
+    function authUrlBase(raw: string): string | null {
+      const text = raw.trim()
+      if (!/^https?:\/\//i.test(text)) return null
+      if (/[\s\u0000-\u001f\u007f]/.test(text)) return null
+      let parsed: URL
+      try {
+        parsed = new URL(text)
+      } catch {
+        return null
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+      if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return null
+      const tokens = parsed.searchParams.getAll('token')
+      if (tokens.length !== 1) return null
+      const token = tokens[0]
+      if (token === undefined || token.trim() === '' || /[\s\u0000-\u001f\u007f]/.test(token.trim())) return null
+      let path = parsed.pathname.replace(/\/+$/, '')
+      if (path === '/connect') path = ''
+      else if (path.endsWith('/connect')) path = path.slice(0, -'/connect'.length)
+      return `${parsed.origin}${path}`
+    }
+
     function HostForm(props: {
       t: Translate
       host: HostListEntry | null
@@ -1695,6 +1721,7 @@ html[data-platform='darwin'] .mhh-heading {
       const [dshToken, setDshToken] = useState('')
       const [saving, setSaving] = useState<boolean>(false)
       const [errorKey, setErrorKey] = useState<HubKey | null>(null)
+      const autoUrlRef = useRef<string | null>(null)
       const submit = useCallback(async (event: any) => {
         event.preventDefault()
         if (saving) return
@@ -1753,7 +1780,10 @@ html[data-platform='darwin'] .mhh-heading {
             maxLength: 2048,
             required: true,
             disabled: saving,
-            onChange: (event: any) => { setUrl(event.target.value) },
+            onChange: (event: any) => {
+              autoUrlRef.current = null
+              setUrl(event.target.value)
+            },
           }),
         ),
         h('label', { className: 'mhh-field' },
@@ -1768,7 +1798,16 @@ html[data-platform='darwin'] .mhh-heading {
             spellCheck: false,
             maxLength: 4096,
             disabled: saving,
-            onChange: (event: any) => { setDshToken(event.target.value) },
+            onChange: (event: any) => {
+              const value = event.target.value
+              setDshToken(value)
+              const derived = authUrlBase(value)
+              if (derived === null) return
+              if (url.trim() === '' || url === autoUrlRef.current) {
+                autoUrlRef.current = derived
+                setUrl(derived)
+              }
+            },
           }),
         ),
         h('p', { className: 'mhh-help' }, t('hosts.dshTokenHelp')),

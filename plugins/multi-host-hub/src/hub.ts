@@ -14,6 +14,7 @@ import {
   normalizeBaseUrl,
   normalizeDshToken,
   parseAuthToken,
+  parseDshAuthInput,
   toHostError,
 } from './remote.js'
 import {
@@ -394,14 +395,14 @@ function isAccessOAuthUpToDate(raw: unknown, callbackUri: string): boolean {
     && typeof grant.session_duration === 'string' && grant.session_duration !== ''
 }
 
-function readSaveDshToken(input: Record<string, any>): { value: string | null } | { error: 'invalid-dsh-token' | 'invalid-token' } {
+function readSaveDshToken(input: Record<string, any>): { value: string | null; url?: string } | { error: 'invalid-dsh-token' | 'invalid-token' } {
   if (input.dshToken !== undefined) {
     if (typeof input.dshToken !== 'string') return { error: 'invalid-dsh-token' }
     const text = input.dshToken.trim()
     if (text === '') return { value: null }
-    const normalized = normalizeDshToken(text)
-    if ('error' in normalized) return { error: 'invalid-dsh-token' }
-    return { value: normalized.value }
+    const parsed = parseDshAuthInput(text)
+    if ('error' in parsed) return { error: 'invalid-dsh-token' }
+    return parsed.url === undefined ? { value: parsed.dshToken } : { value: parsed.dshToken, url: parsed.url }
   }
   if (input.token !== undefined) {
     if (typeof input.token !== 'string') return { error: 'invalid-token' }
@@ -1230,13 +1231,20 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
   async function saveHost(input: Record<string, any>): Promise<{ id: string; name: string; url: string }> {
     const name = normalizeName(input.name)
     if (name === null) throw new HubError('invalid-name')
-    const url = normalizeBaseUrl(input.url)
-    if ('error' in url) throw new HubError('invalid-url')
+    const token = readSaveDshToken(input)
+    if ('error' in token) throw new HubError(token.error)
+    let url: { value: string }
+    if (token.url !== undefined && (input.url === undefined || (typeof input.url === 'string' && input.url.trim() === ''))) {
+      url = { value: token.url }
+    } else {
+      const normalizedUrl = normalizeBaseUrl(input.url)
+      if ('error' in normalizedUrl) throw new HubError('invalid-url')
+      if (token.url !== undefined && normalizedUrl.value !== token.url) throw new HubError('auth-url-mismatch')
+      url = normalizedUrl
+    }
     const creating = input.id === undefined
     const id = creating ? `host-${randomUUID()}` : String(input.id)
     if (!/^host-[a-z0-9-]{1,80}$/.test(id)) throw new HubError('invalid-id')
-    const token = readSaveDshToken(input)
-    if ('error' in token) throw new HubError(token.error)
     if (creating && token.value === null) throw new HubError('invalid-dsh-token')
     let urlChanged = false
     try {
