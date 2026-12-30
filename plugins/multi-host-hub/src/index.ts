@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import type { HostConnectionFetch } from '@deepseek-ai/dsh-client-connection'
 import { SCOPE, createHub } from './hub.js'
 import type { CredentialsService } from './hub.js'
 
@@ -6,14 +7,7 @@ interface HostContext {
   credentials: CredentialsService
   logger?: { warn: (...args: unknown[]) => void }
   connection: {
-    fetch: {
-      register(route: {
-        path: string
-        methods: string[]
-        requestBody: string
-        fetch: (request: Request) => Promise<Response>
-      }): unknown
-    }
+    fetch: HostConnectionFetch
   }
   effect(fn: () => unknown, label?: string): unknown
   on(event: string, handler: (...args: any[]) => void, options?: { prepend?: boolean }): unknown

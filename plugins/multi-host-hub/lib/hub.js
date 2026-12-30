@@ -9,6 +9,10 @@ import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, genera
 * Cloudflare Access through Managed OAuth, and aggregates Session lists and
 * unread read-state notifications for the browse page.
 */
+const REMOTE_EVENT_STREAM_ENDPOINT = "$events";
+const REMOTE_EVENT_RESULT_ENDPOINT = "$events/result";
+const REMOTE_EVENT_STREAM_PAYLOAD = { args: {} };
+const FILE_UPLOAD_PATH = "/api/session/uploadFileBinary";
 /** Credential-record scope owned by this plugin. */
 const SCOPE = "multi-host-hub";
 const MAX_OUTPUT_SESSIONS = 500;
@@ -135,12 +139,12 @@ function validTransportEndpoint(endpoint) {
 }
 function isAllowedRpcEndpoint(endpoint) {
 	if (typeof endpoint !== "string") return false;
-	if (endpoint === "$events/result") return true;
+	if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) return true;
 	return TRANSPORT_RPC_PREFIXES.some((prefix) => endpoint.startsWith(prefix)) && validTransportEndpoint(endpoint);
 }
 function isAllowedStreamEndpoint(endpoint) {
 	if (typeof endpoint !== "string") return false;
-	if (endpoint === "$events") return true;
+	if (endpoint === REMOTE_EVENT_STREAM_ENDPOINT) return true;
 	return TRANSPORT_STREAM_PREFIXES.some((prefix) => endpoint.startsWith(prefix)) && validTransportEndpoint(endpoint);
 }
 function sessionFailureStatus(failure) {
@@ -987,7 +991,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			const auth = await authFor(host, signal, forceAccess);
 			forceAccess = false;
 			const connection = await connectApi(host.url, auth, signal, fetchImpl, "answer");
-			const stream = await followStream(host.url, auth, connection.cookie, "$events", {}, signal);
+			const stream = await followStream(host.url, auth, connection.cookie, REMOTE_EVENT_STREAM_ENDPOINT, REMOTE_EVENT_STREAM_PAYLOAD.args, signal);
 			if (eventOpenGenerations.get(key) !== generation) {
 				try {
 					stream.cancel();
@@ -1045,7 +1049,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			const auth = await authFor(host, signal, forceAccess);
 			forceAccess = false;
 			try {
-				return await rpcCall(host.url, auth, connection.cookie, "$events/result", args, signal, fetchImpl);
+				return await rpcCall(host.url, auth, connection.cookie, REMOTE_EVENT_RESULT_ENDPOINT, args, signal, fetchImpl);
 			} catch (error) {
 				const failure = toHostError(error);
 				if (failure.accessRefresh && attempt < 2) {
@@ -1765,11 +1769,11 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			if (connectionId === null) return errorResponse("bad-request", 400);
 		}
 		const endpoint = input.endpoint;
-		if (endpoint === "$events/result" && connectionId === null) return errorResponse("bad-request", 400);
+		if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT && connectionId === null) return errorResponse("bad-request", 400);
 		const signal = AbortSignal.any([request.signal, AbortSignal.timeout(3e4)]);
 		try {
 			let result;
-			if (endpoint === "$events/result") {
+			if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) {
 				if (!eventConnections.has(`${hostId}:${connectionId}`)) return jsonResponse({
 					ok: false,
 					error: {
@@ -1796,7 +1800,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 				}
 			});
 		} catch (error) {
-			if (endpoint === "$events/result" && error instanceof HubError && error.code === "events-unavailable") return jsonResponse({
+			if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT && error instanceof HubError && error.code === "events-unavailable") return jsonResponse({
 				ok: false,
 				error: {
 					code: "events/unavailable",
@@ -1833,10 +1837,10 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			connectionId = normalizeConnectionId(input.connectionId);
 			if (connectionId === null) return errorResponse("bad-request", 400);
 		}
-		if (input.endpoint === "$events" && connectionId === null) return errorResponse("bad-request", 400);
+		if (input.endpoint === REMOTE_EVENT_STREAM_ENDPOINT && connectionId === null) return errorResponse("bad-request", 400);
 		let stream;
 		try {
-			stream = input.endpoint === "$events" ? await openRemoteEvents(hostId, connectionId, request.signal) : await openRemoteStreamRaw(hostId, input.endpoint, input.args, request.signal);
+			stream = input.endpoint === REMOTE_EVENT_STREAM_ENDPOINT ? await openRemoteEvents(hostId, connectionId, request.signal) : await openRemoteStreamRaw(hostId, input.endpoint, input.args, request.signal);
 		} catch (error) {
 			const failure = error instanceof HubError ? error : toHostError(error);
 			return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail);
@@ -1849,7 +1853,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		let terminal = false;
 		let followHandle = null;
 		let streamConnection = null;
-		if (input.endpoint !== "$events" && connectionId !== null) {
+		if (input.endpoint !== REMOTE_EVENT_STREAM_ENDPOINT && connectionId !== null) {
 			const key = `${hostId}:${connectionId}`;
 			const existing = transportStreamConnections.get(key);
 			if (existing !== void 0) {
@@ -2108,7 +2112,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 				}
 				return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail);
 			}
-			const target = new URL(joinUrl(host.url, "api/session/uploadFileBinary"));
+			const target = new URL(joinUrl(host.url, FILE_UPLOAD_PATH.replace(/^\/+/, "")));
 			target.searchParams.set("sessionId", sessionId);
 			if (name !== null) target.searchParams.set("name", name);
 			if (mediaType !== null) target.searchParams.set("mediaType", mediaType);

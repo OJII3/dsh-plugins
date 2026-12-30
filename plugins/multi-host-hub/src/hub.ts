@@ -5,6 +5,9 @@
  * unread read-state notifications for the browse page.
  */
 import { randomUUID } from 'node:crypto'
+import type { SessionFollowRequest, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionReadState } from '@deepseek-ai/dsh-client-ui-session-status/types'
 import type { ApiCookie, RemoteRpcResult, StatusStream } from './remote.js'
 import {
   HostError,
@@ -33,6 +36,15 @@ import {
   registerOAuthClient,
 } from './oauth.js'
 import type { OAuthMetadata, TokenSet } from './oauth.js'
+
+// The Host build is unbundled, so wire constants stay literal here. Their
+// official literal types still make `bun check` fail when DSH changes a value.
+type GatewayStreamProtocol = typeof import('@deepseek-ai/dsh-api-gateway/stream-protocol')
+type FileUploadProtocol = typeof import('@deepseek-ai/dsh-client-file-upload/src/protocol.ts')
+const REMOTE_EVENT_STREAM_ENDPOINT: GatewayStreamProtocol['REMOTE_EVENT_STREAM_ENDPOINT'] = '$events'
+const REMOTE_EVENT_RESULT_ENDPOINT: GatewayStreamProtocol['REMOTE_EVENT_RESULT_ENDPOINT'] = '$events/result'
+const REMOTE_EVENT_STREAM_PAYLOAD: GatewayStreamProtocol['REMOTE_EVENT_STREAM_PAYLOAD'] = { args: {} }
+const FILE_UPLOAD_PATH: FileUploadProtocol['FILE_UPLOAD_PATH'] = '/api/session/uploadFileBinary'
 
 /** Credential-record scope owned by this plugin. */
 export const SCOPE = 'multi-host-hub'
@@ -79,13 +91,7 @@ interface OAuthFlow {
   createdAt: number
 }
 
-interface ReadState {
-  sessionId: string
-  completedTurn: number
-  failed: boolean
-  readTurn: number
-  manualUnread: boolean
-}
+type ReadState = SessionReadState
 
 interface Monitor {
   host: HostEntry
@@ -126,13 +132,13 @@ interface StoredPayload {
 
 interface NormalizedSession {
   hostId: string
-  sessionId: string
+  sessionId: SessionSummary['sessionId']
   title: string | null
   cwd: string | null
-  updatedAt: number
-  running: boolean
-  blank: boolean
-  origin: string | null
+  updatedAt: SessionSummary['updatedAt']
+  running: SessionSummary['running']
+  blank: SessionSummary['blank']
+  origin: SessionSummary['origin'] | null
   unread: boolean
   failed: boolean
 }
@@ -369,13 +375,13 @@ function validTransportEndpoint(endpoint: string): boolean {
 
 function isAllowedRpcEndpoint(endpoint: unknown): endpoint is string {
   if (typeof endpoint !== 'string') return false
-  if (endpoint === '$events/result') return true
+  if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) return true
   return TRANSPORT_RPC_PREFIXES.some(prefix => endpoint.startsWith(prefix)) && validTransportEndpoint(endpoint)
 }
 
 function isAllowedStreamEndpoint(endpoint: unknown): endpoint is string {
   if (typeof endpoint !== 'string') return false
-  if (endpoint === '$events') return true
+  if (endpoint === REMOTE_EVENT_STREAM_ENDPOINT) return true
   return TRANSPORT_STREAM_PREFIXES.some(prefix => endpoint.startsWith(prefix)) && validTransportEndpoint(endpoint)
 }
 
@@ -527,13 +533,13 @@ function normalizeSessionRow(row: unknown, hostId: string): NormalizedSession | 
   const cwd = typeof row.cwd === 'string' && row.cwd.trim() !== '' ? row.cwd.slice(0, 1024) : null
   return {
     hostId,
-    sessionId,
+    sessionId: sessionId as SessionSummary['sessionId'],
     title,
     cwd,
     updatedAt: typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) ? row.updatedAt : 0,
     running: row.running === true,
     blank: row.blank === true,
-    origin: typeof row.origin === 'string' ? row.origin : null,
+    origin: typeof row.origin === 'string' ? row.origin as SessionSummary['origin'] : null,
     unread: false,
     failed: false,
   }
@@ -545,7 +551,7 @@ function normalizeReadState(value: unknown): ReadState | null {
   const completedTurn = typeof value.completedTurn === 'number' && Number.isFinite(value.completedTurn) ? value.completedTurn : 0
   const readTurn = typeof value.readTurn === 'number' && Number.isFinite(value.readTurn) ? value.readTurn : 0
   return {
-    sessionId: value.sessionId,
+    sessionId: value.sessionId as SessionId,
     completedTurn,
     failed: value.failed === true,
     readTurn,
@@ -1215,13 +1221,12 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
   }
 
   async function openRemoteFollow(hostId: string, sessionId: string, signal: AbortSignal | undefined): Promise<StatusStream> {
-    return openRemoteStreamRaw(hostId, 'session/follow', {
-      request: {
-        address: { kind: 'session', sessionId },
-        activate: true,
-        assistantStream: true,
-      },
-    }, signal)
+    const request: SessionFollowRequest = {
+      address: { kind: 'session', sessionId: sessionId as SessionId },
+      activate: true,
+      assistantStream: true,
+    }
+    return openRemoteStreamRaw(hostId, 'session/follow', { request }, signal)
   }
 
   async function openRemoteEvents(hostId: string, connectionId: string, signal: AbortSignal | undefined): Promise<StatusStream> {
@@ -1242,7 +1247,14 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
         const auth = await authFor(host, signal, forceAccess)
         forceAccess = false
         const connection = await connectApi(host.url, auth, signal, fetchImpl, 'answer')
-        const stream = await followStream(host.url, auth, connection.cookie, '$events', {}, signal)
+        const stream = await followStream(
+          host.url,
+          auth,
+          connection.cookie,
+          REMOTE_EVENT_STREAM_ENDPOINT,
+          REMOTE_EVENT_STREAM_PAYLOAD.args,
+          signal,
+        )
         if (eventOpenGenerations.get(key) !== generation) {
           try { stream.cancel() } catch { /* already closed */ }
           throw new HubError('events-unavailable', 'events connection was superseded')
@@ -1298,7 +1310,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
         const auth = await authFor(host, signal, forceAccess)
         forceAccess = false
         try {
-          return await rpcCall(host.url, auth, connection.cookie, '$events/result', args, signal, fetchImpl)
+          return await rpcCall(host.url, auth, connection.cookie, REMOTE_EVENT_RESULT_ENDPOINT, args, signal, fetchImpl)
         } catch (error) {
           const failure = toHostError(error)
           if (failure.accessRefresh && attempt < 2) {
@@ -1963,11 +1975,11 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       if (connectionId === null) return errorResponse('bad-request', 400)
     }
     const endpoint = input.endpoint
-    if (endpoint === '$events/result' && connectionId === null) return errorResponse('bad-request', 400)
+    if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT && connectionId === null) return errorResponse('bad-request', 400)
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30000)])
     try {
       let result: RemoteRpcResult
-      if (endpoint === '$events/result') {
+      if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) {
         if (!eventConnections.has(`${hostId}:${connectionId}`)) {
           return jsonResponse({
             ok: false,
@@ -1993,7 +2005,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
         },
       })
     } catch (error) {
-      if (endpoint === '$events/result' && error instanceof HubError && error.code === 'events-unavailable') {
+      if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT && error instanceof HubError && error.code === 'events-unavailable') {
         return jsonResponse({
           ok: false,
           error: { code: 'events/unavailable', message: 'events connection is not open', details: {} },
@@ -2029,10 +2041,10 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       connectionId = normalizeConnectionId(input.connectionId)
       if (connectionId === null) return errorResponse('bad-request', 400)
     }
-    if (input.endpoint === '$events' && connectionId === null) return errorResponse('bad-request', 400)
+    if (input.endpoint === REMOTE_EVENT_STREAM_ENDPOINT && connectionId === null) return errorResponse('bad-request', 400)
     let stream: StatusStream
     try {
-      stream = input.endpoint === '$events'
+      stream = input.endpoint === REMOTE_EVENT_STREAM_ENDPOINT
         ? await openRemoteEvents(hostId, connectionId as string, request.signal)
         : await openRemoteStreamRaw(hostId, input.endpoint, input.args, request.signal)
     } catch (error) {
@@ -2047,7 +2059,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     let terminal = false
     let followHandle: { stop: () => void } | null = null
     let streamConnection: TransportStreamConnection | null = null
-    if (input.endpoint !== '$events' && connectionId !== null) {
+    if (input.endpoint !== REMOTE_EVENT_STREAM_ENDPOINT && connectionId !== null) {
       const key = `${hostId}:${connectionId}`
       const existing = transportStreamConnections.get(key)
       if (existing !== undefined) {
@@ -2285,7 +2297,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
         }
         return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail)
       }
-      const target = new URL(joinUrl(host.url, 'api/session/uploadFileBinary'))
+      const target = new URL(joinUrl(host.url, FILE_UPLOAD_PATH.replace(/^\/+/, '')))
       target.searchParams.set('sessionId', sessionId)
       if (name !== null) target.searchParams.set('name', name)
       if (mediaType !== null) target.searchParams.set('mediaType', mediaType)

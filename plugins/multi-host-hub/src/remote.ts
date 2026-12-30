@@ -5,6 +5,24 @@
  */
 import { randomUUID } from 'node:crypto'
 import { openWebSocket } from './ws.js'
+import type {
+  RemoteStreamClientMessage,
+  RemoteStreamServerMessage,
+} from '@deepseek-ai/dsh-api-gateway/stream-protocol'
+import type {
+  ClientRequest,
+  ConnectionRpcFailure,
+  ConnectionRpcResult,
+  RpcId,
+  ServerResponse,
+} from '@deepseek-ai/dsh-client-connection'
+import type { SessionFollowRequest } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+
+// The Host build is unbundled, so this wire constant stays literal here; its
+// official literal type still catches a DSH value change at type-check time.
+type GatewayStreamProtocol = typeof import('@deepseek-ai/dsh-api-gateway/stream-protocol')
+const REMOTE_STREAM_MUX_PATH: GatewayStreamProtocol['REMOTE_STREAM_MUX_PATH'] = '/api/remote.mux'
 
 export interface RemoteAuth {
   dshToken: string
@@ -24,15 +42,9 @@ export interface StatusStream {
 }
 
 /** Structured failure returned by a remote unary RPC result. */
-export interface RemoteRpcError {
-  code: string
-  message: string
-  details: unknown
-}
+export type RemoteRpcError = ConnectionRpcFailure
 
-export type RemoteRpcResult =
-  | { ok: true; value: unknown }
-  | { ok: false; error: RemoteRpcError }
+export type RemoteRpcResult = ConnectionRpcResult<unknown>
 
 /** Failure carrying a stable code the Client localizes, plus technical detail. */
 export class HostError extends Error {
@@ -162,7 +174,7 @@ export function joinUrl(base: string, path: string): string {
 }
 
 export function muxUrl(base: string): string {
-  const url = new URL(joinUrl(base, 'api/remote.mux'))
+  const url = new URL(joinUrl(base, REMOTE_STREAM_MUX_PATH.replace(/^\/+/, '')))
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   return url.toString()
 }
@@ -278,13 +290,14 @@ export async function rpcCall(
   signal: AbortSignal | undefined,
   fetchImpl: typeof fetch = fetch,
 ): Promise<RemoteRpcResult> {
-  const rpcId = randomUUID()
-  const body = JSON.stringify({
+  const rpcId = randomUUID() as RpcId
+  const request: ClientRequest = {
     type: 'client-request',
     rpcId,
     method: endpoint,
     payload: { args },
-  })
+  }
+  const body = JSON.stringify(request)
   let response: Response
   try {
     response = await fetchImpl(joinUrl(base, `api/${endpoint}`), {
@@ -326,19 +339,22 @@ export async function rpcCall(
     || !('rpcId' in envelope) || envelope.rpcId !== rpcId) {
     throw new HostError('protocol', 'unexpected response envelope')
   }
-  const result = 'result' in envelope ? envelope.result : undefined
+  const responseEnvelope = envelope as ServerResponse
+  const result: unknown = responseEnvelope.result
   if (result === null || typeof result !== 'object' || !('ok' in result) || typeof result.ok !== 'boolean') {
     throw new HostError('protocol', 'missing result')
   }
-  if (!result.ok) {
+  const rpcResult = result as ConnectionRpcResult<unknown>
+  if (!rpcResult.ok) {
     const error = 'error' in result && isRecord(result.error) ? result.error : {}
+    const failure: ConnectionRpcFailure = {
+      code: typeof error.code === 'string' ? error.code : '',
+      message: typeof error.message === 'string' ? error.message : '',
+      details: ('details' in error ? error.details : {}) as object,
+    }
     return {
       ok: false,
-      error: {
-        code: typeof error.code === 'string' ? error.code : '',
-        message: typeof error.message === 'string' ? error.message : '',
-        details: 'details' in error ? error.details : {},
-      },
+      error: failure,
     }
   }
   return { ok: true, value: 'value' in result ? result.value : undefined }
@@ -439,20 +455,23 @@ export async function followStream(
   })
   socket.on('message', (text) => {
     if (typeof text !== 'string') return
-    let frame
+    let parsed: unknown
     try {
-      frame = JSON.parse(text)
+      parsed = JSON.parse(text)
     } catch {
       return
     }
-    if (frame === null || typeof frame !== 'object' || frame.streamId !== streamId) return
+    if (!isRecord(parsed) || parsed.streamId !== streamId) return
+    const frame = parsed as RemoteStreamServerMessage
     if (frame.type === 'item') {
       emit('item', frame.value)
     } else if (frame.type === 'error') {
-      const error = isRecord(frame.error) ? frame.error : {}
+      const error: Record<string, unknown> = isRecord(frame.error)
+        ? frame.error as unknown as Record<string, unknown>
+        : {}
       const code = typeof error.code === 'string' ? error.code : 'remote-error'
       const message = typeof error.message === 'string' ? error.message : ''
-      const details = 'details' in error ? error.details : {}
+      const details = ('details' in error ? error.details : {}) as object
       emit('error', new HostError('remote-error', message === '' ? code : `${code}: ${message}`, {
         remote: { code, message, details },
       }))
@@ -465,12 +484,13 @@ export async function followStream(
     else signal.addEventListener('abort', onAbort, { once: true })
   }
   try {
-    socket.sendText(JSON.stringify({
+    const openMessage: RemoteStreamClientMessage = {
       type: 'open',
       streamId,
       endpoint,
       payload: { args },
-    }))
+    }
+    socket.sendText(JSON.stringify(openMessage))
   } catch (error) {
     socket.close()
     throw toHostError(error)
@@ -488,13 +508,15 @@ export async function followStream(
     },
     cancel() {
       removeAbort()
-      try { socket.sendText(JSON.stringify({ type: 'cancel', streamId })) } catch { /* socket already closing */ }
+      const cancelMessage: RemoteStreamClientMessage = { type: 'cancel', streamId }
+      try { socket.sendText(JSON.stringify(cancelMessage)) } catch { /* socket already closing */ }
       socket.close()
     },
     sendItem(value) {
       if (socket.closed) throw new HostError('not-connected', 'stream socket is closed')
       try {
-        socket.sendText(JSON.stringify({ type: 'item', streamId, value }))
+        const itemMessage: RemoteStreamClientMessage = { type: 'item', streamId, value }
+        socket.sendText(JSON.stringify(itemMessage))
       } catch (error) {
         throw toHostError(error)
       }
@@ -502,7 +524,8 @@ export async function followStream(
     sendEnd() {
       if (socket.closed) throw new HostError('not-connected', 'stream socket is closed')
       try {
-        socket.sendText(JSON.stringify({ type: 'end', streamId }))
+        const endMessage: RemoteStreamClientMessage = { type: 'end', streamId }
+        socket.sendText(JSON.stringify(endMessage))
       } catch (error) {
         throw toHostError(error)
       }
@@ -526,11 +549,12 @@ export async function followSession(
   sessionId: string,
   signal: AbortSignal | undefined,
 ): Promise<StatusStream> {
+  const request: SessionFollowRequest = {
+    address: { kind: 'session', sessionId: sessionId as SessionId },
+    activate: true,
+    assistantStream: true,
+  }
   return followStream(base, auth, cookie, 'session/follow', {
-    request: {
-      address: { kind: 'session', sessionId },
-      activate: true,
-      assistantStream: true,
-    },
+    request,
   }, signal)
 }

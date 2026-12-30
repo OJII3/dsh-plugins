@@ -4,6 +4,54 @@
  * `/api/remote.mux` WebSocket, routing virtual Session ids to the hub.
  */
 import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from './virtual-session.js'
+import {
+  REMOTE_EVENT_RESULT_ENDPOINT,
+  REMOTE_EVENT_STREAM_ENDPOINT,
+  REMOTE_EVENT_STREAM_PAYLOAD,
+  REMOTE_EVENT_STREAM_READY,
+  REMOTE_STREAM_MUX_PATH,
+} from '@deepseek-ai/dsh-api-gateway/stream-protocol'
+import { FILE_UPLOAD_PATH } from '@deepseek-ai/dsh-client-file-upload/src/protocol.ts'
+import type {
+  RemoteEventAgentId,
+  RemoteEventClientId,
+  RemoteEventDownlinkFrame,
+  RemoteEventEmitFrame,
+  RemoteEventId,
+  RemoteEventResult,
+  RemoteStreamClientMessage,
+  RemoteStreamServerMessage,
+} from '@deepseek-ai/dsh-api-gateway/stream-protocol'
+import type {
+  ClientRequest,
+  ConnectionRpcFailure,
+  ConnectionRpcResult,
+  RpcId,
+  ServerResponse,
+} from '@deepseek-ai/dsh-client-connection'
+import type {
+  SessionControlFrame,
+  SessionFollowFrame,
+  SessionSearchFrame,
+  SessionSearchStreamRequest,
+  SessionSummary,
+} from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionReadFrame } from '@deepseek-ai/dsh-client-ui-session-status/types'
+import type {
+  EnvironmentView,
+  WorkspaceBaseline,
+  WorkspaceFollowFrame,
+  WorkspaceView,
+} from '@deepseek-ai/dsh-api-workspace-controller/types'
+import type {
+  OfficeDocumentEvent,
+  OfficeDocumentStatus,
+  OfficeOpenProgress,
+  OfficePreviewAvailability,
+} from '@deepseek-ai/dsh-client-ui-office-frame-forwarding/types'
+import type { SessionAutoResumeDecision, SessionAutoResumeView } from '@deepseek-ai/dsh-session-auto-resume/types'
+import type { JobFollowFrame, JobListFrame, JobView } from '@deepseek-ai/dsh-api-job-controller/types'
+import type { SessionToolResultValue } from '@deepseek-ai/dsh-client-ui-trajectory/types'
 
 export { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId }
 
@@ -61,11 +109,7 @@ interface VirtualRef {
   sessionId: string
 }
 
-interface ClientRequestEnvelope {
-  rpcId: string
-  method: string
-  payload: unknown
-}
+type ClientRequestEnvelope = ClientRequest
 
 interface RemoteStreamEntry {
   controller: AbortController
@@ -79,16 +123,16 @@ interface RemoteStreamEntry {
 interface EventMapEntry {
   hostId: string
   connectionId: string
-  remoteClientId: string
-  remoteEventId: string
+  remoteClientId: RemoteEventClientId
+  remoteEventId: RemoteEventId
 }
 
 interface RemoteEventConnection {
   hostId: string
   connectionId: string
   controller: AbortController
-  remoteClientId: string | null
-  pending: unknown[]
+  remoteClientId: RemoteEventClientId | null
+  pending: RemoteEventDownlinkFrame[]
   closed: boolean
 }
 
@@ -103,12 +147,7 @@ interface RemoteEventHost {
 
 type ComposedEndpoint = 'session/control' | 'sessionStatus/follow' | 'workspace/follow' | 'session/searchStream' | 'officePreview/events' | 'sessionAutoResume/watch'
 
-interface SearchDoneInfo {
-  hasMore: boolean
-  available: boolean
-  complete: boolean
-  progress?: unknown
-}
+type SearchDoneInfo = Pick<Extract<SessionSearchFrame, { type: 'done' }>, 'hasMore' | 'available' | 'complete' | 'progress'>
 
 interface ComposedHostState {
   hostId: string
@@ -122,9 +161,9 @@ interface ComposedHostState {
 }
 
 interface WorkspaceSourceState {
-  items: Map<string, Record<string, unknown>>
+  items: Map<string, WorkspaceView>
   itemOrder: string[]
-  environments: Map<string, Record<string, unknown>>
+  environments: Map<string, EnvironmentView>
   archived: string[]
   pinned: string[]
 }
@@ -157,8 +196,8 @@ interface ComposedStreamState {
   localSearchEnded: boolean
   remoteSearchDone: Map<string, SearchDoneInfo>
   searchDoneEmitted: boolean
-  localAutoResume: Record<string, unknown> | null
-  hostAutoResume: Map<string, Record<string, unknown>>
+  localAutoResume: SessionAutoResumeView | null
+  hostAutoResume: Map<string, SessionAutoResumeView>
 }
 
 const MAX_REMOTE_EVENT_PENDING = 1000
@@ -245,7 +284,7 @@ function parseClientRequest(init: RequestInit | undefined): ClientRequestEnvelop
   if (!isRecord(message) || message.type !== 'client-request') return null
   if (typeof message.rpcId !== 'string' || message.rpcId === '') return null
   if (typeof message.method !== 'string' || message.method === '') return null
-  return { rpcId: message.rpcId, method: message.method, payload: message.payload }
+  return { type: 'client-request', rpcId: message.rpcId as RpcId, method: message.method, payload: message.payload }
 }
 
 const CONTENT_KEYS: ReadonlySet<string> = new Set([
@@ -386,10 +425,11 @@ function virtualizeProjectionBaseline(value: unknown, hostId: string): unknown {
 
 function virtualizeSessionFollowSnapshot(value: unknown, hostId: string): unknown {
   if (!isRecord(value)) return value
-  const out: Record<string, unknown> = { ...value }
-  if (isRecord(out.header)) out.header = virtualizeSessionWireHeader(out.header, hostId)
-  if (Array.isArray(out.records)) out.records = out.records.map(record => virtualizeSessionEventEntry(record, hostId))
-  if (isRecord(out.projections)) out.projections = virtualizeProjectionBaseline(out.projections, hostId)
+  const snapshot = value as Extract<SessionFollowFrame, { type: 'snapshot' }>
+  const out: Record<string, unknown> = { ...snapshot }
+  if (isRecord(snapshot.header)) out.header = virtualizeSessionWireHeader(snapshot.header, hostId)
+  if (Array.isArray(snapshot.records)) out.records = snapshot.records.map(record => virtualizeSessionEventEntry(record, hostId))
+  if (isRecord(snapshot.projections)) out.projections = virtualizeProjectionBaseline(snapshot.projections, hostId)
   return out
 }
 
@@ -402,24 +442,35 @@ function virtualizeSessionEventsPage(value: unknown, hostId: string): unknown {
 
 function virtualizeJobView(value: unknown, hostId: string): unknown {
   if (!isRecord(value)) return value
-  const out: Record<string, unknown> = { ...value }
-  if (typeof out.id === 'string') out.id = toVirtualId(hostId, out.id)
-  if (typeof out.owner === 'string') out.owner = toVirtualId(hostId, out.owner)
+  const job = value as Partial<JobView>
+  const out: Record<string, unknown> = { ...job }
+  if (typeof job.id === 'string') out.id = toVirtualId(hostId, job.id)
+  if (typeof job.owner === 'string') out.owner = toVirtualId(hostId, job.owner)
   return out
 }
 
 function virtualizeJobStreamValue(value: unknown, hostId: string): unknown {
   if (!isRecord(value)) return value
-  const out: Record<string, unknown> = { ...value }
-  if (Array.isArray(out.jobs)) out.jobs = out.jobs.map(job => virtualizeJobView(job, hostId))
-  if (isRecord(out.job)) out.job = virtualizeJobView(out.job, hostId)
+  const frame = value as Partial<JobListFrame> | Partial<JobFollowFrame>
+  const out: Record<string, unknown> = { ...frame }
+  if ('jobs' in frame && Array.isArray(frame.jobs)) out.jobs = frame.jobs.map(job => virtualizeJobView(job, hostId))
+  if ('job' in frame && isRecord(frame.job)) out.job = virtualizeJobView(frame.job, hostId)
   return out
 }
 
 function virtualizeStreamValue(value: unknown, hostId: string, endpoint = ''): unknown {
   if (endpoint.startsWith('job/')) return virtualizeJobStreamValue(value, hostId)
-  if (endpoint.startsWith('officePreview/') || endpoint.startsWith('toolResults/') || endpoint === 'sessionAutoResume/watch') {
-    return virtualizeStructured(value, hostId)
+  if (endpoint.startsWith('officePreview/')) {
+    const frame = value as OfficeOpenProgress | OfficeDocumentEvent | OfficeDocumentStatus
+    return virtualizeStructured(frame, hostId)
+  }
+  if (endpoint.startsWith('toolResults/')) {
+    const result = value as SessionToolResultValue
+    return virtualizeStructured(result, hostId)
+  }
+  if (endpoint === 'sessionAutoResume/watch') {
+    const view = value as SessionAutoResumeView
+    return virtualizeStructured(view, hostId)
   }
   if (!isRecord(value) || typeof value.type !== 'string') return value
   if (value.type === 'snapshot') return virtualizeSessionFollowSnapshot(value, hostId)
@@ -433,7 +484,7 @@ function virtualizeRpcValue(endpoint: string, value: unknown, hostId: string): u
   return virtualizeStructured(value, hostId)
 }
 
-function normalizeRpcError(raw: unknown, fallbackCode: string, fallbackMessage: string): { code: string; message: string; details: Record<string, unknown> } {
+function normalizeRpcError(raw: unknown, fallbackCode: string, fallbackMessage: string): ConnectionRpcFailure {
   const record = isRecord(raw) ? raw : {}
   const code = typeof record.code === 'string' && record.code !== '' ? record.code : fallbackCode
   const message = typeof record.message === 'string' && record.message !== ''
@@ -445,14 +496,16 @@ function normalizeRpcError(raw: unknown, fallbackCode: string, fallbackMessage: 
   return { code, message, details }
 }
 
-function failureResult(code: string, message: string, details: Record<string, unknown> = {}): { ok: false; error: { code: string; message: string; details: Record<string, unknown> } } {
+type RpcFailureResult = Extract<ConnectionRpcResult<unknown>, { ok: false }>
+
+function failureResult(code: string, message: string, details: Record<string, unknown> = {}): RpcFailureResult {
   return { ok: false, error: { code, message, details } }
 }
 
 function virtualizeRpcError(
-  error: { code: string; message: string; details: Record<string, unknown> },
+  error: ConnectionRpcFailure,
   hostId: string,
-): { code: string; message: string; details: Record<string, unknown> } {
+): ConnectionRpcFailure {
   return { ...error, details: virtualizeStructured(error.details, hostId) as Record<string, unknown> }
 }
 
@@ -478,7 +531,8 @@ function collectRemoteSessionItems(hosts: unknown[]): unknown[] {
     const hostItems: Record<string, unknown>[] = []
     for (const raw of host.items) {
       if (!isRecord(raw) || typeof raw.sessionId !== 'string' || raw.sessionId === '') continue
-      hostItems.push(virtualizeStructured(raw, host.id) as Record<string, unknown>)
+      const summary = raw as Partial<SessionSummary>
+      hostItems.push(virtualizeStructured(summary, host.id) as Record<string, unknown>)
     }
     hostItems.sort((left, right) => {
       const l = typeof left.updatedAt === 'number' && Number.isFinite(left.updatedAt) ? left.updatedAt : 0
@@ -495,8 +549,9 @@ function collectRemoteSessionItems(hosts: unknown[]): unknown[] {
   return items
 }
 
-function jsonServerResponse(rpcId: string, result: unknown): Response {
-  return new Response(JSON.stringify({ type: 'server-response', rpcId, result }), {
+function jsonServerResponse(rpcId: string, result: ConnectionRpcResult<unknown>): Response {
+  const envelope: ServerResponse = { type: 'server-response', rpcId: rpcId as RpcId, result }
+  return new Response(JSON.stringify(envelope), {
     status: 200,
     headers: {
       'content-type': 'application/json; charset=utf-8',
@@ -712,7 +767,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
   const callHubRpc = async (
     request: ClientRequestEnvelope,
     hostId: string,
-    args: Record<string, unknown>,
+    args: object,
     signal: AbortSignal | null | undefined,
     connectionId?: string,
   ): Promise<Response> => {
@@ -777,13 +832,13 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     const entry = eventMap.get(eventId)
     if (entry === undefined) return originalFetch(input, init)
     eventMap.delete(eventId)
-    if (entry.remoteClientId === '') {
+    if (entry.remoteClientId === null || entry.remoteClientId.length === 0) {
       return jsonServerResponse(request.rpcId, failureResult('events/unavailable', 'events connection is not ready'))
     }
-    const rewritten = {
+    const rewritten: RemoteEventResult = {
       clientId: entry.remoteClientId,
       eventId: entry.remoteEventId,
-      outcome: args.outcome,
+      outcome: args.outcome as RemoteEventResult['outcome'],
     }
     return callHubRpc(request, entry.hostId, rewritten, init?.signal, entry.connectionId)
   }
@@ -807,7 +862,8 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         if (!isRecord(envelope) || envelope.type !== 'server-response' || envelope.rpcId !== request.rpcId) return false
         const result = envelope.result
         if (!isRecord(result) || result.ok !== true) return false
-        return isRecord(result.value) && result.value.local === true
+        if (!isRecord(result.value)) return false
+        return (result.value as Partial<OfficePreviewAvailability>).local === true
       } catch {
         return false
       }
@@ -850,7 +906,8 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           const response = await originalFetch(hubUrl('/transport/rpc'), rpcInit)
           if (!response.ok) return false
           const data: unknown = await response.json()
-          return isRecord(data) && data.ok === true && isRecord(data.value) && data.value.local === true
+          if (!isRecord(data) || data.ok !== true || !isRecord(data.value)) return false
+          return (data.value as Partial<OfficePreviewAvailability>).local === true
         } catch {
           return false
         }
@@ -867,7 +924,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     args: Record<string, unknown>,
   ): Promise<Response> => {
     const wrapped = isRecord(args.decision)
-    const decision = wrapped ? args.decision as Record<string, unknown> : args
+    const decision = (wrapped ? args.decision : args) as Partial<SessionAutoResumeDecision> & Record<string, unknown>
     const fields = ['resume', 'dismiss', 'acknowledge'] as const
     const local: Record<string, unknown[]> = {}
     const byHost = new Map<string, Record<string, unknown[]>>()
@@ -911,7 +968,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       const built = buildDecision(source)
       return wrapped ? { ...args, decision: built } : built
     }
-    type DecideResult = { ok: true } | { ok: false; error: { code: string; message: string; details: Record<string, unknown> } }
+    type DecideResult = { ok: true } | { ok: false; error: ConnectionRpcFailure }
     const readResult = (data: unknown): DecideResult => {
       if (!isRecord(data) || !isRecord(data.result)) {
         return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', 'invalid response') }
@@ -963,7 +1020,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     const results = await Promise.all(tasks)
     const failure = results.find((result): result is Extract<DecideResult, { ok: false }> => !result.ok)
     if (failure !== undefined) return jsonServerResponse(request.rpcId, { ok: false, error: failure.error })
-    return jsonServerResponse(request.rpcId, { ok: true })
+    return jsonServerResponse(request.rpcId, { ok: true, value: undefined })
   }
 
   const fetch = async (input: any, init?: RequestInit): Promise<Response> => {
@@ -977,7 +1034,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     const request = parseClientRequest(init)
     if (request === null) return originalFetch(input, init)
     if (request.method === 'session/list') return handleSessionList(input, init, request)
-    if (endpoint === '$events/result' && request.method === '$events/result') return handleEventsResult(input, init, request)
+    if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT && request.method === REMOTE_EVENT_RESULT_ENDPOINT) return handleEventsResult(input, init, request)
     if (request.method === 'officePreview/availability') return handleOfficePreviewAvailability(input, init, request)
     const args = isRecord(request.payload) && isRecord(request.payload.args) ? request.payload.args : null
     if (args === null) return originalFetch(input, init)
@@ -1018,7 +1075,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     } catch {
       return originalFetch(input, init)
     }
-    if (!url.pathname.endsWith('/api/session/uploadFileBinary')) return originalFetch(input, init)
+    if (!url.pathname.endsWith(FILE_UPLOAD_PATH)) return originalFetch(input, init)
     const sessionId = url.searchParams.get('sessionId')
     if (sessionId === null || sessionId === '') return originalFetch(input, init)
     const parsed = parseVirtualSessionId(sessionId)
@@ -1096,7 +1153,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     const remoteEventHosts = new Map<string, RemoteEventHost>()
     let eventsStreamId: string | null = null
     let localEventsReady = false
-    let pendingEventFrames: unknown[] = []
+    let pendingEventFrames: RemoteStreamServerMessage[] = []
     let eventsRefreshTimer: ReturnType<typeof setInterval> | null = null
     let eventsRefreshPending: number | null = null
     let eventsGeneration = 0
@@ -1152,10 +1209,10 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         // Logging must never break the transport.
       }
     }
-    const emitEventValue = (value: unknown): void => {
+    const emitEventValue = (value: RemoteEventDownlinkFrame): void => {
       const streamId = eventsStreamId
       if (streamId === null || socketClosed) return
-      const frame = { type: 'item', streamId, value }
+      const frame: RemoteStreamServerMessage = { type: 'item', streamId, value }
       if (localEventsReady) emitMessage(frame)
       else if (pendingEventFrames.length < MAX_REMOTE_EVENT_PENDING) pendingEventFrames.push(frame)
     }
@@ -1186,7 +1243,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         cancelled.push(eventId)
       }
       if (options.notify !== false) {
-        for (const eventId of cancelled) emitEventValue({ type: 'cancel', eventId })
+        for (const eventId of cancelled) emitEventValue({ type: 'cancel', eventId: eventId as RemoteEventId })
       }
       if (reason !== '') warnRemoteEvents(reason)
       const host = remoteEventHosts.get(entry.hostId)
@@ -1221,9 +1278,13 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         connectRemoteEventHost(host)
       }, delay)
     }
-    const emitRemoteSessionEvent = (entry: RemoteEventConnection, event: string, args: unknown[]): void => {
+    const emitRemoteSessionEvent = (
+      entry: RemoteEventConnection,
+      event: RemoteEventEmitFrame['event'],
+      args: RemoteEventEmitFrame['args'],
+    ): void => {
       if (!event.startsWith('api-session/')) return
-      let nextArgs: unknown[]
+      let nextArgs: readonly unknown[]
       if (event === 'api-session/added') {
         const summary = args[0]
         if (!isRecord(summary) || typeof summary.sessionId !== 'string' || summary.sessionId === '') return
@@ -1237,10 +1298,11 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     const processRemoteEventValue = (entry: RemoteEventConnection, value: unknown): void => {
       if (entry.closed || socketClosed) return
       if (!isRecord(value) || typeof value.type !== 'string') return
-      if (value.type === 'ready') {
+      const frame = value as RemoteEventDownlinkFrame
+      if (frame.type === 'ready') {
         if (entry.remoteClientId !== null) return
-        if (typeof value.clientId !== 'string' || value.clientId === '') return
-        entry.remoteClientId = value.clientId
+        if (typeof frame.clientId !== 'string' || frame.clientId === '') return
+        entry.remoteClientId = frame.clientId
         const host = remoteEventHosts.get(entry.hostId)
         if (host !== undefined && host.entry === entry) host.retryDelayMs = eventsRetryMs
         const queued = entry.pending
@@ -1249,43 +1311,43 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         return
       }
       if (entry.remoteClientId === null) {
-        if (entry.pending.length < MAX_REMOTE_EVENT_PENDING) entry.pending.push(value)
+        if (entry.pending.length < MAX_REMOTE_EVENT_PENDING) entry.pending.push(frame)
         return
       }
-      if (value.type === 'emit') {
-        if (typeof value.event !== 'string' || !Array.isArray(value.args)) return
-        emitRemoteSessionEvent(entry, value.event, value.args)
+      if (frame.type === 'emit') {
+        if (typeof frame.event !== 'string' || !Array.isArray(frame.args)) return
+        emitRemoteSessionEvent(entry, frame.event, frame.args)
         return
       }
-      if (value.type === 'waterfall') {
-        if (value.event !== 'approval/request' && value.event !== 'user-questions/request') return
-        if (typeof value.eventId !== 'string' || value.eventId === '') return
-        if (typeof value.agentId !== 'string' || value.agentId === '') return
-        const eventId = syntheticEventId(entry.hostId, value.eventId)
-        const agentId = toVirtualId(entry.hostId, value.agentId)
+      if (frame.type === 'waterfall') {
+        if (frame.event !== 'approval/request' && frame.event !== 'user-questions/request') return
+        if (typeof frame.eventId !== 'string' || frame.eventId === '') return
+        if (typeof frame.agentId !== 'string' || frame.agentId === '') return
+        const eventId = syntheticEventId(entry.hostId, frame.eventId)
+        const agentId = toVirtualId(entry.hostId, frame.agentId)
         if (agentId === '') return
         eventMap.set(eventId, {
           hostId: entry.hostId,
           connectionId: entry.connectionId,
           remoteClientId: entry.remoteClientId,
-          remoteEventId: value.eventId,
+          remoteEventId: frame.eventId,
         })
         emitEventValue({
           type: 'waterfall',
-          event: value.event,
-          eventId,
-          agentId,
-          request: virtualizeStructured(value.request, entry.hostId),
+          event: frame.event,
+          eventId: eventId as RemoteEventId,
+          agentId: agentId as RemoteEventAgentId,
+          request: virtualizeStructured(frame.request, entry.hostId) as Readonly<Record<string, unknown>>,
         })
         return
       }
-      if (value.type === 'cancel') {
-        if (typeof value.eventId !== 'string' || value.eventId === '') return
-        const eventId = syntheticEventId(entry.hostId, value.eventId)
+      if (frame.type === 'cancel') {
+        if (typeof frame.eventId !== 'string' || frame.eventId === '') return
+        const eventId = syntheticEventId(entry.hostId, frame.eventId)
         const mapped = eventMap.get(eventId)
         if (mapped === undefined || mapped.connectionId !== entry.connectionId) return
         eventMap.delete(eventId)
-        emitEventValue({ type: 'cancel', eventId })
+        emitEventValue({ type: 'cancel', eventId: eventId as RemoteEventId })
       }
     }
 
@@ -1312,7 +1374,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           response = await originalFetch(hubUrl('/transport/stream'), {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
-            body: JSON.stringify({ hostId, endpoint: '$events', args: {}, connectionId }),
+            body: JSON.stringify({ hostId, endpoint: REMOTE_EVENT_STREAM_ENDPOINT, ...REMOTE_EVENT_STREAM_PAYLOAD, connectionId }),
             signal: controller.signal,
           })
         } catch (error) {
@@ -1663,24 +1725,29 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     const workspaceSourceFromBaseline = (value: unknown): WorkspaceSourceState => {
       const source = emptyWorkspaceSource()
       if (!isRecord(value)) return source
-      if (Array.isArray(value.items)) {
-        for (const item of value.items) {
-          if (!isRecord(item) || typeof item.workspaceId !== 'string') continue
-          source.items.set(item.workspaceId, item)
-          if (!source.itemOrder.includes(item.workspaceId)) source.itemOrder.push(item.workspaceId)
+      const baseline = value as Partial<WorkspaceBaseline>
+      if (Array.isArray(baseline.items)) {
+        for (const item of baseline.items) {
+          if (!isRecord(item)) continue
+          const workspace = item as unknown as WorkspaceView
+          if (typeof workspace.workspaceId !== 'string') continue
+          source.items.set(workspace.workspaceId, workspace)
+          if (!source.itemOrder.includes(workspace.workspaceId)) source.itemOrder.push(workspace.workspaceId)
         }
       }
-      if (Array.isArray(value.environments)) {
-        for (const environment of value.environments) {
-          if (!isRecord(environment) || typeof environment.environmentId !== 'string') continue
-          source.environments.set(environment.environmentId, environment)
+      if (Array.isArray(baseline.environments)) {
+        for (const environment of baseline.environments) {
+          if (!isRecord(environment)) continue
+          const view = environment as unknown as EnvironmentView
+          if (typeof view.environmentId !== 'string') continue
+          source.environments.set(view.environmentId, view)
         }
       }
-      if (Array.isArray(value.archivedSessionIds)) {
-        source.archived = value.archivedSessionIds.filter((id): id is string => typeof id === 'string')
+      if (Array.isArray(baseline.archivedSessionIds)) {
+        source.archived = baseline.archivedSessionIds.filter(id => typeof id === 'string')
       }
-      if (Array.isArray(value.pinnedSessionIds)) {
-        source.pinned = value.pinnedSessionIds.filter((id): id is string => typeof id === 'string')
+      if (Array.isArray(baseline.pinnedSessionIds)) {
+        source.pinned = baseline.pinnedSessionIds.filter(id => typeof id === 'string')
       }
       return source
     }
@@ -1757,11 +1824,11 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       }
       return pinned
     }
-    const composedAutoResumeView = (stream: ComposedStreamState): Record<string, unknown> => {
+    const composedAutoResumeView = (stream: ComposedStreamState): SessionAutoResumeView => {
       const local = stream.localAutoResume
       const remote = [...stream.hostAutoResume.values()]
-      const items: unknown[] = []
-      const earlierRuns: unknown[] = []
+      const items: SessionAutoResumeView['items'] = []
+      const earlierRuns: SessionAutoResumeView['earlierRuns'] = []
       if (local !== null) {
         if (Array.isArray(local.items)) items.push(...local.items)
         if (Array.isArray(local.earlierRuns)) earlierRuns.push(...local.earlierRuns)
@@ -1770,7 +1837,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         if (Array.isArray(view.items)) items.push(...view.items)
         if (Array.isArray(view.earlierRuns)) earlierRuns.push(...view.earlierRuns)
       }
-      const meta = local ?? remote[0] ?? {}
+      const meta = local ?? remote[0] ?? null
       earlierRuns.sort((left, right) => {
         const l = isRecord(left) && typeof left.startedAt === 'number' && Number.isFinite(left.startedAt)
           ? left.startedAt
@@ -1780,9 +1847,9 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           : Number.POSITIVE_INFINITY
         return l - r
       })
-      return { ...meta, items, earlierRuns }
+      return { ...(meta ?? {}), items, earlierRuns } as SessionAutoResumeView
     }
-    const applyWorkspaceIncrement = (source: WorkspaceSourceState, frame: Record<string, any>): void => {
+    const applyWorkspaceIncrement = (source: WorkspaceSourceState, frame: WorkspaceFollowFrame): void => {
       if (frame.type === 'replace') {
         copyWorkspaceSource(source, workspaceSourceFromBaseline(frame.value))
         return
@@ -1800,17 +1867,18 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         return
       }
       if (frame.type === 'order' && Array.isArray(frame.workspaceIds)) {
-        const order = frame.workspaceIds.filter((id: unknown): id is string => typeof id === 'string')
+        const ids = frame.workspaceIds.filter(id => typeof id === 'string')
+        const order: string[] = [...ids]
         for (const id of source.items.keys()) if (!order.includes(id)) order.push(id)
         source.itemOrder = order
         return
       }
       if (frame.type === 'archived' && Array.isArray(frame.archivedSessionIds)) {
-        source.archived = frame.archivedSessionIds.filter((id: unknown): id is string => typeof id === 'string')
+        source.archived = frame.archivedSessionIds.filter(id => typeof id === 'string')
         return
       }
       if (frame.type === 'pinned' && Array.isArray(frame.pinnedSessionIds)) {
-        source.pinned = frame.pinnedSessionIds.filter((id: unknown): id is string => typeof id === 'string')
+        source.pinned = frame.pinnedSessionIds.filter(id => typeof id === 'string')
         return
       }
       if (frame.type === 'environment' && isRecord(frame.environment) && typeof frame.environment.environmentId === 'string') {
@@ -1997,7 +2065,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       converted: Record<string, any>,
     ): unknown => {
       const source = ensureHostWorkspaceSource(stream, hostId)
-      applyWorkspaceIncrement(source, converted)
+      applyWorkspaceIncrement(source, converted as unknown as WorkspaceFollowFrame)
       if (converted.type === 'replace') {
         const value = isRecord(converted.value) ? converted.value : {}
         replaceOwnerHostWorkspacePaths(
@@ -2037,7 +2105,9 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     }
 
     const buildSearchArgs = (args: Record<string, unknown>, hostId: string): Record<string, unknown> => {
-      const request = isRecord(args.request) ? args.request : null
+      const request = isRecord(args.request)
+        ? args.request as SessionSearchStreamRequest & Record<string, unknown>
+        : null
       if (request === null || !Array.isArray(request.seen)) return args
       const seen: string[] = []
       for (const id of request.seen) {
@@ -2054,8 +2124,8 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         hasMore: value.hasMore === true,
         available: value.available === true,
         complete: value.complete !== false,
+        ...(value.progress !== undefined ? { progress: value.progress } : {}),
       }
-      if (value.progress !== undefined) info.progress = value.progress
       return info
     }
     const maybeFinishSearch = (stream: ComposedStreamState): void => {
@@ -2089,8 +2159,9 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       const hostId = host.hostId
       if (stream.endpoint === 'session/control') {
         if (!isRecord(value)) return
-        if (value.type === 'baseline') {
-          const converted = convertControlBaseline(value, hostId)
+        const frame = value as SessionControlFrame
+        if (frame.type === 'baseline') {
+          const converted = convertControlBaseline(frame, hostId)
           if (converted === null) return
           stream.hostControlBaselines.set(hostId, converted)
           host.baselineSettled = true
@@ -2099,16 +2170,17 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           else if (isRecord(converted.projections)) emitControlBaselineProjections(stream, converted.projections)
           return
         }
-        if (value.type === 'projection') {
-          const converted = convertControlProjection(value, hostId)
+        if (frame.type === 'projection') {
+          const converted = convertControlProjection(frame, hostId)
           if (converted !== null) queueComposedValue(stream, converted)
         }
         return
       }
       if (stream.endpoint === 'sessionStatus/follow') {
         if (!isRecord(value)) return
-        if (value.type === 'baseline') {
-          const items = convertStatusBaseline(value, hostId)
+        const frame = value as SessionReadFrame
+        if (frame.type === 'baseline') {
+          const items = convertStatusBaseline(frame, hostId)
           if (items === null) return
           stream.hostStatusItems.set(hostId, items)
           host.baselineSettled = true
@@ -2119,16 +2191,17 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           }
           return
         }
-        if (value.type === 'changed') {
-          const converted = convertStatusChanged(value, hostId)
+        if (frame.type === 'changed') {
+          const converted = convertStatusChanged(frame, hostId)
           if (converted !== null) queueComposedValue(stream, converted)
         }
         return
       }
       if (stream.endpoint === 'workspace/follow') {
         if (!isRecord(value)) return
-        if (value.type === 'baseline') {
-          const converted = convertWorkspaceBaseline(value, hostId)
+        const frame = value as WorkspaceFollowFrame
+        if (frame.type === 'baseline') {
+          const converted = convertWorkspaceBaseline(frame, hostId)
           if (converted === null) return
           const source = workspaceSourceFromBaseline(converted)
           stream.hostWorkspace.set(hostId, source)
@@ -2145,20 +2218,22 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           else emitWorkspaceReplace(stream)
           return
         }
-        const converted = virtualizeStructured(value, hostId)
+        const converted = virtualizeStructured(frame, hostId)
         if (!isRecord(converted)) return
-        const frame = remoteWorkspaceIncrementFrame(stream, hostId, converted)
-        queueComposedValue(stream, frame)
+        const increment = remoteWorkspaceIncrementFrame(stream, hostId, converted)
+        queueComposedValue(stream, increment)
         return
       }
       if (stream.endpoint === 'officePreview/events') {
         if (!isRecord(value)) return
-        emitComposedItem(stream, virtualizeStructured(value, hostId))
+        const frame = value as OfficeDocumentEvent
+        emitComposedItem(stream, virtualizeStructured(frame, hostId))
         return
       }
       if (stream.endpoint === 'sessionAutoResume/watch') {
         if (!isRecord(value)) return
-        stream.hostAutoResume.set(hostId, virtualizeStructured(value, hostId) as Record<string, unknown>)
+        const view = value as SessionAutoResumeView
+        stream.hostAutoResume.set(hostId, virtualizeStructured(view, hostId) as SessionAutoResumeView)
         host.baselineSettled = true
         host.retryDelayMs = eventsRetryMs
         if (!stream.baselineFlushed) maybeFlushComposedBaseline(stream)
@@ -2166,16 +2241,17 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         return
       }
       if (!isRecord(value)) return
+      const frame = value as SessionSearchFrame
       if (stream.remoteSearchDone.has(hostId)) return
-      if (value.type === 'matches') {
-        const items = Array.isArray(value.items)
-          ? value.items.map(item => virtualizeStructured(item, hostId))
+      if (frame.type === 'matches') {
+        const items = Array.isArray(frame.items)
+          ? frame.items.map(item => virtualizeStructured(item, hostId))
           : []
         emitComposedItem(stream, { type: 'matches', items })
         return
       }
-      if (value.type === 'done') {
-        stream.remoteSearchDone.set(hostId, searchDoneInfo(value))
+      if (frame.type === 'done') {
+        stream.remoteSearchDone.set(hostId, searchDoneInfo(frame))
         maybeFinishSearch(stream)
       }
     }
@@ -2185,13 +2261,17 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       if (stream.endpoint === 'session/searchStream' && (stream.searchDoneEmitted || stream.localSearchDone !== null)) return
       if (stream.endpoint === 'session/control') {
         if (!isRecord(value)) return
-        if (value.type === 'baseline') {
+        const frame = value as SessionControlFrame
+        if (frame.type === 'baseline') {
+          const controlValue: Record<string, unknown> = isRecord(frame.value)
+            ? frame.value as unknown as Record<string, unknown>
+            : {}
           if (stream.baselineFlushed) {
-            const projections = isRecord(value.value) && isRecord(value.value.projections) ? value.value.projections : {}
+            const projections = isRecord(controlValue.projections) ? controlValue.projections : {}
             emitControlBaselineProjections(stream, projections)
             return
           }
-          const baselineValue = isRecord(value.value) ? value.value : {}
+          const baselineValue = controlValue
           const projections = isRecord(baselineValue.projections) ? baselineValue.projections : {}
           const extra: Record<string, unknown> = {}
           for (const [key, entry] of Object.entries(baselineValue)) {
@@ -2203,13 +2283,14 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           maybeFlushComposedBaseline(stream)
           return
         }
-        queueComposedValue(stream, value)
+        queueComposedValue(stream, frame)
         return
       }
       if (stream.endpoint === 'sessionStatus/follow') {
         if (!isRecord(value)) return
-        if (value.type === 'baseline') {
-          const items = Array.isArray(value.items) ? value.items : []
+        const frame = value as SessionReadFrame
+        if (frame.type === 'baseline') {
+          const items = Array.isArray(frame.items) ? frame.items : []
           if (stream.baselineFlushed) {
             for (const item of items) emitComposedItem(stream, { type: 'changed', state: item })
             return
@@ -2219,13 +2300,14 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           maybeFlushComposedBaseline(stream)
           return
         }
-        queueComposedValue(stream, value)
+        queueComposedValue(stream, frame)
         return
       }
       if (stream.endpoint === 'workspace/follow') {
         if (!isRecord(value)) return
-        if (value.type === 'baseline') {
-          const source = workspaceSourceFromBaseline(isRecord(value.value) ? value.value : {})
+        const frame = value as WorkspaceFollowFrame
+        if (frame.type === 'baseline') {
+          const source = workspaceSourceFromBaseline(frame.value)
           stream.localWorkspace = source
           setLocalWorkspacePathsFromSource(stream, source)
           if (!stream.workspaceSourceOrder.includes('local')) stream.workspaceSourceOrder.unshift('local')
@@ -2238,19 +2320,21 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           return
         }
         if (stream.localWorkspace !== null) {
-          applyWorkspaceIncrement(stream.localWorkspace, value)
+          applyWorkspaceIncrement(stream.localWorkspace, frame)
           setLocalWorkspacePathsFromSource(stream, stream.localWorkspace)
         }
-        queueComposedValue(stream, value)
+        queueComposedValue(stream, frame)
         return
       }
       if (stream.endpoint === 'officePreview/events') {
-        emitComposedItem(stream, value)
+        const frame = value as OfficeDocumentEvent
+        emitComposedItem(stream, frame)
         return
       }
       if (stream.endpoint === 'sessionAutoResume/watch') {
         if (!isRecord(value)) return
-        stream.localAutoResume = value
+        const view = value as SessionAutoResumeView
+        stream.localAutoResume = view
         if (!stream.baselineFlushed) {
           stream.localBaselineSettled = true
           maybeFlushComposedBaseline(stream)
@@ -2260,12 +2344,13 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         return
       }
       if (!isRecord(value)) return
-      if (value.type === 'matches') {
-        emitComposedItem(stream, value)
+      const frame = value as SessionSearchFrame
+      if (frame.type === 'matches') {
+        emitComposedItem(stream, frame)
         return
       }
-      if (value.type === 'done') {
-        stream.localSearchDone = searchDoneInfo(value)
+      if (frame.type === 'done') {
+        stream.localSearchDone = searchDoneInfo(frame)
         maybeFinishSearch(stream)
       }
     }
@@ -2635,7 +2720,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     const queueRemoteUplink = (
       streamId: string,
       target: { hostId: string; connectionId: string; active: () => boolean },
-      message: Record<string, any>,
+      message: Extract<RemoteStreamClientMessage, { type: 'item' | 'end' }>,
     ): void => {
       const path = message.type === 'end' ? '/transport/stream/end' : '/transport/stream/item'
       const body = message.type === 'end'
@@ -2666,9 +2751,9 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         real.send(data)
         return
       }
-      let message: unknown
+      let message: RemoteStreamClientMessage
       try {
-        message = JSON.parse(data)
+        message = JSON.parse(data) as RemoteStreamClientMessage
       } catch {
         real.send(data)
         return
@@ -2711,7 +2796,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         real.send(data)
         return
       }
-      if (message.type === 'open' && message.endpoint === '$events') {
+      if (message.type === 'open' && message.endpoint === REMOTE_EVENT_STREAM_ENDPOINT) {
         const streamId = message.streamId
         const payload = message.payload
         if (typeof streamId !== 'string' || streamId === '' || !isRecord(payload) || !isRecord(payload.args)) {
@@ -2833,11 +2918,12 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       let handled = false
       if (typeof data === 'string' && composedStreams.size > 0) {
         try {
-          const frame = JSON.parse(data)
-          if (isRecord(frame) && typeof frame.streamId === 'string') {
+          const parsed: unknown = JSON.parse(data)
+          if (isRecord(parsed) && typeof parsed.streamId === 'string') {
+            const frame = parsed as RemoteStreamServerMessage
             const stream = composedStreams.get(frame.streamId)
             if (stream !== undefined) {
-              handleComposedLocalFrame(stream, frame, data)
+              handleComposedLocalFrame(stream, parsed, data)
               handled = true
             }
           }
@@ -2848,9 +2934,10 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       let localReady = false
       if (typeof data === 'string' && eventsStreamId !== null) {
         try {
-          const frame = JSON.parse(data)
-          if (isRecord(frame) && frame.type === 'item' && frame.streamId === eventsStreamId
-            && isRecord(frame.value) && frame.value.type === 'ready') {
+          const parsed: unknown = JSON.parse(data)
+          const frame = parsed as RemoteStreamServerMessage
+          if (isRecord(parsed) && frame.type === 'item' && frame.streamId === eventsStreamId
+            && isRecord(frame.value) && frame.value.type === REMOTE_EVENT_STREAM_READY.type) {
             localReady = true
           }
         } catch {
@@ -2924,7 +3011,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     } catch {
       parsed = null
     }
-    const isMux = parsed !== null && (parsed.pathname === '/api/remote.mux' || parsed.pathname.endsWith('/api/remote.mux'))
+    const isMux = parsed !== null && (parsed.pathname === REMOTE_STREAM_MUX_PATH || parsed.pathname.endsWith(REMOTE_STREAM_MUX_PATH))
     if (!isMux || typeof WebSocketImpl !== 'function') return new WebSocketImpl(url)
     return createMuxSocket(url)
   }

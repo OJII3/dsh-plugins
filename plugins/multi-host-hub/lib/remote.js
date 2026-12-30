@@ -7,6 +7,7 @@ import { openWebSocket } from "./ws.js";
 * HTTP API: token exchange through `/connect`, unary `/api` calls for Session
 * lists, and the `/api/remote.mux` WebSocket stream for reading records.
 */
+const REMOTE_STREAM_MUX_PATH = "/api/remote.mux";
 /** Failure carrying a stable code the Client localizes, plus technical detail. */
 var HostError = class extends Error {
 	code;
@@ -121,7 +122,7 @@ function joinUrl(base, path) {
 	return `${base}/${path}`;
 }
 function muxUrl(base) {
-	const url = new URL(joinUrl(base, "api/remote.mux"));
+	const url = new URL(joinUrl(base, REMOTE_STREAM_MUX_PATH.replace(/^\/+/, "")));
 	url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 	return url.toString();
 }
@@ -274,7 +275,7 @@ async function rpcCall(base, auth, cookie, endpoint, args, signal, fetchImpl = f
 		throw new HostError("protocol", `response was not JSON: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	if (envelope === null || typeof envelope !== "object" || !("type" in envelope) || envelope.type !== "server-response" || !("rpcId" in envelope) || envelope.rpcId !== rpcId) throw new HostError("protocol", "unexpected response envelope");
-	const result = "result" in envelope ? envelope.result : void 0;
+	const result = envelope.result;
 	if (result === null || typeof result !== "object" || !("ok" in result) || typeof result.ok !== "boolean") throw new HostError("protocol", "missing result");
 	if (!result.ok) {
 		const error = "error" in result && isRecord(result.error) ? result.error : {};
@@ -359,13 +360,14 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 	});
 	socket.on("message", (text) => {
 		if (typeof text !== "string") return;
-		let frame;
+		let parsed;
 		try {
-			frame = JSON.parse(text);
+			parsed = JSON.parse(text);
 		} catch {
 			return;
 		}
-		if (frame === null || typeof frame !== "object" || frame.streamId !== streamId) return;
+		if (!isRecord(parsed) || parsed.streamId !== streamId) return;
+		const frame = parsed;
 		if (frame.type === "item") emit("item", frame.value);
 		else if (frame.type === "error") {
 			const error = isRecord(frame.error) ? frame.error : {};
@@ -384,12 +386,13 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 		else signal.addEventListener("abort", onAbort, { once: true });
 	}
 	try {
-		socket.sendText(JSON.stringify({
+		const openMessage = {
 			type: "open",
 			streamId,
 			endpoint,
 			payload: { args }
-		}));
+		};
+		socket.sendText(JSON.stringify(openMessage));
 	} catch (error) {
 		socket.close();
 		throw toHostError(error);
@@ -406,22 +409,24 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 		},
 		cancel() {
 			removeAbort();
+			const cancelMessage = {
+				type: "cancel",
+				streamId
+			};
 			try {
-				socket.sendText(JSON.stringify({
-					type: "cancel",
-					streamId
-				}));
+				socket.sendText(JSON.stringify(cancelMessage));
 			} catch {}
 			socket.close();
 		},
 		sendItem(value) {
 			if (socket.closed) throw new HostError("not-connected", "stream socket is closed");
 			try {
-				socket.sendText(JSON.stringify({
+				const itemMessage = {
 					type: "item",
 					streamId,
 					value
-				}));
+				};
+				socket.sendText(JSON.stringify(itemMessage));
 			} catch (error) {
 				throw toHostError(error);
 			}
@@ -429,10 +434,11 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 		sendEnd() {
 			if (socket.closed) throw new HostError("not-connected", "stream socket is closed");
 			try {
-				socket.sendText(JSON.stringify({
+				const endMessage = {
 					type: "end",
 					streamId
-				}));
+				};
+				socket.sendText(JSON.stringify(endMessage));
 			} catch (error) {
 				throw toHostError(error);
 			}

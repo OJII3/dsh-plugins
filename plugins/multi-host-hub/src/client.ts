@@ -5,6 +5,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type { SessionFollowFrame, SessionSummary, SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/types'
 import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from './virtual-session.js'
 
 const h = React.createElement as (...args: any[]) => any
@@ -1405,17 +1408,13 @@ interface AggregateHost {
   [key: string]: any
 }
 
-interface Session {
+interface Session extends Pick<SessionSummary, 'sessionId' | 'updatedAt' | 'running' | 'blank'> {
   hostId: string
-  sessionId: string
   title?: string | null
   cwd?: string | null
-  updatedAt?: number
-  running?: boolean
+  origin?: SessionSummary['origin'] | null
   unread?: boolean
   failed?: boolean
-  origin?: string | null
-  blank?: boolean
   hostName?: string
   hostUrl?: string
   [key: string]: any
@@ -1585,7 +1584,7 @@ function compactTime(value: unknown): string {
   }
 }
 
-function mapValue(map: any, key: string): any {
+function mapValue<T>(map: any, key: string): T | undefined {
   if (map === null || map === undefined) return undefined
   if (typeof map.get === 'function') return map.get(key)
   if (typeof map === 'object') return map[key]
@@ -2447,7 +2446,7 @@ function LocalWorkspaceRow(props: any) {
 function LocalSessionRow(props: any) {
   const t: Translate = props.t
   const session = props.session
-  const status = props.status
+  const status: SessionStatus | undefined | null = props.status
   const running = status !== undefined && status !== null && typeof status.running === 'boolean' ? status.running : session.running === true
   const pending = status !== undefined && status !== null && status.pendingInteraction !== undefined && status.pendingInteraction !== null
   const unread = status !== undefined && status !== null && status.completionUnread === true
@@ -2555,6 +2554,8 @@ const EMPTY_TRANSCRIPT: TranscriptState = {
   hasMore: false,
 }
 
+type RemoteSessionFollowFrame = SessionFollowFrame | { type: 'error'; error: { code?: string; detail?: string } }
+
 function contentText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
@@ -2576,8 +2577,10 @@ function contentReasoning(content: unknown): string {
   return parts.join('\n')
 }
 
-function buildTranscriptEntry(event: Record<string, any>, seq: number): TranscriptEntry | null {
-  const data = isObject(event.data) ? event.data : {}
+function buildTranscriptEntry(event: SessionWireEvent, seq: number): TranscriptEntry | null {
+  const data: Record<string, any> = isObject(event.data as unknown)
+    ? event.data as unknown as Record<string, any>
+    : {}
   if (event.type === 'user/message') {
     const source = isObject(data.source) ? data.source : null
     if (source === null || source.kind !== 'user') return null
@@ -2617,11 +2620,13 @@ function buildTranscriptEntry(event: Record<string, any>, seq: number): Transcri
   return null
 }
 
-export function applyTranscriptEvent(state: TranscriptState, event: Record<string, any>): TranscriptState {
+export function applyTranscriptEvent(state: TranscriptState, event: SessionWireEvent): TranscriptState {
   const seq = typeof event.seq === 'number' && Number.isFinite(event.seq) ? event.seq : 0
   let next: TranscriptState = state
   if (event.type === 'tool/call') {
-    const data = isObject(event.data) ? event.data : {}
+    const data: Record<string, any> = isObject(event.data as unknown)
+      ? event.data as unknown as Record<string, any>
+      : {}
     const callId = typeof data.callId === 'string' ? data.callId : ''
     const name = typeof data.name === 'string' ? data.name : ''
     if (callId !== '' && name !== '') {
@@ -2641,12 +2646,12 @@ export function applyTranscriptEvent(state: TranscriptState, event: Record<strin
   return next
 }
 
-function recordEvent(record: unknown): Record<string, any> | null {
+function recordEvent(record: unknown): SessionWireEvent | null {
   if (!isObject(record) || record.type !== 'event' || !isObject(record.event)) return null
-  return record.event
+  return record.event as SessionWireEvent
 }
 
-export function applyTranscriptFrame(state: TranscriptState, frame: Record<string, any>): TranscriptState {
+export function applyTranscriptFrame(state: TranscriptState, frame: SessionFollowFrame): TranscriptState {
   if (frame.type === 'snapshot') {
     let next: TranscriptState = {
       entries: [],
@@ -2654,7 +2659,7 @@ export function applyTranscriptFrame(state: TranscriptState, frame: Record<strin
       liveText: '',
       hasMore: frame.hasMore === true,
     }
-    const events: Record<string, any>[] = []
+    const events: SessionWireEvent[] = []
     if (Array.isArray(frame.records)) {
       for (const record of frame.records) {
         const event = recordEvent(record)
@@ -2678,7 +2683,9 @@ export function applyTranscriptFrame(state: TranscriptState, frame: Record<strin
     const inner = frame.frame
     if (inner.type === 'start') return { ...state, liveText: '' }
     if (inner.type === 'chunk') {
-      const chunk = isObject(inner.chunk) ? inner.chunk : null
+      const chunk: Record<string, any> | null = isObject(inner.chunk as unknown)
+        ? inner.chunk as unknown as Record<string, any>
+        : null
       if (chunk !== null && chunk.type === 'text-delta' && typeof chunk.text === 'string') {
         return { ...state, liveText: state.liveText + chunk.text }
       }
@@ -2709,7 +2716,7 @@ function markReadAttemptKey(hostId: string, sessionId: string, fetchedAt: number
   return `${hostId}:${sessionId}:${fetchedAt === null ? 'null' : String(fetchedAt)}`
 }
 
-function snapshotRunning(frame: Record<string, any>): boolean | null {
+function snapshotRunning(frame: Extract<SessionFollowFrame, { type: 'snapshot' }>): boolean | null {
   const assistantStream = isObject(frame.assistantStream) ? frame.assistantStream : null
   if (assistantStream !== null && isObject(assistantStream.activeAttempt)) return true
   let lastType: 'turn/start' | 'turn/end' | null = null
@@ -2823,11 +2830,13 @@ function RemoteSessionPanel(props: { t: Translate; closePanel: () => void; hubSt
     const controller = new AbortController()
     let active = true
     let failed = false
-    const handleFrame = (frame: any): void => {
+    const handleFrame = (frame: RemoteSessionFollowFrame): void => {
       if (!isObject(frame)) return
       if (frame.type === 'error') {
         failed = true
-        const error = isObject(frame.error) ? frame.error : {}
+        const error: Record<string, unknown> = isObject(frame.error)
+          ? frame.error as unknown as Record<string, unknown>
+          : {}
         setStreamError({
           code: typeof error.code === 'string' ? error.code : 'remote-error',
           detail: typeof error.detail === 'string' ? error.detail : '',
@@ -3121,7 +3130,7 @@ function WorkspaceSidebar(props: any) {
     : undefined
   const sessionsSnapshot = useSessions((state: any) => state)
   const workspacesSnapshot = useWorkspaces((state: any) => state)
-  const statuses = useSessionStatus((state: any) => state)
+  const statuses = useSessionStatus((state: SessionStatusSnapshot) => state)
   const activePanelId = usePanelInfo((info: any) => (info !== null && info !== undefined && info.activePanelId !== undefined ? info.activePanelId : null))
   const panelActive = activePanelId !== null
   const remotePanelActive = activePanelId === REMOTE_PANEL_ID
@@ -3233,8 +3242,8 @@ function WorkspaceSidebar(props: any) {
       ? workspacesSnapshot.archivedSessionIds.filter((id: any) => typeof id === 'string')
       : [],
   )
-  const workspaceItems: any[] = isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.items)
-    ? workspacesSnapshot.items.filter((item: any) => isObject(item) && typeof item.workspaceId === 'string')
+  const workspaceItems: WorkspaceView[] = isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.items)
+    ? workspacesSnapshot.items.filter((item: any): item is WorkspaceView => isObject(item) && typeof item.workspaceId === 'string')
     : []
   let currentWorkspaceId: string | null = null
   if (currentRowId !== undefined) {
@@ -3437,7 +3446,7 @@ function WorkspaceSidebar(props: any) {
     t,
     session,
     selected: session.id === selectedId,
-    status: mapValue(statuses, session.id),
+    status: mapValue<SessionStatus>(statuses, session.id),
     onOpen: openSession,
   })
   const renderRemoteSession = (session: Session) => {

@@ -19,6 +19,10 @@ The transport router adds remote sessions (including blank sessions, subagent ch
 
 The hub page refreshes its data every 15 seconds while visible and offers manual refresh actions. Notifications come from each remote host's `sessionStatus/follow` stream and drive the remote unread and failed dots; a host whose stream is unavailable still contributes its session list and reports the notification failure.
 
+## DSH contract references
+
+Wire types and protocol constants are referenced from the official DSH packages (`@deepseek-ai/dsh-api-session-controller/types`, `@deepseek-ai/dsh-api-workspace-controller/types`, `@deepseek-ai/dsh-api-gateway/stream-protocol`, `@deepseek-ai/dsh-client-file-upload/src/protocol.ts`, and the other endpoint type packages) listed in the repository root `devDependencies`. The plugin package does not depend on them at runtime: type-only imports are erased, the transport script inlines the official constants at build time, and the unbundled Host outputs keep literal constants checked against the official literal types. After updating the root DSH `devDependencies`, run `bun run typecheck` to detect wire-contract drift; the transport script stays self-contained because DSH plugin practices forbid loading other Harness Client packages at runtime.
+
 ## Cloudflare Access setup
 
 ### With the cf CLI
