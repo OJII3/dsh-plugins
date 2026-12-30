@@ -6,6 +6,7 @@ import { createRemote } from './remote.js'
 import { createRoutes } from './routes.js'
 import { createMultiHostHubService } from './service.js'
 import { createSessionFollow } from './session-follow.js'
+import { isRecord } from './util.js'
 import type { CreateHubDeps, HostEntry, HubRuntime, Monitor } from './types.js'
 
 interface CoreLinks {
@@ -104,6 +105,10 @@ export function createCore(deps: CreateHubDeps): HubRuntime {
     getOAuthFlow: auth.getFlow,
     oauthView: auth.oauthView,
     aggregate: aggregate.aggregate,
+    initializeWorkspace: async (hostId) => {
+      const value = await remote.callRemote(hostId, 'workspace/initializeDefault', {}, undefined)
+      return isRecord(value) && isRecord(value.workspace) ? value.workspace : null
+    },
   })
   const service = createMultiHostHubService({
     hostViews: aggregate.hostViews,
@@ -144,5 +149,6 @@ export function createCore(deps: CreateHubDeps): HubRuntime {
     handleOAuthCallback: routes.handleOAuthCallback,
     handleSession: sessionFollow.handleSession,
     handleSessionFollow: sessionFollow.handleSessionFollow,
+    handleWorkspace: routes.handleWorkspace,
   }
 }

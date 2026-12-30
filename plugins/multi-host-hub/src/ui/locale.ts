@@ -110,6 +110,13 @@ export const en = {
   'sessionPanel.streamEnded': 'The live stream ended.',
   'sessionPanel.title': 'Remote session',
   'transport.stale': 'The transport router is no longer available. Reload the page to apply the current plugin configuration.',
+  'hostPicker.label': 'Host',
+  'hostPicker.menu': 'Choose host',
+  'hostPicker.local': 'Local',
+  'hostPicker.noWorkspaces': 'No workspaces on this host',
+  'hostPicker.createDefault': 'Create default workspace',
+  'hostPicker.error': 'Could not switch to this host.',
+  'hostPicker.defaultFailed': 'Could not create a default workspace on this host.',
 }
 
 export type HubKey = keyof typeof en
@@ -228,6 +235,13 @@ export const ja: LocaleDictOf<'multi-host-hub'> = {
   'sessionPanel.streamEnded': 'ライブストリームが終了しました。',
   'sessionPanel.title': 'リモートセッション',
   'transport.stale': 'transport ルーターを利用できません。ページを再読み込みして現在のプラグイン設定を反映してください。',
+  'hostPicker.label': 'ホスト',
+  'hostPicker.menu': 'ホストを選択',
+  'hostPicker.local': 'ローカル',
+  'hostPicker.noWorkspaces': 'このホストにはワークスペースがありません',
+  'hostPicker.createDefault': 'デフォルトワークスペースを作成',
+  'hostPicker.error': 'このホストに切り替えられませんでした。',
+  'hostPicker.defaultFailed': 'このホストにデフォルトワークスペースを作成できませんでした。',
 }
 
 export const zh: LocaleDictOf<'multi-host-hub'> = {
@@ -336,4 +350,11 @@ export const zh: LocaleDictOf<'multi-host-hub'> = {
   'sessionPanel.streamEnded': '实时流已结束。',
   'sessionPanel.title': '远程会话',
   'transport.stale': 'transport 路由器已不可用。请重新加载页面以应用当前的插件配置。',
+  'hostPicker.label': '主机',
+  'hostPicker.menu': '选择主机',
+  'hostPicker.local': '本机',
+  'hostPicker.noWorkspaces': '此主机上没有工作区',
+  'hostPicker.createDefault': '创建默认工作区',
+  'hostPicker.error': '无法切换到此主机。',
+  'hostPicker.defaultFailed': '无法在此主机上创建默认工作区。',
 }

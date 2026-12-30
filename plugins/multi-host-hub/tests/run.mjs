@@ -478,6 +478,7 @@ await test('protocol exposes shared ids, routes, contracts, and wire constants',
     AGGREGATE_PATH: '/api/multi-host-hub/aggregate',
     SESSION_PATH: '/api/multi-host-hub/session',
     SESSION_FOLLOW_PATH: '/api/multi-host-hub/session/follow',
+    WORKSPACE_PATH: '/api/multi-host-hub/workspace',
     TRANSPORT_SESSIONS_PATH: '/api/multi-host-hub/transport/sessions',
     TRANSPORT_RPC_PATH: '/api/multi-host-hub/transport/rpc',
     TRANSPORT_STREAM_PATH: '/api/multi-host-hub/transport/stream',
@@ -764,7 +765,8 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.ok(routes.has('/api/multi-host-hub/oauth/callback'))
   assert.ok(routes.has('/api/multi-host-hub/session'))
   assert.ok(routes.has('/api/multi-host-hub/session/follow'))
-  assert.equal(routes.size, 5, 'the root row registers only the five core routes')
+  assert.ok(routes.has('/api/multi-host-hub/workspace'))
+  assert.equal(routes.size, 6, 'the root row registers only the six core routes')
   for (const path of [
     '/api/multi-host-hub/transport/sessions',
     '/api/multi-host-hub/transport/rpc',
@@ -1275,6 +1277,58 @@ await test('Host session routes proxy remote follow streams and session actions'
     await secured.close()
     await wrong.close()
     await oauthFake.close()
+  }
+})
+
+await test('Host workspace route initializes a registered host default workspace', async () => {
+  const dsh = await startFakeDsh({ token: 'tokWs', sessions: [] })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers } = context
+  const postWorkspace = async (body) => {
+    const response = await request(routes, '/api/multi-host-hub/workspace', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+    return { status: response.status, data: await response.json() }
+  }
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Workspace host', url: dsh.url, dshToken: 'tokWs' })
+    assert.equal(saved.data.ok, true)
+    const workspace = {
+      workspaceId: 'w-default',
+      defaultEnvironmentId: 'e-default',
+      path: '/work/default',
+      title: 'default-workspace',
+      sessionIds: [],
+      createdAt: '',
+      updatedAt: '',
+    }
+    dsh.state.unaryValues['workspace/initializeDefault'] = { workspace }
+    const initialized = await postWorkspace({ hostId: saved.data.host.id })
+    assert.equal(initialized.status, 200)
+    assert.deepEqual(initialized.data, { ok: true, workspace }, 'the route returns the initialized workspace')
+    const action = [...dsh.state.sessionActions].reverse().find(entry => entry.endpoint === 'workspace/initializeDefault')
+    assert.ok(action, 'the route relays workspace/initializeDefault to the host')
+    assert.deepEqual(action.args, {})
+    const missing = await postWorkspace({ hostId: 'host-missing' })
+    assert.equal(missing.status, 404)
+    assert.equal(missing.data.error.code, 'not-found')
+    assert.equal((await postWorkspace({})).status, 400)
+    assert.equal((await postWorkspace('not json')).status, 400)
+    assert.equal((await request(routes, '/api/multi-host-hub/workspace', { method: 'GET' })).status, 405)
+    dsh.state.unaryErrors['workspace/initializeDefault'] = { code: 'denied', message: 'no default' }
+    const failed = await postWorkspace({ hostId: saved.data.host.id })
+    assert.equal(failed.status, 502)
+    assert.equal(failed.data.error.code, 'remote-error')
+    assert.ok(failed.data.error.detail.includes('denied: no default'))
+    delete dsh.state.unaryErrors['workspace/initializeDefault']
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
   }
 })
 
@@ -6611,11 +6665,259 @@ await test('Client uses the built-in sidebar when the transport router is instal
     assert.ok(registrations.some(registration => registration.options.name === 'main' && registration.options.key === 'multi-host-hub'), 'the hub main panel remains registered')
     assert.ok(registrations.some(registration => registration.options.name === 'main' && registration.options.key === 'multi-host-hub-session'), 'the fallback remote panel remains registered')
     assert.ok(registrations.some(registration => registration.options.name === 'sidebar.panellist' && registration.options.id === 'multi-host-hub'), 'the hub sidebar entry remains registered')
+    assert.ok(registrations.some(registration => registration.options.name === 'conversation.hero.options' && registration.options.id === 'multi-host-hub.host'), 'the new-session host picker is registered when the transport router is installed')
     registrations.length = 0
     delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
     plugin.apply(ctx)
     assert.ok(registrations.some(registration => registration.options.name === 'sidebar.workspaces'), 'the custom sidebar is the fallback without the transport marker')
+    assert.ok(!registrations.some(registration => registration.options.name === 'conversation.hero.options'), 'the new-session host picker is not registered without the transport marker')
   } finally {
+    if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
+  }
+})
+
+await test('Client new-session host picker selects host workspaces, moves the draft, and creates a default workspace', async () => {
+  const plugin = loadedClientPlugin
+  assert.ok(plugin, 'client plugin is loaded')
+  const savedTransportMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
+  const savedFetch = globalThis.fetch
+  const registrations = []
+  const dicts = []
+  const openCalls = []
+  const moved = []
+  const rebindCalls = []
+  const fetchCalls = []
+  const draftSnapshot = {
+    text: 'hello',
+    references: [{ source: 'file', ref: 'r1', offset: 0, length: 5 }],
+    quotes: [],
+  }
+  const fromInput = {
+    state: { getSnapshot: () => ({ draft: 'hello', attachmentIds: ['a1'], phase: 'plain' }) },
+    get draftSnapshot() {
+      return draftSnapshot
+    },
+    setDraft(text) { moved.push(['from.setDraft', text]) },
+    removeAttachment(id) { moved.push(['from.removeAttachment', id]) },
+  }
+  const toInput = {
+    addAttachments(ids) { moved.push(['to.addAttachments', ids]); return true },
+    setDraft(text) { moved.push(['to.setDraft', text]) },
+    removeAttachment() {},
+  }
+  const conversation = {
+    input: {
+      for(scope) {
+        if (scope === 'scope:from') return fromInput
+        if (scope === 'scope:to') return toInput
+        return undefined
+      },
+    },
+    rebindDraftFiles(toSessionId, ids, ordinary) {
+      rebindCalls.push({ toSessionId, ids, ordinary })
+    },
+  }
+  const workspaceItems = [
+    { workspaceId: 'w-local', defaultEnvironmentId: 'e-local', path: '/local/project', title: 'Local project', sessionIds: ['s-local'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-1:w1', defaultEnvironmentId: 'mhh:host-1:e1', path: '/remote/one', title: 'Remote one', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-1:w2', defaultEnvironmentId: 'mhh:host-1:e2', path: '/remote/two', title: 'Remote two', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-2:w3', defaultEnvironmentId: 'mhh:host-2:e3', path: '/home/three', title: 'Home three', sessionIds: [], createdAt: '', updatedAt: '' },
+  ]
+  const workspaceList = {
+    getSnapshot: () => ({ items: workspaceItems, archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null }),
+    subscribe: () => () => {},
+  }
+  const ctx = {
+    effect(fn) {
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    locale: {
+      register(ns, value) {
+        dicts.push(value)
+        return () => {}
+      },
+      bind() {
+        return (key, params) => makeT(dicts[0].en)(key, params)
+      },
+    },
+    slots: {
+      inject(slot, callback) {
+        return callback()
+      },
+      register(options, component) {
+        registrations.push({ options, component })
+        return () => {}
+      },
+      entries() {
+        return []
+      },
+      subscribe() {
+        return () => {}
+      },
+    },
+    layout: {
+      panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
+      selectPanel() {},
+    },
+    uiWorkspace: {
+      openWorkspace(workspaceId, beforeOpen) {
+        openCalls.push(workspaceId)
+        if (typeof beforeOpen === 'function') beforeOpen('s-target')
+        return Promise.resolve()
+      },
+    },
+    workspaces: {
+      list: workspaceList,
+      initializeDefault: async () => ({ workspaceId: 'w-local-default' }),
+    },
+    sessions: {
+      scope(id) {
+        if (id === 's-local') return 'scope:from'
+        if (id === 's-target') return 'scope:to'
+        return undefined
+      },
+      binding(id) {
+        return id === 's-target' ? { session: { getSnapshot: () => ({ subagent: null }) } } : undefined
+      },
+      async refresh() {
+        return true
+      },
+    },
+    get(name) {
+      return name === 'conversation' ? conversation : undefined
+    },
+  }
+  try {
+    globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
+    plugin.apply(ctx)
+    const hostRegistration = registrations.find(registration => registration.options.name === 'conversation.hero.options' && registration.options.id === 'multi-host-hub.host')
+    assert.ok(hostRegistration, 'host picker is registered in the new-session options row')
+    assert.equal(hostRegistration.options.locale, 'multi-host-hub')
+    assert.equal(hostRegistration.options.order, 100)
+    assert.ok(hostRegistration.options.children === undefined, 'host picker declares no children')
+    const injected = hostRegistration.options.inject()
+    assert.equal(typeof injected.openWorkspaceOnHost, 'function', 'host picker can open a host workspace')
+    assert.equal(typeof injected.initializeHostWorkspace, 'function', 'host picker can initialize a default workspace')
+    const hubSnapshot = {
+      hosts: [
+        { id: 'host-1', name: 'Work desktop', url: 'https://work.example', oauth: { connected: false, expiresAt: null } },
+        { id: 'host-2', name: 'Home server', url: 'https://home.example', oauth: { connected: false, expiresAt: null } },
+        { id: 'host-3', name: 'Empty host', url: 'https://empty.example', oauth: { connected: false, expiresAt: null } },
+      ],
+      hostsLoaded: true,
+      aggregate: null,
+      loading: false,
+      refreshing: false,
+      loadError: null,
+      remoteSession: null,
+      transportStale: false,
+    }
+    const hubStore = {
+      getSnapshot: () => hubSnapshot,
+      subscribe: () => () => {},
+      refresh: async () => true,
+    }
+    const render = (overrides = {}) => hostRegistration.component({
+      t: makeT(dicts[0].en),
+      sessionId: 's-local',
+      useSessionRetainInfo: selector => selector({ retainedBy: { mainView: 1 } }),
+      useWorkspaces: selector => selector({ items: workspaceItems }),
+      ...injected,
+      hubStore,
+      ...overrides,
+    })
+    const tree = expandTree(render())
+    const trigger = findOne(tree, node => hasClass(node, 'mhp-trigger'))
+    assert.ok(trigger, 'host picker renders a trigger chip')
+    assert.equal(trigger.props['aria-label'], 'Host: Local', 'trigger names the current host')
+    assert.equal(trigger.props['aria-expanded'], false)
+    assert.ok(treeText(trigger).includes('Local'))
+    const hostRows = findAll(tree, node => hasClass(node, 'mhp-host-row'))
+    const hostName = row => treeText(findOne([row], node => hasClass(node, 'mhp-host-name')))
+    assert.deepEqual(hostRows.map(hostName), ['Local', 'Work desktop', 'Home server', 'Empty host'], 'the menu lists the local host and every registered remote host')
+    const workspaceRows = findAll(tree, node => hasClass(node, 'mhp-workspace-row'))
+    assert.equal(workspaceRows.length, 4, 'each workspace is listed under its host')
+    const remoteTwo = workspaceRows.find(row => treeText(row).includes('Remote two'))
+    assert.ok(remoteTwo, 'remote workspaces are listed')
+    remoteTwo.props.onClick()
+    await waitFor(() => openCalls.length === 1, 'selecting a workspace opens it on its host')
+    assert.equal(openCalls[0], 'mhh:host-1:w2')
+    assert.deepEqual(moved, [
+      ['to.addAttachments', ['a1']],
+      ['to.setDraft', draftSnapshot],
+      ['from.setDraft', ''],
+      ['from.removeAttachment', 'a1'],
+    ], 'the semantic draft and attachments move to the selected host session')
+    assert.deepEqual(rebindCalls, [{ toSessionId: 's-target', ids: ['a1'], ordinary: true }], 'draft attachments rebind to the target session')
+    moved.length = 0
+    rebindCalls.length = 0
+    openCalls.length = 0
+    const localRow = workspaceRows.find(row => treeText(row).includes('Local project'))
+    assert.ok(localRow, 'local workspaces are listed')
+    localRow.props.onClick()
+    await waitFor(() => openCalls.length === 1, 'selecting a local workspace opens it')
+    assert.equal(openCalls[0], 'w-local')
+    assert.ok(moved.some(entry => entry[0] === 'to.setDraft'), 'switching to the local host also carries the draft')
+    openCalls.length = 0
+    const homeRow = hostRows.find(row => hostName(row) === 'Home server')
+    homeRow.props.onClick()
+    await waitFor(() => openCalls.length === 1, 'a host with one workspace opens it directly')
+    assert.equal(openCalls[0], 'mhh:host-2:w3')
+    openCalls.length = 0
+    const workRow = hostRows.find(row => hostName(row) === 'Work desktop')
+    workRow.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(openCalls.length, 0, 'a host with several workspaces expands its workspace list instead of guessing')
+    const emptyHostRow = hostRows.find(row => hostName(row) === 'Empty host')
+    emptyHostRow.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(openCalls.length, 0, 'a host without workspaces expands its empty state instead of opening')
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url
+      fetchCalls.push({ url, init })
+      return new Response(JSON.stringify({
+        ok: true,
+        workspace: { workspaceId: 'w-new', defaultEnvironmentId: 'e-new', path: '/new', title: 'New', sessionIds: [], createdAt: '', updatedAt: '' },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    workspaceItems.push({ workspaceId: 'mhh:host-3:w-new', defaultEnvironmentId: 'mhh:host-3:e-new', path: '/new', title: 'New', sessionIds: [], createdAt: '', updatedAt: '' })
+    const emptyButton = findAll(tree, node => hasClass(node, 'mhp-action')).find(button => treeText(button).includes('Create default workspace'))
+    assert.ok(emptyButton, 'a host without workspaces offers to create its default workspace')
+    openCalls.length = 0
+    emptyButton.props.onClick()
+    await waitFor(() => openCalls.length === 1, 'creating a default workspace opens it')
+    assert.equal(openCalls[0], 'mhh:host-3:w-new')
+    assert.equal(fetchCalls.length, 1, 'the default workspace is initialized through the hub workspace route')
+    assert.ok(fetchCalls[0].url.endsWith('/api/multi-host-hub/workspace'))
+    assert.deepEqual(JSON.parse(fetchCalls[0].init.body), { hostId: 'host-3' })
+    assert.equal(await injected.initializeHostWorkspace(null), 'w-local-default', 'the local host initializes its default workspace locally')
+    assert.equal(render({ useSessionRetainInfo: selector => selector({ retainedBy: {} }) }), null, 'the host picker stays out of non-main conversations')
+    const pendingTree = expandTree(render({ useWorkspaces: selector => selector({ items: [], phase: 'pending' }) }))
+    assert.ok(treeText(pendingTree).includes('Loading…'), 'hosts show a loading state while workspaces are pending')
+    assert.ok(!treeText(pendingTree).includes('Create default workspace'), 'pending workspaces do not offer default workspace creation')
+    const remoteSessionItems = workspaceItems.map(workspace => workspace.workspaceId === 'mhh:host-2:w3'
+      ? { ...workspace, sessionIds: ['s-remote'] }
+      : workspace)
+    const remoteTree = expandTree(render({
+      sessionId: 's-remote',
+      useWorkspaces: selector => selector({ items: remoteSessionItems, phase: 'ready' }),
+    }))
+    const remoteTrigger = findOne(remoteTree, node => hasClass(node, 'mhp-trigger'))
+    assert.equal(remoteTrigger.props['aria-label'], 'Host: Home server', 'the trigger names the current remote host')
+    const noHosts = {
+      ...hubStore,
+      getSnapshot: () => ({ ...hubSnapshot, hosts: [] }),
+    }
+    assert.equal(render({ hubStore: noHosts }), null, 'the host picker hides itself when no remote hosts are registered')
+    const staleHub = {
+      ...hubStore,
+      getSnapshot: () => ({ ...hubSnapshot, transportStale: true }),
+    }
+    assert.equal(render({ hubStore: staleHub }), null, 'the host picker hides itself when the transport is stale')
+  } finally {
+    globalThis.fetch = savedFetch
     if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
     else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
   }
@@ -6719,7 +7021,7 @@ await test('Transport row is required for relay routes and script injection, and
   const { routes, disposers, listenerOptions, services } = context
   const savedMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
   try {
-    assert.equal(routes.size, 5, 'without the transport row only the core routes are registered')
+    assert.equal(routes.size, 6, 'without the transport row only the core routes are registered')
     assert.ok(services.get('multiHostHub'), 'the core service is still provided')
     assert.ok(!listenerOptions.some(entry => entry.event === 'webserver/index-inject'), 'no transport script is injected without the transport row')
     for (const path of [
@@ -6786,7 +7088,7 @@ await test('Transport row is required for relay routes and script injection, and
     assert.ok(!markerRegistrations.some(entry => entry.options.name === 'sidebar.workspaces'), 'an existing page with the marker keeps the built-in sidebar')
     assert.ok(markerRegistrations.some(entry => entry.options.name === 'main' && entry.options.key === 'multi-host-hub'), 'the hub main panel remains registered')
     assert.ok(!routes.has('/api/multi-host-hub/transport/sessions'), 'the sessions probe route stays absent without the transport row')
-    assert.equal(routes.size, 5)
+    assert.equal(routes.size, 6)
   } finally {
     if (savedMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
     else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedMarker
@@ -7256,7 +7558,8 @@ await test('styles use host theme tokens only for colors', async () => {
   const css = extractCss('CSS')
   const sidebarCss = extractCss('SIDEBAR_CSS')
   const sessionCss = extractCss('SESSION_CSS')
-  for (const [name, text] of [['page', css], ['sidebar', sidebarCss], ['session', sessionCss]]) {
+  const hostPickerCss = extractCss('HOST_PICKER_CSS')
+  for (const [name, text] of [['page', css], ['sidebar', sidebarCss], ['session', sessionCss], ['host picker', hostPickerCss]]) {
     const colors = text.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(/g) ?? []
     assert.deepEqual(colors, [], `no literal colors in ${name} styles`)
   }
@@ -7289,6 +7592,12 @@ await test('styles use host theme tokens only for colors', async () => {
   assert.ok(sessionCss.includes('.mhsr-transcript'))
   assert.ok(sessionCss.includes('.mhsr-composer'))
   assert.ok(/@media \(pointer: coarse\)\s*\{\s*\.mhsr-input\s*\{[^}]*font-size:\s*16px/.test(sessionCss), 'coarse pointers use a 16px composer font')
+  assert.ok(hostPickerCss.includes('.mhp-trigger'))
+  assert.ok(hostPickerCss.includes('.mhp-menu'))
+  assert.ok(hostPickerCss.includes('var(--dsw-alias-bg-layer-1)'))
+  assert.ok(hostPickerCss.includes('var(--dsw-alias-label-primary)'))
+  assert.ok(hostPickerCss.includes('var(--dsw-alias-state-error-primary)'))
+  assert.ok(hostPickerCss.includes('var(--dsw-focus-ring') || hostPickerCss.includes('outline'))
   assert.ok(!source.includes('@deepseek-ai/dsh-client-ui-primitives'), 'client bundle imports no Harness client package')
 })
 

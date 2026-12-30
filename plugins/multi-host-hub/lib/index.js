@@ -1,6 +1,6 @@
 import { SCOPE } from "./core/constants.js";
 import { createHub } from "./hub.js";
-import { AGGREGATE_PATH, HOSTS_PATH, OAUTH_CALLBACK_PATH, SESSION_FOLLOW_PATH, SESSION_PATH } from "./protocol/routes.js";
+import { AGGREGATE_PATH, HOSTS_PATH, OAUTH_CALLBACK_PATH, SESSION_FOLLOW_PATH, SESSION_PATH, WORKSPACE_PATH } from "./protocol/routes.js";
 
 // src/index.ts
 /** Stable plugin name. */
@@ -43,6 +43,12 @@ async function apply(ctx) {
 		requestBody: "buffered",
 		fetch: (request) => hub.handleSessionFollow(request)
 	}), "multi-host-hub: session follow route");
+	ctx.effect(() => ctx.connection.fetch.register({
+		path: WORKSPACE_PATH,
+		methods: ["POST"],
+		requestBody: "buffered",
+		fetch: (request) => hub.handleWorkspace(request)
+	}), "multi-host-hub: workspace route");
 	ctx.effect(() => () => {
 		hub.dispose();
 	}, "multi-host-hub: monitors");

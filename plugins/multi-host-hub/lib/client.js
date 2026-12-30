@@ -34,6 +34,39 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 let react = require("react");
 react = __toESM(react, 1);
 
+// src/protocol/routes.ts
+/** Shared HTTP paths and transport marker for the multi-host hub. */
+const API_ROOT = "/api/multi-host-hub";
+/** Route suffixes below `API_ROOT`. */
+const ROUTE_PATHS = {
+	hosts: "/hosts",
+	aggregate: "/aggregate",
+	oauthCallback: "/oauth/callback",
+	session: "/session",
+	sessionFollow: "/session/follow",
+	workspace: "/workspace",
+	transportSessions: "/transport/sessions",
+	transportRpc: "/transport/rpc",
+	transportStream: "/transport/stream",
+	transportStreamItem: "/transport/stream/item",
+	transportStreamEnd: "/transport/stream/end",
+	transportUpload: "/transport/upload"
+};
+const HOSTS_PATH = `${API_ROOT}${ROUTE_PATHS.hosts}`;
+const AGGREGATE_PATH = `${API_ROOT}${ROUTE_PATHS.aggregate}`;
+const OAUTH_CALLBACK_PATH = `${API_ROOT}${ROUTE_PATHS.oauthCallback}`;
+const SESSION_PATH = `${API_ROOT}${ROUTE_PATHS.session}`;
+const SESSION_FOLLOW_PATH = `${API_ROOT}${ROUTE_PATHS.sessionFollow}`;
+const WORKSPACE_PATH = `${API_ROOT}${ROUTE_PATHS.workspace}`;
+const TRANSPORT_SESSIONS_PATH = `${API_ROOT}${ROUTE_PATHS.transportSessions}`;
+const TRANSPORT_RPC_PATH = `${API_ROOT}${ROUTE_PATHS.transportRpc}`;
+const TRANSPORT_STREAM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStream}`;
+const TRANSPORT_STREAM_ITEM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamItem}`;
+const TRANSPORT_STREAM_END_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamEnd}`;
+const TRANSPORT_UPLOAD_PATH = `${API_ROOT}${ROUTE_PATHS.transportUpload}`;
+/** Global marker set by the injected transport script. */
+const TRANSPORT_MARKER = "__DSH_MULTI_HOST_TRANSPORT__";
+
 // src/protocol/ids.ts
 /** Shared virtual Session, synthetic event, and host id formats. */
 const VIRTUAL_SESSION_PREFIX = "mhh:";
@@ -66,37 +99,6 @@ function parseVirtualSessionId(id) {
 		sessionId
 	};
 }
-
-// src/protocol/routes.ts
-/** Shared HTTP paths and transport marker for the multi-host hub. */
-const API_ROOT = "/api/multi-host-hub";
-/** Route suffixes below `API_ROOT`. */
-const ROUTE_PATHS = {
-	hosts: "/hosts",
-	aggregate: "/aggregate",
-	oauthCallback: "/oauth/callback",
-	session: "/session",
-	sessionFollow: "/session/follow",
-	transportSessions: "/transport/sessions",
-	transportRpc: "/transport/rpc",
-	transportStream: "/transport/stream",
-	transportStreamItem: "/transport/stream/item",
-	transportStreamEnd: "/transport/stream/end",
-	transportUpload: "/transport/upload"
-};
-const HOSTS_PATH = `${API_ROOT}${ROUTE_PATHS.hosts}`;
-const AGGREGATE_PATH = `${API_ROOT}${ROUTE_PATHS.aggregate}`;
-const OAUTH_CALLBACK_PATH = `${API_ROOT}${ROUTE_PATHS.oauthCallback}`;
-const SESSION_PATH = `${API_ROOT}${ROUTE_PATHS.session}`;
-const SESSION_FOLLOW_PATH = `${API_ROOT}${ROUTE_PATHS.sessionFollow}`;
-const TRANSPORT_SESSIONS_PATH = `${API_ROOT}${ROUTE_PATHS.transportSessions}`;
-const TRANSPORT_RPC_PATH = `${API_ROOT}${ROUTE_PATHS.transportRpc}`;
-const TRANSPORT_STREAM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStream}`;
-const TRANSPORT_STREAM_ITEM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamItem}`;
-const TRANSPORT_STREAM_END_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamEnd}`;
-const TRANSPORT_UPLOAD_PATH = `${API_ROOT}${ROUTE_PATHS.transportUpload}`;
-/** Global marker set by the injected transport script. */
-const TRANSPORT_MARKER = "__DSH_MULTI_HOST_TRANSPORT__";
 
 // src/ui/api.ts
 async function requestJson(path, init) {
@@ -212,6 +214,31 @@ function RefreshIcon(props) {
 		strokeLinejoin: "round"
 	}));
 }
+function HostIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("rect", {
+		x: 2.5,
+		y: 3,
+		width: 11,
+		height: 4,
+		rx: 1,
+		stroke: "currentColor",
+		strokeWidth: 1.2
+	}), h("rect", {
+		x: 2.5,
+		y: 9,
+		width: 11,
+		height: 4,
+		rx: 1,
+		stroke: "currentColor",
+		strokeWidth: 1.2
+	}), h("path", {
+		d: "M5 5h.01M5 11h.01",
+		stroke: "currentColor",
+		strokeWidth: 1.4,
+		strokeLinecap: "round"
+	}));
+}
 function ChevronIcon(props) {
 	const size = typeof props.size === "number" ? props.size : 12;
 	return h("svg", {
@@ -282,332 +309,6 @@ function DeleteIcon(props) {
 		strokeLinejoin: "round"
 	}));
 }
-
-// src/ui/locale.ts
-const NS = "multi-host-hub";
-const PANEL_ID = "multi-host-hub";
-const REMOTE_PANEL_ID = "multi-host-hub-session";
-const en = {
-	panel: "Multi-host hub",
-	title: "Multi-host hub",
-	refresh: "Refresh",
-	refreshing: "Refreshing…",
-	backToConversation: "Back to conversation",
-	loading: "Loading…",
-	loadError: "Could not load the hub.",
-	retry: "Retry",
-	"noHosts.title": "No hosts registered",
-	"noHosts.body": "Add a DSH host URL and auth token on the Multi-host hub's Hosts page to see its workspaces and sessions in this sidebar.",
-	openHosts: "Open hosts",
-	"host.notificationsUnavailable": "Notifications unavailable",
-	"project.noProject": "No project",
-	"session.untitled": "Untitled session",
-	"session.new": "New session",
-	"session.running": "Running",
-	"session.unread": "Unread",
-	"session.failed": "Failed",
-	"session.pendingInteraction": "Waiting for your response",
-	"workspaces.title": "Workspaces",
-	"workspaces.add": "Add workspace",
-	"workspaces.refresh": "Refresh",
-	"workspaces.empty": "No workspaces yet",
-	"workspaces.emptyHint": "Add a workspace to start a session, or manage hosts in the Multi-host hub.",
-	"workspaces.defaultName": "Default workspace",
-	"workspaces.ungrouped": "Ungrouped",
-	"workspaces.newSession": "New session",
-	"workspaces.edit": "Edit workspace",
-	"workspaces.delete": "Delete workspace",
-	"workspaces.confirmDelete": "Delete",
-	"workspaces.cancel": "Cancel",
-	"workspaces.deleteWarning": "Delete {name} from this GUI? Its sessions and files are not removed.",
-	"workspaces.deleteFailed": "Could not delete the workspace.",
-	"workspaces.addFailed": "Could not add the workspace.",
-	"hosts.title": "Hosts",
-	"hosts.empty": "No hosts yet.",
-	"hosts.emptyHint": "Add a DSH host with its URL and DSH token or sign-in URL. Settings stay on this host.",
-	"hosts.add": "Add host",
-	"hosts.edit": "Edit",
-	"hosts.remove": "Remove",
-	"hosts.confirmRemove": "Confirm removal",
-	"hosts.removeWarning": "Remove {name} and its saved tokens from this GUI?",
-	"hosts.cancel": "Cancel",
-	"hosts.save": "Save",
-	"hosts.saving": "Saving…",
-	"hosts.saved": "Host saved.",
-	"hosts.removed": "Host removed.",
-	"hosts.oauthConnected": "Cloudflare Access connected.",
-	"hosts.tokenSaved": "DSH token saved",
-	"hosts.name": "Name",
-	"hosts.url": "URL",
-	"hosts.dshToken": "DSH token or sign-in URL",
-	"hosts.namePlaceholder": "Work desktop",
-	"hosts.urlPlaceholder": "https://dsh.example.com",
-	"hosts.dshTokenPlaceholderNew": "DSH token or sign-in URL",
-	"hosts.dshTokenPlaceholderKeep": "Leave blank to keep the saved token",
-	"hosts.dshTokenHelp": "Paste the DSH token or the host sign-in URL that contains it. Pasting a sign-in URL fills the URL field when it is empty.",
-	"hosts.oauth.help": "For a host behind Cloudflare Access, enable Managed OAuth on its Access application and allow {uri} as a redirect URI (see the README for the cf CLI steps), then use Sign in.",
-	"hosts.oauth.signIn": "Sign in with Cloudflare Access",
-	"hosts.oauth.reconnect": "Re-authenticate",
-	"hosts.oauth.connected": "Cloudflare Access connected",
-	"hosts.oauth.required": "Cloudflare Access sign-in is required.",
-	"hosts.oauth.error.unavailable": "Managed OAuth is not available for this host. Enable it on its Access application and allow {uri} as a redirect URI (see the README for the cf CLI steps).",
-	"hosts.oauth.error.registration": "Cloudflare Access client registration failed. Allow {uri} as a redirect URI on the host's Access application (see the README for the cf CLI steps).",
-	"hosts.oauth.error.denied": "Cloudflare Access denied the sign-in.",
-	"hosts.oauth.error.expired": "The sign-in session expired. Start sign-in again.",
-	"hosts.oauth.error.token": "Could not complete Cloudflare Access sign-in. Try again.",
-	"hosts.oauth.error.popupBlocked": "The browser blocked the sign-in window. Allow pop-ups for this site and try again.",
-	"hosts.oauth.error.restart": "The hub host has not loaded the sign-in route yet. Restart DSH web and try again.",
-	"hosts.oauth.error.generic": "Could not start Cloudflare Access sign-in.",
-	"hosts.formTitleAdd": "Add host",
-	"hosts.formTitleEdit": "Edit host",
-	"hosts.error.name": "Enter a name of 80 characters or fewer.",
-	"hosts.error.url": "Enter an http(s) URL without a query or fragment.",
-	"hosts.error.dshToken": "Enter the host's DSH token or sign-in URL.",
-	"hosts.error.authUrlMismatch": "The sign-in URL does not match the host URL. Update the URL or use the sign-in URL for this host.",
-	"hosts.error.notFound": "The host no longer exists. Refresh and try again.",
-	"hosts.error.storage": "Could not save host settings. Try again.",
-	"hosts.error.generic": "The host settings were not accepted.",
-	"error.access-required": "Cloudflare Access sign-in is required. Open the Multi-host hub Hosts page and sign in to this host.",
-	"error.auth-failed": "The host rejected the auth token.",
-	"error.timeout": "The host did not respond in time.",
-	"error.unreachable": "Could not reach the host.",
-	"error.forbidden": "The host refused the request. Check its trusted host settings.",
-	"error.http": "The host returned an error.",
-	"error.protocol": "The host returned an unexpected response.",
-	"error.remote-error": "The host reported an error.",
-	"sessionPanel.loading": "Loading conversation…",
-	"sessionPanel.loadFailed": "Could not load the conversation.",
-	"sessionPanel.reconnect": "Reconnect",
-	"sessionPanel.empty": "No messages yet.",
-	"sessionPanel.noSession": "No remote session selected.",
-	"sessionPanel.placeholder": "Message this session…",
-	"sessionPanel.send": "Send",
-	"sessionPanel.sending": "Sending…",
-	"sessionPanel.stop": "Stop",
-	"sessionPanel.stopping": "Stopping…",
-	"sessionPanel.sendFailed": "Could not send the message.",
-	"sessionPanel.stopFailed": "Could not stop the session.",
-	"sessionPanel.tool": "Tool",
-	"sessionPanel.reasoning": "Reasoning",
-	"sessionPanel.olderHidden": "Older messages are not loaded.",
-	"sessionPanel.streamEnded": "The live stream ended.",
-	"sessionPanel.title": "Remote session",
-	"transport.stale": "The transport router is no longer available. Reload the page to apply the current plugin configuration."
-};
-const ja = {
-	panel: "マルチホストハブ",
-	title: "マルチホストハブ",
-	refresh: "更新",
-	refreshing: "更新中…",
-	backToConversation: "会話に戻る",
-	loading: "読み込み中…",
-	loadError: "ハブを読み込めませんでした。",
-	retry: "再試行",
-	"noHosts.title": "ホストが登録されていません",
-	"noHosts.body": "「マルチホストハブ」のホストページで DSH ホストの URL と認証トークンを追加すると、このサイドバーにそのワークスペースとセッションが表示されます。",
-	openHosts: "ホストを開く",
-	"host.notificationsUnavailable": "通知を取得できません",
-	"project.noProject": "プロジェクトなし",
-	"session.untitled": "無題のセッション",
-	"session.new": "新しいセッション",
-	"session.running": "実行中",
-	"session.unread": "未読",
-	"session.failed": "失敗",
-	"session.pendingInteraction": "応答待ち",
-	"workspaces.title": "ワークスペース",
-	"workspaces.add": "ワークスペースを追加",
-	"workspaces.refresh": "更新",
-	"workspaces.empty": "ワークスペースはまだありません",
-	"workspaces.emptyHint": "ワークスペースを追加してセッションを開始するか、マルチホストハブでホストを管理します。",
-	"workspaces.defaultName": "デフォルトワークスペース",
-	"workspaces.ungrouped": "未分類",
-	"workspaces.newSession": "新しいセッション",
-	"workspaces.edit": "ワークスペースを編集",
-	"workspaces.delete": "ワークスペースを削除",
-	"workspaces.confirmDelete": "削除",
-	"workspaces.cancel": "キャンセル",
-	"workspaces.deleteWarning": "この GUI から {name} を削除しますか? セッションとファイルは削除されません。",
-	"workspaces.deleteFailed": "ワークスペースを削除できませんでした。",
-	"workspaces.addFailed": "ワークスペースを追加できませんでした。",
-	"hosts.title": "ホスト",
-	"hosts.empty": "ホストはまだありません。",
-	"hosts.emptyHint": "DSH ホストの URL と認証トークンまたは認証 URL を追加します。設定はこのホストに保存されます。",
-	"hosts.add": "ホストを追加",
-	"hosts.edit": "編集",
-	"hosts.remove": "削除",
-	"hosts.confirmRemove": "削除を確定",
-	"hosts.removeWarning": "{name} と保存済みトークンをこの GUI から削除しますか?",
-	"hosts.cancel": "キャンセル",
-	"hosts.save": "保存",
-	"hosts.saving": "保存中…",
-	"hosts.saved": "ホストを保存しました。",
-	"hosts.removed": "ホストを削除しました。",
-	"hosts.oauthConnected": "Cloudflare Access に接続しました。",
-	"hosts.tokenSaved": "DSH トークン保存済み",
-	"hosts.name": "名前",
-	"hosts.url": "URL",
-	"hosts.dshToken": "DSH 認証トークンまたは認証 URL",
-	"hosts.namePlaceholder": "仕事用デスクトップ",
-	"hosts.urlPlaceholder": "https://dsh.example.com",
-	"hosts.dshTokenPlaceholderNew": "DSH 認証トークンまたは認証 URL",
-	"hosts.dshTokenPlaceholderKeep": "空欄のまま保存済みトークンを使用",
-	"hosts.dshTokenHelp": "DSH 認証トークン、またはトークンを含むホストの認証 URL を貼り付けます。認証 URL を貼り付けると、URL 欄が空のときは URL を自動入力します。",
-	"hosts.oauth.help": "Cloudflare Access 配下のホストでは、Access アプリケーションで Managed OAuth を有効にしてリダイレクト URI に {uri} を追加してから「サインイン」を押してください（手順は README の cf CLI の項を参照）。",
-	"hosts.oauth.signIn": "Cloudflare Access でサインイン",
-	"hosts.oauth.reconnect": "再認証",
-	"hosts.oauth.connected": "Cloudflare Access 接続済み",
-	"hosts.oauth.required": "Cloudflare Access へのサインインが必要です。",
-	"hosts.oauth.error.unavailable": "このホストでは Managed OAuth を利用できません。Access アプリケーションで有効にし、リダイレクト URI に {uri} を追加してください（手順は README の cf CLI の項を参照）。",
-	"hosts.oauth.error.registration": "Cloudflare Access のクライアント登録に失敗しました。Access アプリケーションでリダイレクト URI に {uri} を追加してください（手順は README の cf CLI の項を参照）。",
-	"hosts.oauth.error.denied": "Cloudflare Access によりサインインが拒否されました。",
-	"hosts.oauth.error.expired": "サインインの有効期限が切れました。もう一度サインインしてください。",
-	"hosts.oauth.error.token": "Cloudflare Access のサインインを完了できませんでした。もう一度お試しください。",
-	"hosts.oauth.error.popupBlocked": "ブラウザーがサインイン ウィンドウをブロックしました。このサイトのポップアップを許可して再試行してください。",
-	"hosts.oauth.error.restart": "ハブのホスト側がまだサインイン操作に更新されていません。DSH web を再起動してからもう一度お試しください。",
-	"hosts.oauth.error.generic": "Cloudflare Access のサインインを開始できませんでした。",
-	"hosts.formTitleAdd": "ホストを追加",
-	"hosts.formTitleEdit": "ホストを編集",
-	"hosts.error.name": "80 文字以内の名前を入力してください。",
-	"hosts.error.url": "クエリやフラグメントを含まない http(s) URL を入力してください。",
-	"hosts.error.dshToken": "ホストの DSH 認証トークンまたは認証 URL を入力してください。",
-	"hosts.error.authUrlMismatch": "認証 URL がホストの URL と一致しません。URL を修正するか、このホストの認証 URL を使用してください。",
-	"hosts.error.notFound": "ホストは存在しません。更新してからもう一度お試しください。",
-	"hosts.error.storage": "ホスト設定を保存できませんでした。もう一度お試しください。",
-	"hosts.error.generic": "ホスト設定が受け付けられませんでした。",
-	"error.access-required": "Cloudflare Access へのサインインが必要です。「マルチホストハブ」のホストページでこのホストにサインインしてください。",
-	"error.auth-failed": "ホストが認証トークンを拒否しました。",
-	"error.timeout": "ホストが時間内に応答しませんでした。",
-	"error.unreachable": "ホストに接続できませんでした。",
-	"error.forbidden": "ホストがリクエストを拒否しました。ホストの信頼設定を確認してください。",
-	"error.http": "ホストがエラーを返しました。",
-	"error.protocol": "ホストから予期しない応答が返りました。",
-	"error.remote-error": "ホストがエラーを報告しました。",
-	"sessionPanel.loading": "セッションを読み込み中…",
-	"sessionPanel.loadFailed": "会話を読み込めませんでした。",
-	"sessionPanel.reconnect": "再接続",
-	"sessionPanel.empty": "メッセージはまだありません。",
-	"sessionPanel.noSession": "リモートセッションが選択されていません。",
-	"sessionPanel.placeholder": "このセッションにメッセージを送信…",
-	"sessionPanel.send": "送信",
-	"sessionPanel.sending": "送信中…",
-	"sessionPanel.stop": "停止",
-	"sessionPanel.stopping": "停止中…",
-	"sessionPanel.sendFailed": "メッセージを送信できませんでした。",
-	"sessionPanel.stopFailed": "セッションを停止できませんでした。",
-	"sessionPanel.tool": "ツール",
-	"sessionPanel.reasoning": "推論",
-	"sessionPanel.olderHidden": "古いメッセージは読み込まれていません。",
-	"sessionPanel.streamEnded": "ライブストリームが終了しました。",
-	"sessionPanel.title": "リモートセッション",
-	"transport.stale": "transport ルーターを利用できません。ページを再読み込みして現在のプラグイン設定を反映してください。"
-};
-const zh = {
-	panel: "多主机中心",
-	title: "多主机中心",
-	refresh: "刷新",
-	refreshing: "正在刷新…",
-	backToConversation: "返回对话",
-	loading: "正在加载…",
-	loadError: "无法加载多主机中心。",
-	retry: "重试",
-	"noHosts.title": "尚未注册主机",
-	"noHosts.body": "在“多主机中心”的主机页面添加 DSH 主机的 URL 和认证令牌，即可在此侧边栏查看其工作区和会话。",
-	openHosts: "打开主机",
-	"host.notificationsUnavailable": "通知不可用",
-	"project.noProject": "无项目",
-	"session.untitled": "未命名会话",
-	"session.new": "新建会话",
-	"session.running": "运行中",
-	"session.unread": "未读",
-	"session.failed": "失败",
-	"session.pendingInteraction": "等待你的操作",
-	"workspaces.title": "工作区",
-	"workspaces.add": "添加工作区",
-	"workspaces.refresh": "刷新",
-	"workspaces.empty": "尚无工作区",
-	"workspaces.emptyHint": "添加工作区以开始会话，或在多主机中心管理主机。",
-	"workspaces.defaultName": "默认工作区",
-	"workspaces.ungrouped": "未分组",
-	"workspaces.newSession": "新建会话",
-	"workspaces.edit": "编辑工作区",
-	"workspaces.delete": "删除工作区",
-	"workspaces.confirmDelete": "删除",
-	"workspaces.cancel": "取消",
-	"workspaces.deleteWarning": "从此 GUI 删除 {name}？其会话和文件不会被删除。",
-	"workspaces.deleteFailed": "无法删除工作区。",
-	"workspaces.addFailed": "无法添加工作区。",
-	"hosts.title": "主机",
-	"hosts.empty": "尚无主机。",
-	"hosts.emptyHint": "添加 DSH 主机的 URL 和认证令牌或登录 URL。设置保存在当前主机上。",
-	"hosts.add": "添加主机",
-	"hosts.edit": "编辑",
-	"hosts.remove": "移除",
-	"hosts.confirmRemove": "确认移除",
-	"hosts.removeWarning": "从此 GUI 移除 {name} 及其保存的令牌？",
-	"hosts.cancel": "取消",
-	"hosts.save": "保存",
-	"hosts.saving": "正在保存…",
-	"hosts.saved": "主机已保存。",
-	"hosts.removed": "主机已移除。",
-	"hosts.oauthConnected": "已连接 Cloudflare Access。",
-	"hosts.tokenSaved": "DSH 令牌已保存",
-	"hosts.name": "名称",
-	"hosts.url": "URL",
-	"hosts.dshToken": "DSH 令牌或登录 URL",
-	"hosts.namePlaceholder": "工作台式机",
-	"hosts.urlPlaceholder": "https://dsh.example.com",
-	"hosts.dshTokenPlaceholderNew": "DSH 令牌或登录 URL",
-	"hosts.dshTokenPlaceholderKeep": "留空以保留已保存的令牌",
-	"hosts.dshTokenHelp": "粘贴 DSH 令牌或包含该令牌的主机登录 URL。粘贴登录 URL 时，如果 URL 字段为空，会自动填入其 URL。",
-	"hosts.oauth.help": "对于位于 Cloudflare Access 后的主机，请在其 Access 应用上启用 Managed OAuth 并允许重定向 URI {uri}（步骤见 README 中的 cf CLI 部分），然后登录。",
-	"hosts.oauth.signIn": "使用 Cloudflare Access 登录",
-	"hosts.oauth.reconnect": "重新认证",
-	"hosts.oauth.connected": "Cloudflare Access 已连接",
-	"hosts.oauth.required": "需要登录 Cloudflare Access。",
-	"hosts.oauth.error.unavailable": "此主机无法使用 Managed OAuth。请在其 Access 应用上启用它并允许重定向 URI {uri}（步骤见 README 中的 cf CLI 部分）。",
-	"hosts.oauth.error.registration": "Cloudflare Access 客户端注册失败。请在主机的 Access 应用上允许重定向 URI {uri}（步骤见 README 中的 cf CLI 部分）。",
-	"hosts.oauth.error.denied": "Cloudflare Access 拒绝了此次登录。",
-	"hosts.oauth.error.expired": "登录会话已过期。请重新登录。",
-	"hosts.oauth.error.token": "无法完成 Cloudflare Access 登录。请重试。",
-	"hosts.oauth.error.popupBlocked": "浏览器阻止了登录窗口。请允许此站点弹出窗口后重试。",
-	"hosts.oauth.error.restart": "当前主机的中心尚未加载登录路由。请重启 DSH web 后重试。",
-	"hosts.oauth.error.generic": "无法开始 Cloudflare Access 登录。",
-	"hosts.formTitleAdd": "添加主机",
-	"hosts.formTitleEdit": "编辑主机",
-	"hosts.error.name": "请输入不超过 80 个字符的名称。",
-	"hosts.error.url": "请输入不带查询参数或片段的 http(s) URL。",
-	"hosts.error.dshToken": "请输入主机的 DSH 令牌或登录 URL。",
-	"hosts.error.authUrlMismatch": "登录 URL 与主机 URL 不一致。请修改 URL，或使用该主机的登录 URL。",
-	"hosts.error.notFound": "主机已不存在。请刷新后重试。",
-	"hosts.error.storage": "无法保存主机设置。请重试。",
-	"hosts.error.generic": "主机设置未被接受。",
-	"error.access-required": "需要登录 Cloudflare Access。请在“多主机中心”的主机页面登录此主机。",
-	"error.auth-failed": "主机拒绝了认证令牌。",
-	"error.timeout": "主机未及时响应。",
-	"error.unreachable": "无法连接到主机。",
-	"error.forbidden": "主机拒绝了请求。请检查主机的受信任主机设置。",
-	"error.http": "主机返回了错误。",
-	"error.protocol": "主机返回了意外的响应。",
-	"error.remote-error": "主机报告了错误。",
-	"sessionPanel.loading": "正在加载会话…",
-	"sessionPanel.loadFailed": "无法加载对话。",
-	"sessionPanel.reconnect": "重新连接",
-	"sessionPanel.empty": "尚无消息。",
-	"sessionPanel.noSession": "未选择远程会话。",
-	"sessionPanel.placeholder": "向此会话发送消息…",
-	"sessionPanel.send": "发送",
-	"sessionPanel.sending": "正在发送…",
-	"sessionPanel.stop": "停止",
-	"sessionPanel.stopping": "正在停止…",
-	"sessionPanel.sendFailed": "无法发送消息。",
-	"sessionPanel.stopFailed": "无法停止会话。",
-	"sessionPanel.tool": "工具",
-	"sessionPanel.reasoning": "推理",
-	"sessionPanel.olderHidden": "较早的消息未加载。",
-	"sessionPanel.streamEnded": "实时流已结束。",
-	"sessionPanel.title": "远程会话",
-	"transport.stale": "transport 路由器已不可用。请重新加载页面以应用当前的插件配置。"
-};
 
 // src/ui/util.ts
 function isObject(value) {
@@ -1927,6 +1628,762 @@ const SESSION_CSS = String.raw`
     font-size: 16px;
   }
 }`;
+const HOST_PICKER_CSS = String.raw`
+.mhp-root {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.mhp-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(100%, 240px);
+  min-height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mhp-trigger[aria-expanded='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.mhp-trigger:disabled {
+  cursor: default;
+  color: var(--dsw-alias-label-quaternary);
+}
+.mhp-trigger-icon,
+.mhp-trigger-chevron {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--dsw-alias-label-caption);
+}
+.mhp-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mhp-trigger-chevron .mhs-chevron {
+  transform: rotate(90deg);
+}
+.mhp-trigger-chevron .mhs-chevron-open {
+  transform: rotate(270deg);
+}
+.mhp-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 300px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(420px, 60vh);
+  overflow: auto;
+  padding: 6px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.mhp-menu[hidden] {
+  display: none;
+}
+.mhp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mhp-host-row,
+.mhp-workspace-row,
+.mhp-action {
+  box-sizing: border-box;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.mhp-host-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  text-align: left;
+}
+.mhp-host-row.mhp-current {
+  font-weight: 500;
+}
+.mhp-host-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mhp-host-count {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.mhp-workspaces {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 8px;
+  min-width: 0;
+}
+.mhp-workspaces[hidden] {
+  display: none;
+}
+.mhp-workspace-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+}
+.mhp-workspace-row.mhp-current {
+  background: var(--dsw-alias-bg-layer-2);
+}
+.mhp-workspace-title,
+.mhp-workspace-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mhp-workspace-title {
+  font-size: 13px;
+  line-height: 18px;
+}
+.mhp-workspace-path {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.mhp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 8px 6px;
+}
+.mhp-empty-text {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mhp-action {
+  min-height: 26px;
+  padding: 0 8px;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l4);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mhp-error {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.mhp-host-row:disabled,
+.mhp-workspace-row:disabled,
+.mhp-action:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.mhp-trigger:focus-visible,
+.mhp-host-row:focus-visible,
+.mhp-workspace-row:focus-visible,
+.mhp-action:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .mhp-trigger:hover:not(:disabled),
+  .mhp-host-row:hover:not(:disabled),
+  .mhp-workspace-row:hover:not(:disabled),
+  .mhp-action:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+@media (pointer: coarse) {
+  .mhp-trigger {
+    min-height: 32px;
+  }
+  .mhp-host-row {
+    min-height: 32px;
+  }
+}
+`;
+
+// src/ui/host-picker.ts
+const EMPTY_WORKSPACES = [];
+function buildHostGroups(hosts, workspaces, t) {
+	const local = {
+		key: "local",
+		hostId: null,
+		name: t("hostPicker.local"),
+		workspaces: []
+	};
+	const groups = [local];
+	const byHost = /* @__PURE__ */ new Map();
+	for (const host of hosts) {
+		if (host === null || host === void 0 || typeof host.id !== "string" || host.id === "") continue;
+		if (byHost.has(host.id)) continue;
+		const group = {
+			key: host.id,
+			hostId: host.id,
+			name: typeof host.name === "string" && host.name !== "" ? host.name : host.id,
+			workspaces: []
+		};
+		groups.push(group);
+		byHost.set(host.id, group);
+	}
+	for (const workspace of workspaces) {
+		if (workspace === null || workspace === void 0 || typeof workspace.workspaceId !== "string") continue;
+		const parsed = parseVirtualSessionId(workspace.workspaceId);
+		const group = parsed === null ? local : byHost.get(parsed.hostId);
+		if (group !== void 0) group.workspaces.push(workspace);
+	}
+	return groups;
+}
+function HostPicker(props) {
+	const { t, sessionId, hubStore, openWorkspaceOnHost, initializeHostWorkspace } = props;
+	const useSessionRetainInfo = props.useSessionRetainInfo;
+	const useWorkspaces = props.useWorkspaces;
+	const main = typeof useSessionRetainInfo === "function" ? useSessionRetainInfo((info) => sessionId === void 0 || (info?.retainedBy?.mainView ?? 0) > 0) : true;
+	const workspaceItems = typeof useWorkspaces === "function" ? useWorkspaces((state) => state !== null && state !== void 0 && Array.isArray(state.items) ? state.items : EMPTY_WORKSPACES) : EMPTY_WORKSPACES;
+	const workspacePhase = typeof useWorkspaces === "function" ? useWorkspaces((state) => state !== null && state !== void 0 && state.phase === "pending" ? "pending" : "ready") : "ready";
+	const hub = useHubData(hubStore);
+	const hosts = Array.isArray(hub.hosts) ? hub.hosts : [];
+	const [open, setOpen] = useState(false);
+	const [expanded, setExpanded] = useState(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState(null);
+	const rootRef = useRef(null);
+	useEffect(() => {
+		if (!open) return void 0;
+		if (typeof document === "undefined" || typeof document.addEventListener !== "function") return void 0;
+		const onPointerDown = (event) => {
+			const root = rootRef.current;
+			if (root !== null && root !== void 0 && typeof root.contains === "function" && root.contains(event.target)) return;
+			setOpen(false);
+			setExpanded(null);
+		};
+		const onKeyDown = (event) => {
+			if (event.key === "Escape") {
+				setOpen(false);
+				setExpanded(null);
+			}
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown);
+			document.removeEventListener("keydown", onKeyDown);
+		};
+	}, [open]);
+	if (!main) return null;
+	if (hosts.length === 0) return null;
+	if (hub.transportStale === true) return null;
+	const groups = buildHostGroups(hosts, workspaceItems, t);
+	const currentWorkspace = workspaceItems.find((workspace) => workspace !== null && workspace !== void 0 && typeof workspace.workspaceId === "string" && Array.isArray(workspace.sessionIds) && sessionId !== void 0 && workspace.sessionIds.includes(sessionId));
+	const parsedCurrent = currentWorkspace === void 0 ? null : parseVirtualSessionId(currentWorkspace.workspaceId);
+	const currentHostId = parsedCurrent === null ? null : parsedCurrent.hostId;
+	const currentGroup = groups.find((group) => group.hostId === currentHostId);
+	const currentName = currentGroup !== void 0 ? currentGroup.name : currentHostId !== null ? currentHostId : t("hostPicker.local");
+	const close = () => {
+		setOpen(false);
+		setExpanded(null);
+		setError(null);
+	};
+	const openTarget = async (workspaceId) => {
+		if (busy || typeof openWorkspaceOnHost !== "function") return;
+		setBusy(true);
+		setError(null);
+		try {
+			await openWorkspaceOnHost(workspaceId, sessionId);
+			close();
+		} catch (error) {
+			try {
+				console.warn("multi-host-hub: could not open host workspace:", error);
+			} catch {}
+			setError(t("hostPicker.error"));
+		} finally {
+			setBusy(false);
+		}
+	};
+	const selectHost = (group) => {
+		if (busy) return;
+		setError(null);
+		if (group.workspaces.length === 1) {
+			const only = group.workspaces[0];
+			if (only !== void 0 && typeof only.workspaceId === "string") openTarget(only.workspaceId);
+			return;
+		}
+		setExpanded((previous) => previous === group.key ? null : group.key);
+	};
+	const createDefault = async (group) => {
+		if (busy || typeof initializeHostWorkspace !== "function") return;
+		setBusy(true);
+		setError(null);
+		try {
+			const workspaceId = await initializeHostWorkspace(group.hostId);
+			if (typeof workspaceId !== "string" || workspaceId === "") {
+				setError(t("hostPicker.defaultFailed"));
+				return;
+			}
+			if (typeof openWorkspaceOnHost === "function") await openWorkspaceOnHost(workspaceId, sessionId);
+			close();
+		} catch (error) {
+			try {
+				console.warn("multi-host-hub: could not create host default workspace:", error);
+			} catch {}
+			setError(t("hostPicker.defaultFailed"));
+		} finally {
+			setBusy(false);
+		}
+	};
+	const errorNode = error !== null ? h("p", {
+		className: "mhp-error",
+		role: "alert"
+	}, error) : null;
+	const groupNodes = groups.map((group) => h("div", {
+		key: group.key,
+		className: "mhp-group"
+	}, h("button", {
+		type: "button",
+		className: `mhp-host-row${group.hostId === currentHostId ? " mhp-current" : ""}`,
+		"aria-expanded": group.workspaces.length === 1 ? void 0 : expanded === group.key,
+		disabled: busy,
+		onClick: () => {
+			selectHost(group);
+		}
+	}, h("span", { className: "mhp-host-name" }, group.name), h("span", { className: "mhp-host-count" }, String(group.workspaces.length))), h("div", {
+		className: "mhp-workspaces",
+		hidden: expanded !== group.key
+	}, group.workspaces.length === 0 ? workspacePhase !== "ready" ? h("p", { className: "mhp-empty-text" }, t("loading")) : h("div", { className: "mhp-empty" }, h("p", { className: "mhp-empty-text" }, t("hostPicker.noWorkspaces")), h("button", {
+		type: "button",
+		className: "mhp-action",
+		disabled: busy,
+		onClick: () => {
+			createDefault(group);
+		}
+	}, t("hostPicker.createDefault"))) : group.workspaces.map((workspace) => h("button", {
+		key: workspace.workspaceId,
+		type: "button",
+		className: `mhp-workspace-row${workspace.workspaceId === currentWorkspace?.workspaceId ? " mhp-current" : ""}`,
+		disabled: busy,
+		title: typeof workspace.path === "string" ? workspace.path : void 0,
+		onClick: () => {
+			openTarget(workspace.workspaceId);
+		}
+	}, h("span", { className: "mhp-workspace-title" }, workspaceLabel(workspace, t)), typeof workspace.path === "string" && workspace.path !== "" ? h("span", { className: "mhp-workspace-path" }, workspace.path) : null)))));
+	return h(Fragment, null, h("style", null, HOST_PICKER_CSS), h("div", {
+		className: "mhp-root",
+		ref: rootRef
+	}, h("button", {
+		type: "button",
+		className: "mhp-trigger",
+		"aria-expanded": open,
+		"aria-label": `${t("hostPicker.label")}: ${currentName}`,
+		title: t("hostPicker.menu"),
+		disabled: busy,
+		onClick: () => {
+			setOpen((value) => !value);
+			setExpanded(null);
+			setError(null);
+		}
+	}, h("span", {
+		className: "mhp-trigger-icon",
+		"aria-hidden": true
+	}, h(HostIcon, { size: 14 })), h("span", { className: "mhp-trigger-label" }, currentName), h("span", {
+		className: "mhp-trigger-chevron",
+		"aria-hidden": true
+	}, h(ChevronIcon, {
+		size: 12,
+		open
+	}))), h("section", {
+		className: "mhp-menu",
+		"aria-label": t("hostPicker.menu"),
+		hidden: !open
+	}, errorNode, groupNodes)));
+}
+
+// src/ui/locale.ts
+const NS = "multi-host-hub";
+const PANEL_ID = "multi-host-hub";
+const REMOTE_PANEL_ID = "multi-host-hub-session";
+const en = {
+	panel: "Multi-host hub",
+	title: "Multi-host hub",
+	refresh: "Refresh",
+	refreshing: "Refreshing…",
+	backToConversation: "Back to conversation",
+	loading: "Loading…",
+	loadError: "Could not load the hub.",
+	retry: "Retry",
+	"noHosts.title": "No hosts registered",
+	"noHosts.body": "Add a DSH host URL and auth token on the Multi-host hub's Hosts page to see its workspaces and sessions in this sidebar.",
+	openHosts: "Open hosts",
+	"host.notificationsUnavailable": "Notifications unavailable",
+	"project.noProject": "No project",
+	"session.untitled": "Untitled session",
+	"session.new": "New session",
+	"session.running": "Running",
+	"session.unread": "Unread",
+	"session.failed": "Failed",
+	"session.pendingInteraction": "Waiting for your response",
+	"workspaces.title": "Workspaces",
+	"workspaces.add": "Add workspace",
+	"workspaces.refresh": "Refresh",
+	"workspaces.empty": "No workspaces yet",
+	"workspaces.emptyHint": "Add a workspace to start a session, or manage hosts in the Multi-host hub.",
+	"workspaces.defaultName": "Default workspace",
+	"workspaces.ungrouped": "Ungrouped",
+	"workspaces.newSession": "New session",
+	"workspaces.edit": "Edit workspace",
+	"workspaces.delete": "Delete workspace",
+	"workspaces.confirmDelete": "Delete",
+	"workspaces.cancel": "Cancel",
+	"workspaces.deleteWarning": "Delete {name} from this GUI? Its sessions and files are not removed.",
+	"workspaces.deleteFailed": "Could not delete the workspace.",
+	"workspaces.addFailed": "Could not add the workspace.",
+	"hosts.title": "Hosts",
+	"hosts.empty": "No hosts yet.",
+	"hosts.emptyHint": "Add a DSH host with its URL and DSH token or sign-in URL. Settings stay on this host.",
+	"hosts.add": "Add host",
+	"hosts.edit": "Edit",
+	"hosts.remove": "Remove",
+	"hosts.confirmRemove": "Confirm removal",
+	"hosts.removeWarning": "Remove {name} and its saved tokens from this GUI?",
+	"hosts.cancel": "Cancel",
+	"hosts.save": "Save",
+	"hosts.saving": "Saving…",
+	"hosts.saved": "Host saved.",
+	"hosts.removed": "Host removed.",
+	"hosts.oauthConnected": "Cloudflare Access connected.",
+	"hosts.tokenSaved": "DSH token saved",
+	"hosts.name": "Name",
+	"hosts.url": "URL",
+	"hosts.dshToken": "DSH token or sign-in URL",
+	"hosts.namePlaceholder": "Work desktop",
+	"hosts.urlPlaceholder": "https://dsh.example.com",
+	"hosts.dshTokenPlaceholderNew": "DSH token or sign-in URL",
+	"hosts.dshTokenPlaceholderKeep": "Leave blank to keep the saved token",
+	"hosts.dshTokenHelp": "Paste the DSH token or the host sign-in URL that contains it. Pasting a sign-in URL fills the URL field when it is empty.",
+	"hosts.oauth.help": "For a host behind Cloudflare Access, enable Managed OAuth on its Access application and allow {uri} as a redirect URI (see the README for the cf CLI steps), then use Sign in.",
+	"hosts.oauth.signIn": "Sign in with Cloudflare Access",
+	"hosts.oauth.reconnect": "Re-authenticate",
+	"hosts.oauth.connected": "Cloudflare Access connected",
+	"hosts.oauth.required": "Cloudflare Access sign-in is required.",
+	"hosts.oauth.error.unavailable": "Managed OAuth is not available for this host. Enable it on its Access application and allow {uri} as a redirect URI (see the README for the cf CLI steps).",
+	"hosts.oauth.error.registration": "Cloudflare Access client registration failed. Allow {uri} as a redirect URI on the host's Access application (see the README for the cf CLI steps).",
+	"hosts.oauth.error.denied": "Cloudflare Access denied the sign-in.",
+	"hosts.oauth.error.expired": "The sign-in session expired. Start sign-in again.",
+	"hosts.oauth.error.token": "Could not complete Cloudflare Access sign-in. Try again.",
+	"hosts.oauth.error.popupBlocked": "The browser blocked the sign-in window. Allow pop-ups for this site and try again.",
+	"hosts.oauth.error.restart": "The hub host has not loaded the sign-in route yet. Restart DSH web and try again.",
+	"hosts.oauth.error.generic": "Could not start Cloudflare Access sign-in.",
+	"hosts.formTitleAdd": "Add host",
+	"hosts.formTitleEdit": "Edit host",
+	"hosts.error.name": "Enter a name of 80 characters or fewer.",
+	"hosts.error.url": "Enter an http(s) URL without a query or fragment.",
+	"hosts.error.dshToken": "Enter the host's DSH token or sign-in URL.",
+	"hosts.error.authUrlMismatch": "The sign-in URL does not match the host URL. Update the URL or use the sign-in URL for this host.",
+	"hosts.error.notFound": "The host no longer exists. Refresh and try again.",
+	"hosts.error.storage": "Could not save host settings. Try again.",
+	"hosts.error.generic": "The host settings were not accepted.",
+	"error.access-required": "Cloudflare Access sign-in is required. Open the Multi-host hub Hosts page and sign in to this host.",
+	"error.auth-failed": "The host rejected the auth token.",
+	"error.timeout": "The host did not respond in time.",
+	"error.unreachable": "Could not reach the host.",
+	"error.forbidden": "The host refused the request. Check its trusted host settings.",
+	"error.http": "The host returned an error.",
+	"error.protocol": "The host returned an unexpected response.",
+	"error.remote-error": "The host reported an error.",
+	"sessionPanel.loading": "Loading conversation…",
+	"sessionPanel.loadFailed": "Could not load the conversation.",
+	"sessionPanel.reconnect": "Reconnect",
+	"sessionPanel.empty": "No messages yet.",
+	"sessionPanel.noSession": "No remote session selected.",
+	"sessionPanel.placeholder": "Message this session…",
+	"sessionPanel.send": "Send",
+	"sessionPanel.sending": "Sending…",
+	"sessionPanel.stop": "Stop",
+	"sessionPanel.stopping": "Stopping…",
+	"sessionPanel.sendFailed": "Could not send the message.",
+	"sessionPanel.stopFailed": "Could not stop the session.",
+	"sessionPanel.tool": "Tool",
+	"sessionPanel.reasoning": "Reasoning",
+	"sessionPanel.olderHidden": "Older messages are not loaded.",
+	"sessionPanel.streamEnded": "The live stream ended.",
+	"sessionPanel.title": "Remote session",
+	"transport.stale": "The transport router is no longer available. Reload the page to apply the current plugin configuration.",
+	"hostPicker.label": "Host",
+	"hostPicker.menu": "Choose host",
+	"hostPicker.local": "Local",
+	"hostPicker.noWorkspaces": "No workspaces on this host",
+	"hostPicker.createDefault": "Create default workspace",
+	"hostPicker.error": "Could not switch to this host.",
+	"hostPicker.defaultFailed": "Could not create a default workspace on this host."
+};
+const ja = {
+	panel: "マルチホストハブ",
+	title: "マルチホストハブ",
+	refresh: "更新",
+	refreshing: "更新中…",
+	backToConversation: "会話に戻る",
+	loading: "読み込み中…",
+	loadError: "ハブを読み込めませんでした。",
+	retry: "再試行",
+	"noHosts.title": "ホストが登録されていません",
+	"noHosts.body": "「マルチホストハブ」のホストページで DSH ホストの URL と認証トークンを追加すると、このサイドバーにそのワークスペースとセッションが表示されます。",
+	openHosts: "ホストを開く",
+	"host.notificationsUnavailable": "通知を取得できません",
+	"project.noProject": "プロジェクトなし",
+	"session.untitled": "無題のセッション",
+	"session.new": "新しいセッション",
+	"session.running": "実行中",
+	"session.unread": "未読",
+	"session.failed": "失敗",
+	"session.pendingInteraction": "応答待ち",
+	"workspaces.title": "ワークスペース",
+	"workspaces.add": "ワークスペースを追加",
+	"workspaces.refresh": "更新",
+	"workspaces.empty": "ワークスペースはまだありません",
+	"workspaces.emptyHint": "ワークスペースを追加してセッションを開始するか、マルチホストハブでホストを管理します。",
+	"workspaces.defaultName": "デフォルトワークスペース",
+	"workspaces.ungrouped": "未分類",
+	"workspaces.newSession": "新しいセッション",
+	"workspaces.edit": "ワークスペースを編集",
+	"workspaces.delete": "ワークスペースを削除",
+	"workspaces.confirmDelete": "削除",
+	"workspaces.cancel": "キャンセル",
+	"workspaces.deleteWarning": "この GUI から {name} を削除しますか? セッションとファイルは削除されません。",
+	"workspaces.deleteFailed": "ワークスペースを削除できませんでした。",
+	"workspaces.addFailed": "ワークスペースを追加できませんでした。",
+	"hosts.title": "ホスト",
+	"hosts.empty": "ホストはまだありません。",
+	"hosts.emptyHint": "DSH ホストの URL と認証トークンまたは認証 URL を追加します。設定はこのホストに保存されます。",
+	"hosts.add": "ホストを追加",
+	"hosts.edit": "編集",
+	"hosts.remove": "削除",
+	"hosts.confirmRemove": "削除を確定",
+	"hosts.removeWarning": "{name} と保存済みトークンをこの GUI から削除しますか?",
+	"hosts.cancel": "キャンセル",
+	"hosts.save": "保存",
+	"hosts.saving": "保存中…",
+	"hosts.saved": "ホストを保存しました。",
+	"hosts.removed": "ホストを削除しました。",
+	"hosts.oauthConnected": "Cloudflare Access に接続しました。",
+	"hosts.tokenSaved": "DSH トークン保存済み",
+	"hosts.name": "名前",
+	"hosts.url": "URL",
+	"hosts.dshToken": "DSH 認証トークンまたは認証 URL",
+	"hosts.namePlaceholder": "仕事用デスクトップ",
+	"hosts.urlPlaceholder": "https://dsh.example.com",
+	"hosts.dshTokenPlaceholderNew": "DSH 認証トークンまたは認証 URL",
+	"hosts.dshTokenPlaceholderKeep": "空欄のまま保存済みトークンを使用",
+	"hosts.dshTokenHelp": "DSH 認証トークン、またはトークンを含むホストの認証 URL を貼り付けます。認証 URL を貼り付けると、URL 欄が空のときは URL を自動入力します。",
+	"hosts.oauth.help": "Cloudflare Access 配下のホストでは、Access アプリケーションで Managed OAuth を有効にしてリダイレクト URI に {uri} を追加してから「サインイン」を押してください（手順は README の cf CLI の項を参照）。",
+	"hosts.oauth.signIn": "Cloudflare Access でサインイン",
+	"hosts.oauth.reconnect": "再認証",
+	"hosts.oauth.connected": "Cloudflare Access 接続済み",
+	"hosts.oauth.required": "Cloudflare Access へのサインインが必要です。",
+	"hosts.oauth.error.unavailable": "このホストでは Managed OAuth を利用できません。Access アプリケーションで有効にし、リダイレクト URI に {uri} を追加してください（手順は README の cf CLI の項を参照）。",
+	"hosts.oauth.error.registration": "Cloudflare Access のクライアント登録に失敗しました。Access アプリケーションでリダイレクト URI に {uri} を追加してください（手順は README の cf CLI の項を参照）。",
+	"hosts.oauth.error.denied": "Cloudflare Access によりサインインが拒否されました。",
+	"hosts.oauth.error.expired": "サインインの有効期限が切れました。もう一度サインインしてください。",
+	"hosts.oauth.error.token": "Cloudflare Access のサインインを完了できませんでした。もう一度お試しください。",
+	"hosts.oauth.error.popupBlocked": "ブラウザーがサインイン ウィンドウをブロックしました。このサイトのポップアップを許可して再試行してください。",
+	"hosts.oauth.error.restart": "ハブのホスト側がまだサインイン操作に更新されていません。DSH web を再起動してからもう一度お試しください。",
+	"hosts.oauth.error.generic": "Cloudflare Access のサインインを開始できませんでした。",
+	"hosts.formTitleAdd": "ホストを追加",
+	"hosts.formTitleEdit": "ホストを編集",
+	"hosts.error.name": "80 文字以内の名前を入力してください。",
+	"hosts.error.url": "クエリやフラグメントを含まない http(s) URL を入力してください。",
+	"hosts.error.dshToken": "ホストの DSH 認証トークンまたは認証 URL を入力してください。",
+	"hosts.error.authUrlMismatch": "認証 URL がホストの URL と一致しません。URL を修正するか、このホストの認証 URL を使用してください。",
+	"hosts.error.notFound": "ホストは存在しません。更新してからもう一度お試しください。",
+	"hosts.error.storage": "ホスト設定を保存できませんでした。もう一度お試しください。",
+	"hosts.error.generic": "ホスト設定が受け付けられませんでした。",
+	"error.access-required": "Cloudflare Access へのサインインが必要です。「マルチホストハブ」のホストページでこのホストにサインインしてください。",
+	"error.auth-failed": "ホストが認証トークンを拒否しました。",
+	"error.timeout": "ホストが時間内に応答しませんでした。",
+	"error.unreachable": "ホストに接続できませんでした。",
+	"error.forbidden": "ホストがリクエストを拒否しました。ホストの信頼設定を確認してください。",
+	"error.http": "ホストがエラーを返しました。",
+	"error.protocol": "ホストから予期しない応答が返りました。",
+	"error.remote-error": "ホストがエラーを報告しました。",
+	"sessionPanel.loading": "セッションを読み込み中…",
+	"sessionPanel.loadFailed": "会話を読み込めませんでした。",
+	"sessionPanel.reconnect": "再接続",
+	"sessionPanel.empty": "メッセージはまだありません。",
+	"sessionPanel.noSession": "リモートセッションが選択されていません。",
+	"sessionPanel.placeholder": "このセッションにメッセージを送信…",
+	"sessionPanel.send": "送信",
+	"sessionPanel.sending": "送信中…",
+	"sessionPanel.stop": "停止",
+	"sessionPanel.stopping": "停止中…",
+	"sessionPanel.sendFailed": "メッセージを送信できませんでした。",
+	"sessionPanel.stopFailed": "セッションを停止できませんでした。",
+	"sessionPanel.tool": "ツール",
+	"sessionPanel.reasoning": "推論",
+	"sessionPanel.olderHidden": "古いメッセージは読み込まれていません。",
+	"sessionPanel.streamEnded": "ライブストリームが終了しました。",
+	"sessionPanel.title": "リモートセッション",
+	"transport.stale": "transport ルーターを利用できません。ページを再読み込みして現在のプラグイン設定を反映してください。",
+	"hostPicker.label": "ホスト",
+	"hostPicker.menu": "ホストを選択",
+	"hostPicker.local": "ローカル",
+	"hostPicker.noWorkspaces": "このホストにはワークスペースがありません",
+	"hostPicker.createDefault": "デフォルトワークスペースを作成",
+	"hostPicker.error": "このホストに切り替えられませんでした。",
+	"hostPicker.defaultFailed": "このホストにデフォルトワークスペースを作成できませんでした。"
+};
+const zh = {
+	panel: "多主机中心",
+	title: "多主机中心",
+	refresh: "刷新",
+	refreshing: "正在刷新…",
+	backToConversation: "返回对话",
+	loading: "正在加载…",
+	loadError: "无法加载多主机中心。",
+	retry: "重试",
+	"noHosts.title": "尚未注册主机",
+	"noHosts.body": "在“多主机中心”的主机页面添加 DSH 主机的 URL 和认证令牌，即可在此侧边栏查看其工作区和会话。",
+	openHosts: "打开主机",
+	"host.notificationsUnavailable": "通知不可用",
+	"project.noProject": "无项目",
+	"session.untitled": "未命名会话",
+	"session.new": "新建会话",
+	"session.running": "运行中",
+	"session.unread": "未读",
+	"session.failed": "失败",
+	"session.pendingInteraction": "等待你的操作",
+	"workspaces.title": "工作区",
+	"workspaces.add": "添加工作区",
+	"workspaces.refresh": "刷新",
+	"workspaces.empty": "尚无工作区",
+	"workspaces.emptyHint": "添加工作区以开始会话，或在多主机中心管理主机。",
+	"workspaces.defaultName": "默认工作区",
+	"workspaces.ungrouped": "未分组",
+	"workspaces.newSession": "新建会话",
+	"workspaces.edit": "编辑工作区",
+	"workspaces.delete": "删除工作区",
+	"workspaces.confirmDelete": "删除",
+	"workspaces.cancel": "取消",
+	"workspaces.deleteWarning": "从此 GUI 删除 {name}？其会话和文件不会被删除。",
+	"workspaces.deleteFailed": "无法删除工作区。",
+	"workspaces.addFailed": "无法添加工作区。",
+	"hosts.title": "主机",
+	"hosts.empty": "尚无主机。",
+	"hosts.emptyHint": "添加 DSH 主机的 URL 和认证令牌或登录 URL。设置保存在当前主机上。",
+	"hosts.add": "添加主机",
+	"hosts.edit": "编辑",
+	"hosts.remove": "移除",
+	"hosts.confirmRemove": "确认移除",
+	"hosts.removeWarning": "从此 GUI 移除 {name} 及其保存的令牌？",
+	"hosts.cancel": "取消",
+	"hosts.save": "保存",
+	"hosts.saving": "正在保存…",
+	"hosts.saved": "主机已保存。",
+	"hosts.removed": "主机已移除。",
+	"hosts.oauthConnected": "已连接 Cloudflare Access。",
+	"hosts.tokenSaved": "DSH 令牌已保存",
+	"hosts.name": "名称",
+	"hosts.url": "URL",
+	"hosts.dshToken": "DSH 令牌或登录 URL",
+	"hosts.namePlaceholder": "工作台式机",
+	"hosts.urlPlaceholder": "https://dsh.example.com",
+	"hosts.dshTokenPlaceholderNew": "DSH 令牌或登录 URL",
+	"hosts.dshTokenPlaceholderKeep": "留空以保留已保存的令牌",
+	"hosts.dshTokenHelp": "粘贴 DSH 令牌或包含该令牌的主机登录 URL。粘贴登录 URL 时，如果 URL 字段为空，会自动填入其 URL。",
+	"hosts.oauth.help": "对于位于 Cloudflare Access 后的主机，请在其 Access 应用上启用 Managed OAuth 并允许重定向 URI {uri}（步骤见 README 中的 cf CLI 部分），然后登录。",
+	"hosts.oauth.signIn": "使用 Cloudflare Access 登录",
+	"hosts.oauth.reconnect": "重新认证",
+	"hosts.oauth.connected": "Cloudflare Access 已连接",
+	"hosts.oauth.required": "需要登录 Cloudflare Access。",
+	"hosts.oauth.error.unavailable": "此主机无法使用 Managed OAuth。请在其 Access 应用上启用它并允许重定向 URI {uri}（步骤见 README 中的 cf CLI 部分）。",
+	"hosts.oauth.error.registration": "Cloudflare Access 客户端注册失败。请在主机的 Access 应用上允许重定向 URI {uri}（步骤见 README 中的 cf CLI 部分）。",
+	"hosts.oauth.error.denied": "Cloudflare Access 拒绝了此次登录。",
+	"hosts.oauth.error.expired": "登录会话已过期。请重新登录。",
+	"hosts.oauth.error.token": "无法完成 Cloudflare Access 登录。请重试。",
+	"hosts.oauth.error.popupBlocked": "浏览器阻止了登录窗口。请允许此站点弹出窗口后重试。",
+	"hosts.oauth.error.restart": "当前主机的中心尚未加载登录路由。请重启 DSH web 后重试。",
+	"hosts.oauth.error.generic": "无法开始 Cloudflare Access 登录。",
+	"hosts.formTitleAdd": "添加主机",
+	"hosts.formTitleEdit": "编辑主机",
+	"hosts.error.name": "请输入不超过 80 个字符的名称。",
+	"hosts.error.url": "请输入不带查询参数或片段的 http(s) URL。",
+	"hosts.error.dshToken": "请输入主机的 DSH 令牌或登录 URL。",
+	"hosts.error.authUrlMismatch": "登录 URL 与主机 URL 不一致。请修改 URL，或使用该主机的登录 URL。",
+	"hosts.error.notFound": "主机已不存在。请刷新后重试。",
+	"hosts.error.storage": "无法保存主机设置。请重试。",
+	"hosts.error.generic": "主机设置未被接受。",
+	"error.access-required": "需要登录 Cloudflare Access。请在“多主机中心”的主机页面登录此主机。",
+	"error.auth-failed": "主机拒绝了认证令牌。",
+	"error.timeout": "主机未及时响应。",
+	"error.unreachable": "无法连接到主机。",
+	"error.forbidden": "主机拒绝了请求。请检查主机的受信任主机设置。",
+	"error.http": "主机返回了错误。",
+	"error.protocol": "主机返回了意外的响应。",
+	"error.remote-error": "主机报告了错误。",
+	"sessionPanel.loading": "正在加载会话…",
+	"sessionPanel.loadFailed": "无法加载对话。",
+	"sessionPanel.reconnect": "重新连接",
+	"sessionPanel.empty": "尚无消息。",
+	"sessionPanel.noSession": "未选择远程会话。",
+	"sessionPanel.placeholder": "向此会话发送消息…",
+	"sessionPanel.send": "发送",
+	"sessionPanel.sending": "正在发送…",
+	"sessionPanel.stop": "停止",
+	"sessionPanel.stopping": "正在停止…",
+	"sessionPanel.sendFailed": "无法发送消息。",
+	"sessionPanel.stopFailed": "无法停止会话。",
+	"sessionPanel.tool": "工具",
+	"sessionPanel.reasoning": "推理",
+	"sessionPanel.olderHidden": "较早的消息未加载。",
+	"sessionPanel.streamEnded": "实时流已结束。",
+	"sessionPanel.title": "远程会话",
+	"transport.stale": "transport 路由器已不可用。请重新加载页面以应用当前的插件配置。",
+	"hostPicker.label": "主机",
+	"hostPicker.menu": "选择主机",
+	"hostPicker.local": "本机",
+	"hostPicker.noWorkspaces": "此主机上没有工作区",
+	"hostPicker.createDefault": "创建默认工作区",
+	"hostPicker.error": "无法切换到此主机。",
+	"hostPicker.defaultFailed": "无法在此主机上创建默认工作区。"
+};
 
 // src/ui/management.ts
 const HOST_ERROR_KEYS = {
@@ -3710,6 +4167,148 @@ function apply(ctx) {
 			if (pending !== null && pending !== void 0 && typeof pending.catch === "function") pending.catch(() => {});
 		} catch {}
 	};
+	const waitForWorkspace = (workspaceId, timeoutMs = 5e3) => {
+		const list = workspaces !== void 0 && workspaces !== null ? workspaces.list : void 0;
+		const has = () => {
+			try {
+				const snapshot = list !== void 0 && list !== null && typeof list.getSnapshot === "function" ? list.getSnapshot() : null;
+				return snapshot !== null && snapshot !== void 0 && Array.isArray(snapshot.items) && snapshot.items.some((item) => item !== null && item !== void 0 && item.workspaceId === workspaceId);
+			} catch {
+				return false;
+			}
+		};
+		if (has()) return Promise.resolve(true);
+		if (list === void 0 || list === null || typeof list.subscribe !== "function") return Promise.resolve(false);
+		return new Promise((resolve) => {
+			let settled = false;
+			let timer = null;
+			let unsubscribe = null;
+			const finish = (value) => {
+				if (settled) return;
+				settled = true;
+				if (timer !== null) clearTimeout(timer);
+				if (typeof unsubscribe === "function") try {
+					unsubscribe();
+				} catch {}
+				resolve(value);
+			};
+			try {
+				unsubscribe = list.subscribe(() => {
+					if (has()) finish(true);
+				});
+			} catch {
+				finish(false);
+				return;
+			}
+			if (has()) {
+				finish(true);
+				return;
+			}
+			timer = setTimeout(() => {
+				finish(has());
+			}, timeoutMs);
+		});
+	};
+	const initializeHostWorkspace = async (hostId) => {
+		if (hostId === null) {
+			if (workspaces === void 0 || workspaces === null || typeof workspaces.initializeDefault !== "function") return null;
+			const workspace = await workspaces.initializeDefault();
+			return workspace !== void 0 && workspace !== null && typeof workspace.workspaceId === "string" ? workspace.workspaceId : null;
+		}
+		const result = await requestJson(ROUTE_PATHS.workspace, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ hostId })
+		});
+		if (!result.ok || !isObject(result.data) || result.data.ok !== true) return null;
+		const workspace = isObject(result.data.workspace) ? result.data.workspace : null;
+		const rawId = workspace !== null && typeof workspace.workspaceId === "string" ? workspace.workspaceId : "";
+		if (rawId === "") return null;
+		const virtualId = virtualSessionId(hostId, rawId);
+		if (virtualId === "") return null;
+		return await waitForWorkspace(virtualId) ? virtualId : null;
+	};
+	const moveDraft = (fromSessionId, toSessionId) => {
+		if (fromSessionId === void 0 || fromSessionId === toSessionId) return;
+		if (sessions === void 0 || sessions === null || typeof sessions.scope !== "function") return;
+		const conversation = readService(ctx, "conversation");
+		if (conversation === void 0 || conversation === null) return;
+		const input = conversation.input;
+		if (input === void 0 || input === null || typeof input.for !== "function") return;
+		let fromScope;
+		let toScope;
+		try {
+			fromScope = sessions.scope(fromSessionId);
+			toScope = sessions.scope(toSessionId);
+		} catch {
+			return;
+		}
+		if (fromScope === void 0 || fromScope === null || toScope === void 0 || toScope === null) return;
+		let from;
+		let to;
+		try {
+			from = input.for(fromScope);
+			to = input.for(toScope);
+		} catch {
+			return;
+		}
+		if (from === void 0 || from === null || to === void 0 || to === null) return;
+		let state;
+		try {
+			state = from.state !== void 0 && from.state !== null && typeof from.state.getSnapshot === "function" ? from.state.getSnapshot() : null;
+		} catch {
+			state = null;
+		}
+		if (state === null || state === void 0) return;
+		if (state.phase !== "plain" && state.phase !== "claimed") return;
+		const attachmentIds = Array.isArray(state.attachmentIds) ? state.attachmentIds : [];
+		if (attachmentIds.length > 0) {
+			let accepted = false;
+			try {
+				accepted = typeof to.addAttachments === "function" && to.addAttachments(attachmentIds) === true;
+			} catch {
+				accepted = false;
+			}
+			if (!accepted) return;
+		}
+		if (attachmentIds.length > 0) try {
+			const binding = typeof sessions.binding === "function" ? sessions.binding(toSessionId) : void 0;
+			let ordinary = true;
+			if (binding !== void 0 && binding !== null && binding.session !== void 0 && binding.session !== null && typeof binding.session.getSnapshot === "function") try {
+				ordinary = binding.session.getSnapshot().subagent === null;
+			} catch {
+				ordinary = true;
+			}
+			if (typeof conversation.rebindDraftFiles === "function") conversation.rebindDraftFiles(toSessionId, attachmentIds, ordinary);
+		} catch {}
+		let draftInput = null;
+		try {
+			const snapshot = from.draftSnapshot;
+			if (snapshot !== null && snapshot !== void 0 && typeof snapshot === "object" && typeof snapshot.text === "string") draftInput = snapshot;
+		} catch {
+			draftInput = null;
+		}
+		if (draftInput === null) draftInput = typeof state.draft === "string" ? state.draft : "";
+		const draftText = typeof draftInput === "string" ? draftInput : draftInput.text;
+		if (draftText !== "") try {
+			to.setDraft(draftInput);
+			from.setDraft("");
+		} catch {
+			if (typeof draftInput !== "string") try {
+				to.setDraft(draftText);
+				from.setDraft("");
+			} catch {}
+		}
+		if (attachmentIds.length > 0 && typeof from.removeAttachment === "function") try {
+			for (const id of attachmentIds) from.removeAttachment(id);
+		} catch {}
+	};
+	const openWorkspaceOnHost = async (workspaceId, fromSessionId) => {
+		if (uiWorkspace === void 0 || uiWorkspace === null || typeof uiWorkspace.openWorkspace !== "function") throw new Error("uiWorkspace is unavailable");
+		await uiWorkspace.openWorkspace(workspaceId, (toSessionId) => {
+			moveDraft(fromSessionId, toSessionId);
+		});
+	};
 	const markRemoteRead = (hostId, sessionId, refresh = false, attemptKey) => {
 		if (typeof hostId !== "string" || hostId === "" || typeof sessionId !== "string" || sessionId === "") return;
 		const sessionKey = `${hostId}:${sessionId}`;
@@ -3810,7 +4409,21 @@ function apply(ctx) {
 			hooks: { directoryFlowAvailable }
 		})
 	}, WorkspaceSidebar));
-	else probeTransport(hubStore);
+	else {
+		probeTransport(hubStore);
+		const slots = ctx.slots;
+		slots.inject("conversation.hero.options", () => slots.register({
+			name: "conversation.hero.options",
+			id: "multi-host-hub.host",
+			order: 100,
+			locale: NS,
+			inject: () => ({
+				hubStore,
+				openWorkspaceOnHost,
+				initializeHostWorkspace
+			})
+		}, HostPicker));
+	}
 	ctx.effect(() => () => {
 		try {
 			const panel = ctx.layout.panelInfo.getSnapshot();

@@ -52,6 +52,30 @@ export function RefreshIcon(props: { size?: number }) {
     }))
 }
 
+export function HostIcon(props: { size?: number }) {
+  const size = typeof props.size === 'number' ? props.size : 14
+  return h('svg', svgProps(size),
+    h('rect', {
+      x: 2.5,
+      y: 3,
+      width: 11,
+      height: 4,
+      rx: 1,
+      stroke: 'currentColor',
+      strokeWidth: 1.2,
+    }),
+    h('rect', {
+      x: 2.5,
+      y: 9,
+      width: 11,
+      height: 4,
+      rx: 1,
+      stroke: 'currentColor',
+      strokeWidth: 1.2,
+    }),
+    h('path', { d: 'M5 5h.01M5 11h.01', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+}
+
 export function ChevronIcon(props: { size?: number; open?: boolean }) {
   const size = typeof props.size === 'number' ? props.size : 12
   return h('svg', { ...svgProps(size), className: props.open === true ? 'mhs-chevron mhs-chevron-open' : 'mhs-chevron' },

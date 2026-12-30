@@ -129,6 +129,7 @@ core が登録するルート:
 | `/api/multi-host-hub/oauth/callback` | GET | Cloudflare Access コールバック |
 | `/api/multi-host-hub/session` | POST | フォールバック UI の prompt/cancel/markRead |
 | `/api/multi-host-hub/session/follow` | GET | フォールバック UI のセッション follow |
+| `/api/multi-host-hub/workspace` | POST | 新規セッションのホスト選択からホストのデフォルトワークスペースを初期化 |
 
 ### 3.3 transport（リモートトランスポート）
 
@@ -178,11 +179,14 @@ root 行の Client 半身。Host 側の `apply` は core が担う。
 | api | `src/ui/api.ts` | 管理 API とセッション API の呼び出し |
 | store | `src/ui/store.ts` | ホスト一覧・集約の取得とポーリング、選択中セッション |
 | management | `src/ui/management.ts` | ハブ管理ページとサイドバー項目 |
+| host-picker | `src/ui/host-picker.ts` | 新規セッションページのホスト選択、ホスト別ワークスペース一覧、デフォルトワークスペース初期化 |
 | fallback/sidebar | `src/ui/fallback/sidebar.ts` | transport 未導入時のワークスペース一覧 |
 | fallback/session | `src/ui/fallback/session.ts` | transport 未導入時のリモートセッションパネル |
 | locale / style | `src/ui/locale.ts`、`src/ui/style.ts` | 表示文言とスタイル |
 
 transport の有無は現在 marker で判定している。marker は注入 script と UI の間の内部ハンドシェイクであり、UI から直接読む判定を 1 か所（`transportAvailable()`）に閉じ込める。marker がある場合の起動時 probe も同じモジュールに置く。UI を複数の Client パッケージへ分ける場合は、marker を読む小さな Client プラグインが `multiHostTransport` サービスを `ctx.provide` し、他の Client コンポーネントが `inject` する形にする（別パッケージのルート行が必要）。
+
+transport が導入されている場合、UI は `conversation.hero.options` にホストピッカーを登録する。新規セッションページのホスト選択は、ローカルと登録済みリモートホストを並べ、選択したホストの既存ワークスペースを `workspace/follow` の仮想 ID から一覧する。ワークスペースが無いホストでは core の `/api/multi-host-hub/workspace` にホスト ID を送ってデフォルトワークスペースを初期化し、`workspace/follow` に仮想ワークスペースが届いてから `uiWorkspace.openWorkspace` でブランクセッションを開く。ホスト切替時は現在のブランクセッションの下書きと添付を移動する。
 
 フォールバック UI は transport が無い場合の互換経路なので、当面は ui 内のモジュールに留める。独立した Client パッケージへ分けると、パッケージごとにルート行と `./client` が必要になり、インストールと共有コードのコストが増える。transport が安定してフォールバックを廃止するときに削除する。
 
@@ -237,7 +241,7 @@ transport 行は Host 専用のサブパス行。Plugin Manager の `readPluginM
 ## 5. 依存関係とライフサイクル
 
 ```
-ui ──HTTP──▶ core（/hosts, /aggregate, /session, /session/follow）
+ui ──HTTP──▶ core（/hosts, /aggregate, /session, /session/follow, /workspace）
 ui ──marker を読む──▶ 注入 transport script（内部ハンドシェイク）
 注入 transport script ──HTTP──▶ core（/hosts）
 注入 transport script ──HTTP──▶ transport（/transport/*）
