@@ -34,8 +34,8 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 let react = require("react");
 react = __toESM(react, 1);
 
-// src/virtual-session.ts
-/** Virtual Session identities that route a remote Session through the local client transport. */
+// src/protocol/ids.ts
+/** Shared virtual Session, synthetic event, and host id formats. */
 const VIRTUAL_SESSION_PREFIX = "mhh:";
 const INVALID_PART = /[\s\u0000-\u001f\u007f:]/;
 function validPart(value, maxLength) {
@@ -67,13 +67,226 @@ function parseVirtualSessionId(id) {
 	};
 }
 
-// src/client.ts
+// src/protocol/routes.ts
+/** Shared HTTP paths and transport marker for the multi-host hub. */
+const API_ROOT = "/api/multi-host-hub";
+/** Route suffixes below `API_ROOT`. */
+const ROUTE_PATHS = {
+	hosts: "/hosts",
+	aggregate: "/aggregate",
+	oauthCallback: "/oauth/callback",
+	session: "/session",
+	sessionFollow: "/session/follow",
+	transportSessions: "/transport/sessions",
+	transportRpc: "/transport/rpc",
+	transportStream: "/transport/stream",
+	transportStreamItem: "/transport/stream/item",
+	transportStreamEnd: "/transport/stream/end",
+	transportUpload: "/transport/upload"
+};
+const HOSTS_PATH = `${API_ROOT}${ROUTE_PATHS.hosts}`;
+const AGGREGATE_PATH = `${API_ROOT}${ROUTE_PATHS.aggregate}`;
+const OAUTH_CALLBACK_PATH = `${API_ROOT}${ROUTE_PATHS.oauthCallback}`;
+const SESSION_PATH = `${API_ROOT}${ROUTE_PATHS.session}`;
+const SESSION_FOLLOW_PATH = `${API_ROOT}${ROUTE_PATHS.sessionFollow}`;
+const TRANSPORT_SESSIONS_PATH = `${API_ROOT}${ROUTE_PATHS.transportSessions}`;
+const TRANSPORT_RPC_PATH = `${API_ROOT}${ROUTE_PATHS.transportRpc}`;
+const TRANSPORT_STREAM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStream}`;
+const TRANSPORT_STREAM_ITEM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamItem}`;
+const TRANSPORT_STREAM_END_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamEnd}`;
+const TRANSPORT_UPLOAD_PATH = `${API_ROOT}${ROUTE_PATHS.transportUpload}`;
+/** Global marker set by the injected transport script. */
+const TRANSPORT_MARKER = "__DSH_MULTI_HOST_TRANSPORT__";
+
+// src/ui/api.ts
+async function requestJson(path, init) {
+	const options = init === void 0 ? {} : init;
+	const headers = Object.assign({ accept: "application/json" }, options.headers === void 0 ? {} : options.headers);
+	const response = await fetch(`${API_ROOT}${path}`, {
+		cache: "no-store",
+		...options,
+		headers
+	});
+	let data = null;
+	try {
+		data = await response.json();
+	} catch {
+		data = null;
+	}
+	return {
+		ok: response.ok,
+		status: response.status,
+		data
+	};
+}
+async function postSessionAction(hostId, sessionId, action, extra) {
+	return requestJson(ROUTE_PATHS.session, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			hostId,
+			sessionId,
+			action,
+			...extra ?? {}
+		})
+	});
+}
+
+// src/ui/react.ts
 const h = react.createElement;
+const Fragment = react.Fragment;
 const { useCallback, useEffect, useMemo, useRef, useState } = react;
+
+// src/ui/icons.ts
+function svgProps(size) {
+	return {
+		width: size,
+		height: size,
+		viewBox: "0 0 16 16",
+		fill: "none",
+		"aria-hidden": true,
+		focusable: false
+	};
+}
+function HubIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 16;
+	return h("svg", {
+		width: size,
+		height: size,
+		viewBox: "0 0 36 36",
+		fill: "none",
+		"aria-hidden": true,
+		focusable: false
+	}, h("circle", {
+		cx: 18,
+		cy: 18,
+		r: 3.2,
+		fill: "currentColor"
+	}), h("circle", {
+		cx: 8.5,
+		cy: 10,
+		r: 2.4,
+		stroke: "currentColor",
+		strokeWidth: 1.6
+	}), h("circle", {
+		cx: 27.5,
+		cy: 10,
+		r: 2.4,
+		stroke: "currentColor",
+		strokeWidth: 1.6
+	}), h("circle", {
+		cx: 8.5,
+		cy: 26,
+		r: 2.4,
+		stroke: "currentColor",
+		strokeWidth: 1.6
+	}), h("circle", {
+		cx: 27.5,
+		cy: 26,
+		r: 2.4,
+		stroke: "currentColor",
+		strokeWidth: 1.6
+	}), h("path", {
+		d: "M10.4 11.3 15.6 15.7M25.6 11.3 20.4 15.7M10.4 24.7 15.6 20.3M25.6 24.7 20.4 20.3",
+		stroke: "currentColor",
+		strokeWidth: 1.4,
+		strokeLinecap: "round"
+	}));
+}
+function PlusIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 16;
+	return h("svg", svgProps(size), h("path", {
+		d: "M8 3v10M3 8h10",
+		stroke: "currentColor",
+		strokeWidth: 1.5,
+		strokeLinecap: "round"
+	}));
+}
+function RefreshIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 16;
+	return h("svg", svgProps(size), h("path", {
+		d: "M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.5H10",
+		stroke: "currentColor",
+		strokeWidth: 1.4,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
+}
+function ChevronIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 12;
+	return h("svg", {
+		...svgProps(size),
+		className: props.open === true ? "mhs-chevron mhs-chevron-open" : "mhs-chevron"
+	}, h("path", {
+		d: "M6 4l4 4-4 4",
+		stroke: "currentColor",
+		strokeWidth: 1.5,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
+}
+function FolderCloseIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinejoin: "round"
+	}));
+}
+function FolderOpenIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v.5H4.2L2.6 12H2V4.5z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinejoin: "round"
+	}), h("path", {
+		d: "M4.2 6.5H14l-1.4 5.5H2.6L4.2 6.5z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinejoin: "round"
+	}));
+}
+function NewSessionIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M3.5 3h9a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5v-9A.5.5 0 0 1 3.5 3z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinejoin: "round"
+	}), h("path", {
+		d: "M8 5.5v5M5.5 8h5",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinecap: "round"
+	}));
+}
+function EditIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M10.5 2.5l3 3L6 13H3v-3l7.5-7.5z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
+}
+function DeleteIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v4M9.2 7v4",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
+}
+
+// src/ui/locale.ts
 const NS = "multi-host-hub";
 const PANEL_ID = "multi-host-hub";
 const REMOTE_PANEL_ID = "multi-host-hub-session";
-const API_ROOT = "/api/multi-host-hub";
 const en = {
 	panel: "Multi-host hub",
 	title: "Multi-host hub",
@@ -178,7 +391,8 @@ const en = {
 	"sessionPanel.reasoning": "Reasoning",
 	"sessionPanel.olderHidden": "Older messages are not loaded.",
 	"sessionPanel.streamEnded": "The live stream ended.",
-	"sessionPanel.title": "Remote session"
+	"sessionPanel.title": "Remote session",
+	"transport.stale": "The transport router is no longer available. Reload the page to apply the current plugin configuration."
 };
 const ja = {
 	panel: "マルチホストハブ",
@@ -284,7 +498,8 @@ const ja = {
 	"sessionPanel.reasoning": "推論",
 	"sessionPanel.olderHidden": "古いメッセージは読み込まれていません。",
 	"sessionPanel.streamEnded": "ライブストリームが終了しました。",
-	"sessionPanel.title": "リモートセッション"
+	"sessionPanel.title": "リモートセッション",
+	"transport.stale": "transport ルーターを利用できません。ページを再読み込みして現在のプラグイン設定を反映してください。"
 };
 const zh = {
 	panel: "多主机中心",
@@ -390,8 +605,295 @@ const zh = {
 	"sessionPanel.reasoning": "推理",
 	"sessionPanel.olderHidden": "较早的消息未加载。",
 	"sessionPanel.streamEnded": "实时流已结束。",
-	"sessionPanel.title": "远程会话"
+	"sessionPanel.title": "远程会话",
+	"transport.stale": "transport 路由器已不可用。请重新加载页面以应用当前的插件配置。"
 };
+
+// src/ui/util.ts
+function isObject(value) {
+	return typeof value === "object" && value !== null;
+}
+function projectLabel(cwd, t) {
+	if (typeof cwd !== "string" || cwd === "") return t("project.noProject");
+	const parts = cwd.split(/[\\/]+/).filter(Boolean);
+	const last = parts[parts.length - 1];
+	return last !== void 0 ? last : cwd;
+}
+function pathBasename(path) {
+	if (typeof path !== "string" || path === "") return "";
+	const parts = path.split(/[\\/]+/).filter(Boolean);
+	return parts[parts.length - 1] ?? "";
+}
+function displayTitle(title, t) {
+	return typeof title === "string" && title.trim() !== "" ? title : t("session.untitled");
+}
+function errorMessage(error, t) {
+	const base = t(`error.${isObject(error) && typeof error.code === "string" && [
+		"access-required",
+		"auth-failed",
+		"timeout",
+		"unreachable",
+		"forbidden",
+		"http",
+		"protocol",
+		"remote-error"
+	].includes(error.code) ? error.code : "unreachable"}`);
+	const detail = isObject(error) && typeof error.detail === "string" ? error.detail.trim() : "";
+	return detail === "" ? base : `${base} (${detail})`;
+}
+function workspaceLabel(workspace, t) {
+	const title = workspace && typeof workspace.title === "string" ? workspace.title.trim() : "";
+	if (title === "default-workspace") return t("workspaces.defaultName");
+	if (title !== "") return title;
+	const base = pathBasename(workspace ? workspace.path : void 0);
+	if (base === "default-workspace") return t("workspaces.defaultName");
+	return base !== "" ? base : t("project.noProject");
+}
+function compactTime(value) {
+	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "";
+	const date = new Date(value);
+	const now = /* @__PURE__ */ new Date();
+	const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+	try {
+		const lang = typeof document !== "undefined" && document.documentElement && document.documentElement.lang ? document.documentElement.lang : void 0;
+		if (sameDay) return new Intl.DateTimeFormat(lang, {
+			hour: "2-digit",
+			minute: "2-digit",
+			hour12: false
+		}).format(date);
+		return new Intl.DateTimeFormat(lang, {
+			month: "numeric",
+			day: "numeric"
+		}).format(date);
+	} catch {
+		const pad = (part) => String(part).padStart(2, "0");
+		return sameDay ? `${pad(date.getHours())}:${pad(date.getMinutes())}` : `${date.getMonth() + 1}/${date.getDate()}`;
+	}
+}
+function mapValue(map, key) {
+	if (map === null || map === void 0) return void 0;
+	if (typeof map.get === "function") return map.get(key);
+	if (typeof map === "object") return map[key];
+}
+function hostDisplay(hostById, item) {
+	const host = hostById.get(item.hostId);
+	if (host !== void 0 && typeof host.name === "string" && typeof host.url === "string") return {
+		name: host.name,
+		url: host.url
+	};
+	return {
+		name: typeof item.hostName === "string" ? item.hostName : item.hostId,
+		url: typeof item.hostUrl === "string" ? item.hostUrl : ""
+	};
+}
+function groupRemoteSessions(sessions, t) {
+	const groups = /* @__PURE__ */ new Map();
+	for (const session of sessions) {
+		if (!isObject(session) || typeof session.sessionId !== "string" || typeof session.hostId !== "string") continue;
+		const cwd = typeof session.cwd === "string" && session.cwd !== "" ? session.cwd : null;
+		const label = projectLabel(cwd, t);
+		const key = cwd !== null ? `cwd:${cwd}` : "no-project";
+		let group = groups.get(key);
+		if (group === void 0) {
+			group = {
+				key,
+				label,
+				cwd,
+				sessions: [],
+				latest: 0
+			};
+			groups.set(key, group);
+		}
+		group.sessions.push(session);
+		const time = typeof session.updatedAt === "number" && Number.isFinite(session.updatedAt) ? session.updatedAt : 0;
+		if (time > group.latest) group.latest = time;
+	}
+	const list = [...groups.values()];
+	for (const group of list) group.sessions.sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0));
+	list.sort((left, right) => right.latest - left.latest);
+	return list;
+}
+function readService(ctx, name) {
+	try {
+		if (typeof ctx.get === "function") {
+			const value = ctx.get(name);
+			if (value !== void 0 && value !== null) return value;
+		}
+	} catch {}
+	return ctx[name];
+}
+function documentIsVisible() {
+	if (typeof document === "undefined") return true;
+	if (document.visibilityState !== "visible") return false;
+	return typeof document.hasFocus === "function" ? document.hasFocus() : true;
+}
+function markReadAttemptKey(hostId, sessionId, fetchedAt) {
+	return `${hostId}:${sessionId}:${fetchedAt === null ? "null" : String(fetchedAt)}`;
+}
+
+// src/ui/store.ts
+const EMPTY_HUB_SNAPSHOT = {
+	hosts: [],
+	hostsLoaded: false,
+	aggregate: null,
+	loading: true,
+	refreshing: false,
+	loadError: null,
+	remoteSession: null,
+	transportStale: false
+};
+function normalizeHostList(data) {
+	if (!isObject(data) || !Array.isArray(data.hosts)) return null;
+	const hosts = [];
+	for (const host of data.hosts) {
+		if (!isObject(host) || typeof host.id !== "string" || typeof host.name !== "string" || typeof host.url !== "string") continue;
+		const oauth = isObject(host.oauth) ? {
+			connected: host.oauth.connected === true,
+			expiresAt: typeof host.oauth.expiresAt === "number" && Number.isFinite(host.oauth.expiresAt) ? host.oauth.expiresAt : null
+		} : {
+			connected: false,
+			expiresAt: null
+		};
+		hosts.push({
+			id: host.id,
+			name: host.name,
+			url: host.url,
+			oauth
+		});
+	}
+	return hosts;
+}
+function normalizeAggregate(data) {
+	if (!isObject(data) || !Array.isArray(data.hosts) || !Array.isArray(data.sessions) || !Array.isArray(data.notifications)) return null;
+	return {
+		fetchedAt: typeof data.fetchedAt === "number" && Number.isFinite(data.fetchedAt) ? data.fetchedAt : null,
+		hosts: data.hosts.filter((host) => isObject(host) && typeof host.id === "string"),
+		sessions: data.sessions.filter((session) => isObject(session) && typeof session.sessionId === "string" && typeof session.hostId === "string"),
+		notifications: data.notifications.filter((item) => isObject(item) && typeof item.sessionId === "string" && typeof item.hostId === "string")
+	};
+}
+function createHubStore() {
+	let state = { ...EMPTY_HUB_SNAPSHOT };
+	const listeners = /* @__PURE__ */ new Set();
+	let seq = 0;
+	let inFlight = null;
+	const emit = () => {
+		for (const listener of [...listeners]) try {
+			listener();
+		} catch {}
+	};
+	const update = (patch) => {
+		state = {
+			...state,
+			...patch
+		};
+		emit();
+	};
+	const getSnapshot = () => state;
+	const subscribe = (listener) => {
+		listeners.add(listener);
+		return () => {
+			listeners.delete(listener);
+		};
+	};
+	const refresh = (quiet = false) => {
+		if (quiet === true && inFlight !== null) return inFlight;
+		const current = ++seq;
+		if (quiet !== true) update({ refreshing: true });
+		let promise = null;
+		const run = async () => {
+			try {
+				const [hostsResult, aggregateResult] = await Promise.all([requestJson(ROUTE_PATHS.hosts), requestJson(ROUTE_PATHS.aggregate)]);
+				if (current !== seq) return false;
+				const nextHosts = hostsResult.ok ? normalizeHostList(hostsResult.data) : null;
+				const nextAggregate = aggregateResult.ok ? normalizeAggregate(aggregateResult.data) : null;
+				if (nextHosts === null || nextAggregate === null) {
+					const failed = !hostsResult.ok ? hostsResult : !aggregateResult.ok ? aggregateResult : null;
+					throw new Error(failed !== null ? `HTTP ${failed.status}` : "unexpected hub response");
+				}
+				state = {
+					...state,
+					hosts: nextHosts,
+					aggregate: nextAggregate,
+					hostsLoaded: true,
+					loadError: null,
+					loading: false,
+					refreshing: false
+				};
+				emit();
+				return true;
+			} catch (error) {
+				if (current !== seq) return false;
+				state = {
+					...state,
+					loadError: error instanceof Error ? error.message : String(error),
+					loading: false,
+					refreshing: false
+				};
+				emit();
+				return false;
+			} finally {
+				if (inFlight === promise) inFlight = null;
+			}
+		};
+		promise = run();
+		inFlight = promise;
+		return promise;
+	};
+	const openRemoteSession = (hostId, sessionId) => {
+		if (typeof hostId !== "string" || hostId === "" || typeof sessionId !== "string" || sessionId === "") return;
+		update({ remoteSession: {
+			hostId,
+			sessionId
+		} });
+	};
+	const closeRemoteSession = () => {
+		if (state.remoteSession === null) return;
+		update({ remoteSession: null });
+	};
+	const markTransportStale = () => {
+		if (state.transportStale) return;
+		update({ transportStale: true });
+	};
+	return {
+		getSnapshot,
+		subscribe,
+		refresh,
+		openRemoteSession,
+		closeRemoteSession,
+		markTransportStale
+	};
+}
+function useHubData(store) {
+	const [snapshot, setSnapshot] = useState(() => store ? store.getSnapshot() : EMPTY_HUB_SNAPSHOT);
+	useEffect(() => {
+		if (!store) return void 0;
+		let cancelled = false;
+		const sync = () => {
+			if (!cancelled) setSnapshot(store.getSnapshot());
+		};
+		const unsubscribe = typeof store.subscribe === "function" ? store.subscribe(sync) : () => {};
+		sync();
+		store.refresh(false);
+		const tick = () => {
+			if (!cancelled && typeof document !== "undefined" && document.visibilityState === "visible") store.refresh(true);
+		};
+		const timer = setInterval(tick, 15e3);
+		const onVisibility = () => {
+			tick();
+		};
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+		return () => {
+			cancelled = true;
+			if (typeof unsubscribe === "function") unsubscribe();
+			clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+		};
+	}, [store]);
+	return snapshot;
+}
+
+// src/ui/style.ts
 const CSS = String.raw`
 .mhh-page {
   display: flex;
@@ -1425,180 +1927,8 @@ const SESSION_CSS = String.raw`
     font-size: 16px;
   }
 }`;
-const EMPTY_HUB_SNAPSHOT = {
-	hosts: [],
-	hostsLoaded: false,
-	aggregate: null,
-	loading: true,
-	refreshing: false,
-	loadError: null,
-	remoteSession: null
-};
-function isObject(value) {
-	return typeof value === "object" && value !== null;
-}
-function normalizeHostList(data) {
-	if (!isObject(data) || !Array.isArray(data.hosts)) return null;
-	const hosts = [];
-	for (const host of data.hosts) {
-		if (!isObject(host) || typeof host.id !== "string" || typeof host.name !== "string" || typeof host.url !== "string") continue;
-		const oauth = isObject(host.oauth) ? {
-			connected: host.oauth.connected === true,
-			expiresAt: typeof host.oauth.expiresAt === "number" && Number.isFinite(host.oauth.expiresAt) ? host.oauth.expiresAt : null
-		} : {
-			connected: false,
-			expiresAt: null
-		};
-		hosts.push({
-			id: host.id,
-			name: host.name,
-			url: host.url,
-			oauth
-		});
-	}
-	return hosts;
-}
-function normalizeAggregate(data) {
-	if (!isObject(data) || !Array.isArray(data.hosts) || !Array.isArray(data.sessions) || !Array.isArray(data.notifications)) return null;
-	return {
-		fetchedAt: typeof data.fetchedAt === "number" && Number.isFinite(data.fetchedAt) ? data.fetchedAt : null,
-		hosts: data.hosts.filter((host) => isObject(host) && typeof host.id === "string"),
-		sessions: data.sessions.filter((session) => isObject(session) && typeof session.sessionId === "string" && typeof session.hostId === "string"),
-		notifications: data.notifications.filter((item) => isObject(item) && typeof item.sessionId === "string" && typeof item.hostId === "string")
-	};
-}
-async function requestJson(path, init) {
-	const options = init === void 0 ? {} : init;
-	const headers = Object.assign({ accept: "application/json" }, options.headers === void 0 ? {} : options.headers);
-	const response = await fetch(`${API_ROOT}${path}`, {
-		cache: "no-store",
-		...options,
-		headers
-	});
-	let data = null;
-	try {
-		data = await response.json();
-	} catch {
-		data = null;
-	}
-	return {
-		ok: response.ok,
-		status: response.status,
-		data
-	};
-}
-async function postSessionAction(hostId, sessionId, action, extra) {
-	return requestJson("/session", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({
-			hostId,
-			sessionId,
-			action,
-			...extra ?? {}
-		})
-	});
-}
-function projectLabel(cwd, t) {
-	if (typeof cwd !== "string" || cwd === "") return t("project.noProject");
-	const parts = cwd.split(/[\\/]+/).filter(Boolean);
-	const last = parts[parts.length - 1];
-	return last !== void 0 ? last : cwd;
-}
-function pathBasename(path) {
-	if (typeof path !== "string" || path === "") return "";
-	const parts = path.split(/[\\/]+/).filter(Boolean);
-	return parts[parts.length - 1] ?? "";
-}
-function displayTitle(title, t) {
-	return typeof title === "string" && title.trim() !== "" ? title : t("session.untitled");
-}
-function errorMessage(error, t) {
-	const base = t(`error.${isObject(error) && typeof error.code === "string" && [
-		"access-required",
-		"auth-failed",
-		"timeout",
-		"unreachable",
-		"forbidden",
-		"http",
-		"protocol",
-		"remote-error"
-	].includes(error.code) ? error.code : "unreachable"}`);
-	const detail = isObject(error) && typeof error.detail === "string" ? error.detail.trim() : "";
-	return detail === "" ? base : `${base} (${detail})`;
-}
-function workspaceLabel(workspace, t) {
-	const title = workspace && typeof workspace.title === "string" ? workspace.title.trim() : "";
-	if (title === "default-workspace") return t("workspaces.defaultName");
-	if (title !== "") return title;
-	const base = pathBasename(workspace ? workspace.path : void 0);
-	if (base === "default-workspace") return t("workspaces.defaultName");
-	return base !== "" ? base : t("project.noProject");
-}
-function compactTime(value) {
-	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "";
-	const date = new Date(value);
-	const now = /* @__PURE__ */ new Date();
-	const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-	try {
-		const lang = typeof document !== "undefined" && document.documentElement && document.documentElement.lang ? document.documentElement.lang : void 0;
-		if (sameDay) return new Intl.DateTimeFormat(lang, {
-			hour: "2-digit",
-			minute: "2-digit",
-			hour12: false
-		}).format(date);
-		return new Intl.DateTimeFormat(lang, {
-			month: "numeric",
-			day: "numeric"
-		}).format(date);
-	} catch {
-		const pad = (part) => String(part).padStart(2, "0");
-		return sameDay ? `${pad(date.getHours())}:${pad(date.getMinutes())}` : `${date.getMonth() + 1}/${date.getDate()}`;
-	}
-}
-function mapValue(map, key) {
-	if (map === null || map === void 0) return void 0;
-	if (typeof map.get === "function") return map.get(key);
-	if (typeof map === "object") return map[key];
-}
-function hostDisplay(hostById, item) {
-	const host = hostById.get(item.hostId);
-	if (host !== void 0 && typeof host.name === "string" && typeof host.url === "string") return {
-		name: host.name,
-		url: host.url
-	};
-	return {
-		name: typeof item.hostName === "string" ? item.hostName : item.hostId,
-		url: typeof item.hostUrl === "string" ? item.hostUrl : ""
-	};
-}
-function groupRemoteSessions(sessions, t) {
-	const groups = /* @__PURE__ */ new Map();
-	for (const session of sessions) {
-		if (!isObject(session) || typeof session.sessionId !== "string" || typeof session.hostId !== "string") continue;
-		const cwd = typeof session.cwd === "string" && session.cwd !== "" ? session.cwd : null;
-		const label = projectLabel(cwd, t);
-		const key = cwd !== null ? `cwd:${cwd}` : "no-project";
-		let group = groups.get(key);
-		if (group === void 0) {
-			group = {
-				key,
-				label,
-				cwd,
-				sessions: [],
-				latest: 0
-			};
-			groups.set(key, group);
-		}
-		group.sessions.push(session);
-		const time = typeof session.updatedAt === "number" && Number.isFinite(session.updatedAt) ? session.updatedAt : 0;
-		if (time > group.latest) group.latest = time;
-	}
-	const list = [...groups.values()];
-	for (const group of list) group.sessions.sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0));
-	list.sort((left, right) => right.latest - left.latest);
-	return list;
-}
+
+// src/ui/management.ts
 const HOST_ERROR_KEYS = {
 	"invalid-name": "hosts.error.name",
 	"invalid-url": "hosts.error.url",
@@ -1647,327 +1977,6 @@ function authUrlBase(raw) {
 	else if (path.endsWith("/connect")) path = path.slice(0, -8);
 	return `${parsed.origin}${path}`;
 }
-function createHubStore() {
-	let state = { ...EMPTY_HUB_SNAPSHOT };
-	const listeners = /* @__PURE__ */ new Set();
-	let seq = 0;
-	let inFlight = null;
-	const emit = () => {
-		for (const listener of [...listeners]) try {
-			listener();
-		} catch {}
-	};
-	const update = (patch) => {
-		state = {
-			...state,
-			...patch
-		};
-		emit();
-	};
-	const getSnapshot = () => state;
-	const subscribe = (listener) => {
-		listeners.add(listener);
-		return () => {
-			listeners.delete(listener);
-		};
-	};
-	const refresh = (quiet = false) => {
-		if (quiet === true && inFlight !== null) return inFlight;
-		const current = ++seq;
-		if (quiet !== true) update({ refreshing: true });
-		let promise = null;
-		const run = async () => {
-			try {
-				const [hostsResult, aggregateResult] = await Promise.all([requestJson("/hosts"), requestJson("/aggregate")]);
-				if (current !== seq) return false;
-				const nextHosts = hostsResult.ok ? normalizeHostList(hostsResult.data) : null;
-				const nextAggregate = aggregateResult.ok ? normalizeAggregate(aggregateResult.data) : null;
-				if (nextHosts === null || nextAggregate === null) {
-					const failed = !hostsResult.ok ? hostsResult : !aggregateResult.ok ? aggregateResult : null;
-					throw new Error(failed !== null ? `HTTP ${failed.status}` : "unexpected hub response");
-				}
-				state = {
-					...state,
-					hosts: nextHosts,
-					aggregate: nextAggregate,
-					hostsLoaded: true,
-					loadError: null,
-					loading: false,
-					refreshing: false
-				};
-				emit();
-				return true;
-			} catch (error) {
-				if (current !== seq) return false;
-				state = {
-					...state,
-					loadError: error instanceof Error ? error.message : String(error),
-					loading: false,
-					refreshing: false
-				};
-				emit();
-				return false;
-			} finally {
-				if (inFlight === promise) inFlight = null;
-			}
-		};
-		promise = run();
-		inFlight = promise;
-		return promise;
-	};
-	const openRemoteSession = (hostId, sessionId) => {
-		if (typeof hostId !== "string" || hostId === "" || typeof sessionId !== "string" || sessionId === "") return;
-		update({ remoteSession: {
-			hostId,
-			sessionId
-		} });
-	};
-	const closeRemoteSession = () => {
-		if (state.remoteSession === null) return;
-		update({ remoteSession: null });
-	};
-	return {
-		getSnapshot,
-		subscribe,
-		refresh,
-		openRemoteSession,
-		closeRemoteSession
-	};
-}
-function useHubData(store) {
-	const [snapshot, setSnapshot] = useState(() => store ? store.getSnapshot() : EMPTY_HUB_SNAPSHOT);
-	useEffect(() => {
-		if (!store) return void 0;
-		let cancelled = false;
-		const sync = () => {
-			if (!cancelled) setSnapshot(store.getSnapshot());
-		};
-		const unsubscribe = typeof store.subscribe === "function" ? store.subscribe(sync) : () => {};
-		sync();
-		store.refresh(false);
-		const tick = () => {
-			if (!cancelled && typeof document !== "undefined" && document.visibilityState === "visible") store.refresh(true);
-		};
-		const timer = setInterval(tick, 15e3);
-		const onVisibility = () => {
-			tick();
-		};
-		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
-		return () => {
-			cancelled = true;
-			if (typeof unsubscribe === "function") unsubscribe();
-			clearInterval(timer);
-			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
-		};
-	}, [store]);
-	return snapshot;
-}
-function readService(ctx, name) {
-	try {
-		if (typeof ctx.get === "function") {
-			const value = ctx.get(name);
-			if (value !== void 0 && value !== null) return value;
-		}
-	} catch {}
-	return ctx[name];
-}
-function svgProps(size) {
-	return {
-		width: size,
-		height: size,
-		viewBox: "0 0 16 16",
-		fill: "none",
-		"aria-hidden": true,
-		focusable: false
-	};
-}
-function HubIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 16;
-	return h("svg", {
-		width: size,
-		height: size,
-		viewBox: "0 0 36 36",
-		fill: "none",
-		"aria-hidden": true,
-		focusable: false
-	}, h("circle", {
-		cx: 18,
-		cy: 18,
-		r: 3.2,
-		fill: "currentColor"
-	}), h("circle", {
-		cx: 8.5,
-		cy: 10,
-		r: 2.4,
-		stroke: "currentColor",
-		strokeWidth: 1.6
-	}), h("circle", {
-		cx: 27.5,
-		cy: 10,
-		r: 2.4,
-		stroke: "currentColor",
-		strokeWidth: 1.6
-	}), h("circle", {
-		cx: 8.5,
-		cy: 26,
-		r: 2.4,
-		stroke: "currentColor",
-		strokeWidth: 1.6
-	}), h("circle", {
-		cx: 27.5,
-		cy: 26,
-		r: 2.4,
-		stroke: "currentColor",
-		strokeWidth: 1.6
-	}), h("path", {
-		d: "M10.4 11.3 15.6 15.7M25.6 11.3 20.4 15.7M10.4 24.7 15.6 20.3M25.6 24.7 20.4 20.3",
-		stroke: "currentColor",
-		strokeWidth: 1.4,
-		strokeLinecap: "round"
-	}));
-}
-function PlusIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 16;
-	return h("svg", svgProps(size), h("path", {
-		d: "M8 3v10M3 8h10",
-		stroke: "currentColor",
-		strokeWidth: 1.5,
-		strokeLinecap: "round"
-	}));
-}
-function RefreshIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 16;
-	return h("svg", svgProps(size), h("path", {
-		d: "M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.5H10",
-		stroke: "currentColor",
-		strokeWidth: 1.4,
-		strokeLinecap: "round",
-		strokeLinejoin: "round"
-	}));
-}
-function ChevronIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 12;
-	return h("svg", {
-		...svgProps(size),
-		className: props.open === true ? "mhs-chevron mhs-chevron-open" : "mhs-chevron"
-	}, h("path", {
-		d: "M6 4l4 4-4 4",
-		stroke: "currentColor",
-		strokeWidth: 1.5,
-		strokeLinecap: "round",
-		strokeLinejoin: "round"
-	}));
-}
-function FolderCloseIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 14;
-	return h("svg", svgProps(size), h("path", {
-		d: "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7z",
-		stroke: "currentColor",
-		strokeWidth: 1.2,
-		strokeLinejoin: "round"
-	}));
-}
-function FolderOpenIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 14;
-	return h("svg", svgProps(size), h("path", {
-		d: "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v.5H4.2L2.6 12H2V4.5z",
-		stroke: "currentColor",
-		strokeWidth: 1.2,
-		strokeLinejoin: "round"
-	}), h("path", {
-		d: "M4.2 6.5H14l-1.4 5.5H2.6L4.2 6.5z",
-		stroke: "currentColor",
-		strokeWidth: 1.2,
-		strokeLinejoin: "round"
-	}));
-}
-function NewSessionIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 14;
-	return h("svg", svgProps(size), h("path", {
-		d: "M3.5 3h9a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5v-9A.5.5 0 0 1 3.5 3z",
-		stroke: "currentColor",
-		strokeWidth: 1.2,
-		strokeLinejoin: "round"
-	}), h("path", {
-		d: "M8 5.5v5M5.5 8h5",
-		stroke: "currentColor",
-		strokeWidth: 1.2,
-		strokeLinecap: "round"
-	}));
-}
-function EditIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 14;
-	return h("svg", svgProps(size), h("path", {
-		d: "M10.5 2.5l3 3L6 13H3v-3l7.5-7.5z",
-		stroke: "currentColor",
-		strokeWidth: 1.2,
-		strokeLinecap: "round",
-		strokeLinejoin: "round"
-	}));
-}
-function DeleteIcon(props) {
-	const size = typeof props.size === "number" ? props.size : 14;
-	return h("svg", svgProps(size), h("path", {
-		d: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v4M9.2 7v4",
-		stroke: "currentColor",
-		strokeWidth: 1.2,
-		strokeLinecap: "round",
-		strokeLinejoin: "round"
-	}));
-}
-function statusDot(kind, label) {
-	return h("span", {
-		key: kind,
-		className: `mhs-dot mhs-dot-${kind}`,
-		role: "img",
-		"aria-label": label,
-		title: label
-	});
-}
-function rowKeyHandler(action) {
-	return (event) => {
-		if (event.target !== event.currentTarget) return;
-		if (event.key !== "Enter" && event.key !== " ") return;
-		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-		event.preventDefault();
-		action();
-	};
-}
-function actionButton(kind, label, name, onClick, Icon) {
-	return h("button", {
-		key: kind,
-		type: "button",
-		className: `mhs-action mhs-action-${kind}`,
-		"aria-label": `${label}: ${name}`,
-		title: label,
-		onClick: (event) => {
-			event.stopPropagation();
-			onClick();
-		},
-		onKeyDown: (event) => {
-			event.stopPropagation();
-		}
-	}, h(Icon, { size: 14 }));
-}
-function isLocalSessionVisible(summary, archived, currentSessionId) {
-	if (!isObject(summary)) return false;
-	if (typeof summary.id === "string" && summary.id.startsWith("mhh:")) return false;
-	if (summary.origin === "subagent" || summary.origin === "side") return false;
-	if (summary.blank === true && summary.id !== currentSessionId) return false;
-	if (archived.has(summary.id)) return false;
-	return true;
-}
-function visibleLocalSessions(ids, byId, archived, currentSessionId) {
-	if (!Array.isArray(ids)) return [];
-	const list = [];
-	for (const id of ids) {
-		const summary = byId[id];
-		if (!isLocalSessionVisible(summary, archived, currentSessionId)) continue;
-		list.push(summary);
-	}
-	list.sort((left, right) => (typeof right.updatedAt === "number" ? right.updatedAt : 0) - (typeof left.updatedAt === "number" ? left.updatedAt : 0));
-	return list;
-}
 function HostForm(props) {
 	const { t, host, onSaved, onCancel } = props;
 	const editing = host !== null;
@@ -1990,7 +1999,7 @@ function HostForm(props) {
 		};
 		if (host !== null) payload.id = host.id;
 		try {
-			const result = await requestJson("/hosts", {
+			const result = await requestJson(ROUTE_PATHS.hosts, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify(payload)
@@ -2092,7 +2101,7 @@ function HostsTab(props) {
 	const [oauthError, setOauthError] = useState(null);
 	const [pendingFlow, setPendingFlow] = useState(null);
 	const popupRef = useRef(null);
-	const redirectUri = typeof window !== "undefined" && window.location ? `${window.location.origin}/api/multi-host-hub/oauth/callback` : "";
+	const redirectUri = typeof window !== "undefined" && window.location ? `${window.location.origin}${OAUTH_CALLBACK_PATH}` : "";
 	useEffect(() => {
 		if (editing !== null && editing !== "new" && !hosts.some((host) => host.id === editing)) setEditing(null);
 	}, [hosts, editing]);
@@ -2124,7 +2133,7 @@ function HostsTab(props) {
 		const timer = setInterval(async () => {
 			if (cancelled) return;
 			try {
-				const result = await requestJson("/hosts");
+				const result = await requestJson(ROUTE_PATHS.hosts);
 				if (cancelled || !result.ok || !isObject(result.data) || !Array.isArray(result.data.hosts)) return;
 				const target = result.data.hosts.find((host) => isObject(host) && host.id === flow.hostId);
 				const oauth = isObject(target) && isObject(target.oauth) ? target.oauth : null;
@@ -2174,7 +2183,7 @@ function HostsTab(props) {
 		};
 		let result;
 		try {
-			result = await requestJson("/hosts", {
+			result = await requestJson(ROUTE_PATHS.hosts, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({
@@ -2218,7 +2227,7 @@ function HostsTab(props) {
 		setBusy(true);
 		setErrorKey(null);
 		try {
-			const result = await requestJson("/hosts", {
+			const result = await requestJson(ROUTE_PATHS.hosts, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({
@@ -2244,7 +2253,7 @@ function HostsTab(props) {
 		setOauthError(null);
 		await onChanged("saved");
 	}, [onChanged]);
-	return h(react.Fragment, null, h("div", { className: "mhh-section-head" }, h("h2", { className: "mhh-section-title" }, t("hosts.title")), editing === null ? h("button", {
+	return h(Fragment, null, h("div", { className: "mhh-section-head" }, h("h2", { className: "mhh-section-title" }, t("hosts.title")), editing === null ? h("button", {
 		type: "button",
 		className: "mhh-btn mhh-btn-primary mhh-btn-small",
 		onClick: () => {
@@ -2283,7 +2292,7 @@ function HostsTab(props) {
 		return h("li", {
 			key: host.id,
 			className: "mhh-host-row"
-		}, h("div", { className: "mhh-host-main" }, h("span", { className: "mhh-host-name" }, host.name), h("span", { className: "mhh-host-url" }, host.url)), h("div", { className: "mhh-host-actions" }, h("span", { className: "mhh-badge mhh-badge-neutral" }, t("hosts.tokenSaved")), !isConfirming ? h(react.Fragment, null, h("button", {
+		}, h("div", { className: "mhh-host-main" }, h("span", { className: "mhh-host-name" }, host.name), h("span", { className: "mhh-host-url" }, host.url)), h("div", { className: "mhh-host-actions" }, h("span", { className: "mhh-badge mhh-badge-neutral" }, t("hosts.tokenSaved")), !isConfirming ? h(Fragment, null, h("button", {
 			type: "button",
 			className: "mhh-btn mhh-btn-small",
 			disabled: busy,
@@ -2300,14 +2309,14 @@ function HostsTab(props) {
 				setConfirming(host.id);
 				setErrorKey(null);
 			}
-		}, t("hosts.remove"))) : null), h("div", { className: "mhh-host-access" }, oauth.connected === true ? h(react.Fragment, null, h("span", { className: "mhh-badge mhh-badge-success" }, t("hosts.oauth.connected")), h("button", {
+		}, t("hosts.remove"))) : null), h("div", { className: "mhh-host-access" }, oauth.connected === true ? h(Fragment, null, h("span", { className: "mhh-badge mhh-badge-success" }, t("hosts.oauth.connected")), h("button", {
 			type: "button",
 			className: "mhh-btn mhh-btn-small",
 			disabled: busy,
 			onClick: () => {
 				signIn(host);
 			}
-		}, t("hosts.oauth.reconnect"))) : accessRequired ? h(react.Fragment, null, h("span", { className: "mhh-host-access-text" }, t("hosts.oauth.required")), h("button", {
+		}, t("hosts.oauth.reconnect"))) : accessRequired ? h(Fragment, null, h("span", { className: "mhh-host-access-text" }, t("hosts.oauth.required")), h("button", {
 			type: "button",
 			className: "mhh-btn mhh-btn-primary mhh-btn-small",
 			disabled: busy,
@@ -2335,7 +2344,7 @@ function HubPage(props) {
 	const t = props.t;
 	const closePanel = props.closePanel;
 	const hubStore = props.hubStore;
-	const { hosts, hostsLoaded, aggregate, loading, refreshing, loadError } = useHubData(hubStore);
+	const { hosts, hostsLoaded, aggregate, loading, refreshing, loadError, transportStale } = useHubData(hubStore);
 	const [activityKey, setActivityKey] = useState(null);
 	const activityTimer = useRef(null);
 	const announce = useCallback((key) => {
@@ -2384,7 +2393,10 @@ function HubPage(props) {
 	}, t("backToConversation")))), activityKey !== null ? h("p", {
 		className: "mhh-activity",
 		role: "status"
-	}, t(activityKey)) : null, loadError !== null ? h("div", {
+	}, t(activityKey)) : null, transportStale === true ? h("div", {
+		className: "mhh-banner",
+		role: "alert"
+	}, h("span", null, t("transport.stale"))) : null, loadError !== null ? h("div", {
 		className: "mhh-banner",
 		role: "alert"
 	}, h("span", null, t("loadError"), " ", h("span", { className: "mhh-detail" }, loadError)), h("button", {
@@ -2402,135 +2414,8 @@ function HubPage(props) {
 		onChanged: hostsChanged
 	}))));
 }
-function LocalWorkspaceRow(props) {
-	const workspace = props.workspace;
-	const t = props.t;
-	const useWorkspaceAccess = props.useWorkspaceAccess;
-	const canCreate = useWorkspaceAccess(workspace.workspaceId, "session/create") !== false;
-	const canRename = useWorkspaceAccess(workspace.workspaceId, "workspace/rename") !== false;
-	const canDelete = useWorkspaceAccess(workspace.workspaceId, "workspace/delete") !== false;
-	const label = workspaceLabel(workspace, t);
-	const expanded = props.expanded === true;
-	return h("div", {
-		className: `mhs-row mhs-workspace-row${canCreate || canRename || canDelete ? " mhs-has-actions" : ""}`,
-		role: "treeitem",
-		tabIndex: 0,
-		"aria-expanded": expanded,
-		onClick: props.onToggle,
-		onKeyDown: rowKeyHandler(props.onToggle)
-	}, h("span", {
-		className: "mhs-row-chevron",
-		"aria-hidden": true
-	}, h(ChevronIcon, { open: expanded })), h("span", {
-		className: `mhs-row-folder${props.containsCurrent === true ? " mhs-folder-active" : ""}`,
-		"aria-hidden": true
-	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
-		className: "mhs-row-title",
-		title: label
-	}, label), typeof props.sessionCount === "number" && props.sessionCount > 0 ? h("span", { className: "mhs-row-meta" }, String(props.sessionCount)) : null, h("span", {
-		className: "mhs-row-actions",
-		onClick: (event) => {
-			event.stopPropagation();
-		}
-	}, canCreate ? actionButton("newSession", t("workspaces.newSession"), label, () => props.onStartSession(workspace.workspaceId), NewSessionIcon) : null, canRename ? actionButton("edit", t("workspaces.edit"), label, () => props.onEdit(workspace.workspaceId), EditIcon) : null, canDelete ? actionButton("delete", t("workspaces.delete"), label, () => props.onDelete(workspace.workspaceId), DeleteIcon) : null));
-}
-function LocalSessionRow(props) {
-	const t = props.t;
-	const session = props.session;
-	const status = props.status;
-	const running = status !== void 0 && status !== null && typeof status.running === "boolean" ? status.running : session.running === true;
-	const pending = status !== void 0 && status !== null && status.pendingInteraction !== void 0 && status.pendingInteraction !== null;
-	const unread = status !== void 0 && status !== null && status.completionUnread === true;
-	const failed = status !== void 0 && status !== null && status.completionFailed === true;
-	const title = session.blank === true ? t("session.new") : displayTitle(session.title, t);
-	const dots = [];
-	if (running) dots.push(statusDot("running", t("session.running")));
-	if (pending) dots.push(statusDot("pending", t("session.pendingInteraction")));
-	if (unread) dots.push(statusDot("unread", t("session.unread")));
-	if (failed) dots.push(statusDot("failed", t("session.failed")));
-	const selected = props.selected === true;
-	return h("div", {
-		className: `mhs-row mhs-session-row${selected ? " mhs-selected" : ""}`,
-		role: "treeitem",
-		"aria-selected": selected,
-		tabIndex: 0,
-		onClick: () => props.onOpen(session.id),
-		onKeyDown: rowKeyHandler(() => props.onOpen(session.id))
-	}, h("span", { className: "mhs-status" }, dots), h("span", {
-		className: "mhs-row-title",
-		title
-	}, title), h("span", { className: "mhs-row-time" }, compactTime(session.updatedAt)));
-}
-function RemoteWorkspaceRow(props) {
-	const group = props.group;
-	const expanded = props.expanded === true;
-	const title = group.cwd !== null && typeof group.cwd === "string" && group.cwd !== "" ? group.cwd : group.label;
-	return h("div", {
-		className: "mhs-row mhs-workspace-row",
-		role: "treeitem",
-		tabIndex: 0,
-		"aria-expanded": expanded,
-		onClick: props.onToggle,
-		onKeyDown: rowKeyHandler(props.onToggle)
-	}, h("span", {
-		className: "mhs-row-chevron",
-		"aria-hidden": true
-	}, h(ChevronIcon, { open: expanded })), h("span", {
-		className: "mhs-row-folder",
-		"aria-hidden": true
-	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
-		className: "mhs-row-title",
-		title
-	}, group.label));
-}
-function RemoteSessionRow(props) {
-	const t = props.t;
-	const session = props.session;
-	const host = props.host;
-	const title = displayTitle(session.title, t);
-	const selected = props.selected === true;
-	const dots = [];
-	if (session.running === true) dots.push(statusDot("running", t("session.running")));
-	if (session.unread === true) dots.push(statusDot("unread", t("session.unread")));
-	if (session.failed === true) dots.push(statusDot("failed", t("session.failed")));
-	const hostName = host !== void 0 && host !== null && typeof host.name === "string" && host.name !== "" ? host.name : "";
-	const label = hostName === "" ? title : `${title} (${hostName})`;
-	return h("div", {
-		className: `mhs-row mhs-session-row mhs-remote-session${selected ? " mhs-selected" : ""}`,
-		role: "treeitem",
-		"aria-selected": selected,
-		tabIndex: 0,
-		"aria-label": label,
-		title: label,
-		onClick: () => {
-			props.onOpen(session.hostId, session.sessionId);
-		},
-		onKeyDown: rowKeyHandler(() => {
-			props.onOpen(session.hostId, session.sessionId);
-		})
-	}, h("span", { className: "mhs-status" }, dots), h("span", { className: "mhs-row-title" }, title), h("span", { className: "mhs-row-time" }, compactTime(session.updatedAt)));
-}
-function PseudoGroupRow(props) {
-	const expanded = props.expanded === true;
-	const label = props.label;
-	return h("div", {
-		className: "mhs-row mhs-workspace-row",
-		role: "treeitem",
-		tabIndex: 0,
-		"aria-expanded": expanded,
-		onClick: props.onToggle,
-		onKeyDown: rowKeyHandler(props.onToggle)
-	}, h("span", {
-		className: "mhs-row-chevron",
-		"aria-hidden": true
-	}, h(ChevronIcon, { open: expanded })), h("span", {
-		className: "mhs-row-folder",
-		"aria-hidden": true
-	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
-		className: "mhs-row-title",
-		title: label
-	}, label));
-}
+
+// src/ui/fallback/session.ts
 const EMPTY_TRANSCRIPT = {
 	entries: [],
 	toolNames: {},
@@ -2689,14 +2574,6 @@ function panelErrorMessage(error, t, fallbackKey = "sessionPanel.loadFailed") {
 	const base = t(fallbackKey);
 	return detail === "" ? base : `${base} (${detail})`;
 }
-function documentIsVisible() {
-	if (typeof document === "undefined") return true;
-	if (document.visibilityState !== "visible") return false;
-	return typeof document.hasFocus === "function" ? document.hasFocus() : true;
-}
-function markReadAttemptKey(hostId, sessionId, fetchedAt) {
-	return `${hostId}:${sessionId}:${fetchedAt === null ? "null" : String(fetchedAt)}`;
-}
 function snapshotRunning(frame) {
 	const assistantStream = isObject(frame.assistantStream) ? frame.assistantStream : null;
 	if (assistantStream !== null && isObject(assistantStream.activeAttempt)) return true;
@@ -2832,7 +2709,7 @@ function RemoteSessionPanel(props) {
 		const run = async () => {
 			try {
 				const query = `hostId=${encodeURIComponent(hostId)}&sessionId=${encodeURIComponent(sessionId)}`;
-				const response = await fetch(`${API_ROOT}/session/follow?${query}`, {
+				const response = await fetch(`${API_ROOT}${ROUTE_PATHS.sessionFollow}?${query}`, {
 					method: "GET",
 					headers: { accept: "application/x-ndjson" },
 					cache: "no-store",
@@ -3100,6 +2977,190 @@ function RemoteSessionPanel(props) {
 			send();
 		}
 	}, sending ? t("sessionPanel.sending") : t("sessionPanel.send")))));
+}
+
+// src/ui/fallback/sidebar.ts
+function statusDot(kind, label) {
+	return h("span", {
+		key: kind,
+		className: `mhs-dot mhs-dot-${kind}`,
+		role: "img",
+		"aria-label": label,
+		title: label
+	});
+}
+function rowKeyHandler(action) {
+	return (event) => {
+		if (event.target !== event.currentTarget) return;
+		if (event.key !== "Enter" && event.key !== " ") return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		event.preventDefault();
+		action();
+	};
+}
+function actionButton(kind, label, name, onClick, Icon) {
+	return h("button", {
+		key: kind,
+		type: "button",
+		className: `mhs-action mhs-action-${kind}`,
+		"aria-label": `${label}: ${name}`,
+		title: label,
+		onClick: (event) => {
+			event.stopPropagation();
+			onClick();
+		},
+		onKeyDown: (event) => {
+			event.stopPropagation();
+		}
+	}, h(Icon, { size: 14 }));
+}
+function isLocalSessionVisible(summary, archived, currentSessionId) {
+	if (!isObject(summary)) return false;
+	if (typeof summary.id === "string" && summary.id.startsWith("mhh:")) return false;
+	if (summary.origin === "subagent" || summary.origin === "side") return false;
+	if (summary.blank === true && summary.id !== currentSessionId) return false;
+	if (archived.has(summary.id)) return false;
+	return true;
+}
+function visibleLocalSessions(ids, byId, archived, currentSessionId) {
+	if (!Array.isArray(ids)) return [];
+	const list = [];
+	for (const id of ids) {
+		const summary = byId[id];
+		if (!isLocalSessionVisible(summary, archived, currentSessionId)) continue;
+		list.push(summary);
+	}
+	list.sort((left, right) => (typeof right.updatedAt === "number" ? right.updatedAt : 0) - (typeof left.updatedAt === "number" ? left.updatedAt : 0));
+	return list;
+}
+function LocalWorkspaceRow(props) {
+	const workspace = props.workspace;
+	const t = props.t;
+	const useWorkspaceAccess = props.useWorkspaceAccess;
+	const canCreate = useWorkspaceAccess(workspace.workspaceId, "session/create") !== false;
+	const canRename = useWorkspaceAccess(workspace.workspaceId, "workspace/rename") !== false;
+	const canDelete = useWorkspaceAccess(workspace.workspaceId, "workspace/delete") !== false;
+	const label = workspaceLabel(workspace, t);
+	const expanded = props.expanded === true;
+	return h("div", {
+		className: `mhs-row mhs-workspace-row${canCreate || canRename || canDelete ? " mhs-has-actions" : ""}`,
+		role: "treeitem",
+		tabIndex: 0,
+		"aria-expanded": expanded,
+		onClick: props.onToggle,
+		onKeyDown: rowKeyHandler(props.onToggle)
+	}, h("span", {
+		className: "mhs-row-chevron",
+		"aria-hidden": true
+	}, h(ChevronIcon, { open: expanded })), h("span", {
+		className: `mhs-row-folder${props.containsCurrent === true ? " mhs-folder-active" : ""}`,
+		"aria-hidden": true
+	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
+		className: "mhs-row-title",
+		title: label
+	}, label), typeof props.sessionCount === "number" && props.sessionCount > 0 ? h("span", { className: "mhs-row-meta" }, String(props.sessionCount)) : null, h("span", {
+		className: "mhs-row-actions",
+		onClick: (event) => {
+			event.stopPropagation();
+		}
+	}, canCreate ? actionButton("newSession", t("workspaces.newSession"), label, () => props.onStartSession(workspace.workspaceId), NewSessionIcon) : null, canRename ? actionButton("edit", t("workspaces.edit"), label, () => props.onEdit(workspace.workspaceId), EditIcon) : null, canDelete ? actionButton("delete", t("workspaces.delete"), label, () => props.onDelete(workspace.workspaceId), DeleteIcon) : null));
+}
+function LocalSessionRow(props) {
+	const t = props.t;
+	const session = props.session;
+	const status = props.status;
+	const running = status !== void 0 && status !== null && typeof status.running === "boolean" ? status.running : session.running === true;
+	const pending = status !== void 0 && status !== null && status.pendingInteraction !== void 0 && status.pendingInteraction !== null;
+	const unread = status !== void 0 && status !== null && status.completionUnread === true;
+	const failed = status !== void 0 && status !== null && status.completionFailed === true;
+	const title = session.blank === true ? t("session.new") : displayTitle(session.title, t);
+	const dots = [];
+	if (running) dots.push(statusDot("running", t("session.running")));
+	if (pending) dots.push(statusDot("pending", t("session.pendingInteraction")));
+	if (unread) dots.push(statusDot("unread", t("session.unread")));
+	if (failed) dots.push(statusDot("failed", t("session.failed")));
+	const selected = props.selected === true;
+	return h("div", {
+		className: `mhs-row mhs-session-row${selected ? " mhs-selected" : ""}`,
+		role: "treeitem",
+		"aria-selected": selected,
+		tabIndex: 0,
+		onClick: () => props.onOpen(session.id),
+		onKeyDown: rowKeyHandler(() => props.onOpen(session.id))
+	}, h("span", { className: "mhs-status" }, dots), h("span", {
+		className: "mhs-row-title",
+		title
+	}, title), h("span", { className: "mhs-row-time" }, compactTime(session.updatedAt)));
+}
+function RemoteWorkspaceRow(props) {
+	const group = props.group;
+	const expanded = props.expanded === true;
+	const title = group.cwd !== null && typeof group.cwd === "string" && group.cwd !== "" ? group.cwd : group.label;
+	return h("div", {
+		className: "mhs-row mhs-workspace-row",
+		role: "treeitem",
+		tabIndex: 0,
+		"aria-expanded": expanded,
+		onClick: props.onToggle,
+		onKeyDown: rowKeyHandler(props.onToggle)
+	}, h("span", {
+		className: "mhs-row-chevron",
+		"aria-hidden": true
+	}, h(ChevronIcon, { open: expanded })), h("span", {
+		className: "mhs-row-folder",
+		"aria-hidden": true
+	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
+		className: "mhs-row-title",
+		title
+	}, group.label));
+}
+function RemoteSessionRow(props) {
+	const t = props.t;
+	const session = props.session;
+	const host = props.host;
+	const title = displayTitle(session.title, t);
+	const selected = props.selected === true;
+	const dots = [];
+	if (session.running === true) dots.push(statusDot("running", t("session.running")));
+	if (session.unread === true) dots.push(statusDot("unread", t("session.unread")));
+	if (session.failed === true) dots.push(statusDot("failed", t("session.failed")));
+	const hostName = host !== void 0 && host !== null && typeof host.name === "string" && host.name !== "" ? host.name : "";
+	const label = hostName === "" ? title : `${title} (${hostName})`;
+	return h("div", {
+		className: `mhs-row mhs-session-row mhs-remote-session${selected ? " mhs-selected" : ""}`,
+		role: "treeitem",
+		"aria-selected": selected,
+		tabIndex: 0,
+		"aria-label": label,
+		title: label,
+		onClick: () => {
+			props.onOpen(session.hostId, session.sessionId);
+		},
+		onKeyDown: rowKeyHandler(() => {
+			props.onOpen(session.hostId, session.sessionId);
+		})
+	}, h("span", { className: "mhs-status" }, dots), h("span", { className: "mhs-row-title" }, title), h("span", { className: "mhs-row-time" }, compactTime(session.updatedAt)));
+}
+function PseudoGroupRow(props) {
+	const expanded = props.expanded === true;
+	const label = props.label;
+	return h("div", {
+		className: "mhs-row mhs-workspace-row",
+		role: "treeitem",
+		tabIndex: 0,
+		"aria-expanded": expanded,
+		onClick: props.onToggle,
+		onKeyDown: rowKeyHandler(props.onToggle)
+	}, h("span", {
+		className: "mhs-row-chevron",
+		"aria-hidden": true
+	}, h(ChevronIcon, { open: expanded })), h("span", {
+		className: "mhs-row-folder",
+		"aria-hidden": true
+	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
+		className: "mhs-row-title",
+		title: label
+	}, label));
 }
 function WorkspaceSidebar(props) {
 	const wide = props.wide !== false;
@@ -3434,7 +3495,7 @@ function WorkspaceSidebar(props) {
 			onOpen: openRemoteSession
 		});
 	};
-	const localBody = localEmpty && unmatchedRemoteGroups.length === 0 ? h("div", { className: "mhs-empty" }, h("p", { className: "mhs-empty-title" }, t("workspaces.empty")), h("p", { className: "mhs-empty-text" }, t("workspaces.emptyHint"))) : h(react.Fragment, null, localGroups.map((group) => {
+	const localBody = localEmpty && unmatchedRemoteGroups.length === 0 ? h("div", { className: "mhs-empty" }, h("p", { className: "mhs-empty-title" }, t("workspaces.empty")), h("p", { className: "mhs-empty-text" }, t("workspaces.emptyHint"))) : h(Fragment, null, localGroups.map((group) => {
 		const workspace = group.workspace;
 		const defaultExpanded = workspace.workspaceId === currentWorkspaceId || group.containsActiveRemote;
 		const expanded = isLocalExpanded(workspace.workspaceId, defaultExpanded);
@@ -3584,6 +3645,33 @@ function WorkspaceSidebar(props) {
 		"aria-label": t("workspaces.title")
 	}, notices, localBody)) : null);
 }
+
+// src/ui/transport.ts
+/** Single place that reads the transport marker set by the injected script. */
+function transportAvailable() {
+	return typeof globalThis !== "undefined" && globalThis["__DSH_MULTI_HOST_TRANSPORT__"] === true;
+}
+/**
+* Probes the transport relay once when the marker is present. A 404 means the
+* injected script outlived its transport row, so the UI keeps the marker branch
+* and flags the mismatch for a reload prompt. Other failures are ignored so a
+* transient network error does not lock the UI into the stale state.
+*/
+async function probeTransport(store) {
+	if (!transportAvailable()) return "unknown";
+	try {
+		const result = await requestJson(ROUTE_PATHS.transportSessions);
+		if (result.status === 404) {
+			store.markTransportStale();
+			return "stale";
+		}
+		return result.ok ? "available" : "unknown";
+	} catch {
+		return "unknown";
+	}
+}
+
+// src/ui/index.ts
 const inject = [
 	"slots",
 	"locale",
@@ -3682,7 +3770,7 @@ function apply(ctx) {
 		label: () => t("panel"),
 		locale: NS
 	}, HubIcon));
-	const transportInstalled = () => typeof globalThis !== "undefined" && globalThis.__DSH_MULTI_HOST_TRANSPORT__ === true;
+	const transportInstalled = transportAvailable;
 	if (!transportInstalled()) ctx.slots.inject("sidebar.workspaces", () => ctx.slots.register({
 		name: "sidebar.workspaces",
 		priority: -1,
@@ -3722,10 +3810,11 @@ function apply(ctx) {
 			hooks: { directoryFlowAvailable }
 		})
 	}, WorkspaceSidebar));
+	else probeTransport(hubStore);
 	ctx.effect(() => () => {
 		try {
 			const panel = ctx.layout.panelInfo.getSnapshot();
-			if (panel !== null && panel !== void 0 && (panel.activePanelId === PANEL_ID || panel.activePanelId === REMOTE_PANEL_ID)) ctx.layout.selectPanel(null);
+			if (panel !== null && panel !== void 0 && (panel.activePanelId === "multi-host-hub" || panel.activePanelId === "multi-host-hub-session")) ctx.layout.selectPanel(null);
 		} catch {}
 		hubStore.closeRemoteSession();
 	}, "multi-host-hub: leave panel");

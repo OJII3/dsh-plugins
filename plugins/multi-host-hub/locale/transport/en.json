@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Multi-host hub transport",
+    "description": "Provides the transport relay routes for the Multi-host hub and injects the transport script into the page for the owner. With the transport row installed, the built-in DSH Web UI sidebar and conversation UI work with remote hosts' workspaces and sessions; disabling it leaves new pages on the fallback sidebar and remote session panel. Its Config sets transportSessionsMaxPerHost (default 10000) and transportSessionsTimeoutMs (default 2500 ms)."
+  }
+}

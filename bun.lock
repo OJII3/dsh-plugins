@@ -26,6 +26,7 @@
         "@deepseek-ai/dsh-session-auto-resume": "0.4.0-rc.1",
         "@deepseek-ai/dsh-user-approval": "0.4.0-rc.1",
         "@deepseek-ai/dsh-user-questions": "0.4.0-rc.1",
+        "@deepseek-ai/schemastery": "~3.21.0",
         "@types/bun": "latest",
         "@types/react": "^19.3.4",
         "tsdown": "^0.23.13",
@@ -35,6 +36,9 @@
     "plugins/multi-host-hub": {
       "name": "@ojii3/dsh-plugin-multi-host-hub",
       "version": "0.8.0",
+      "dependencies": {
+        "@deepseek-ai/schemastery": "~3.21.0",
+      },
     },
     "plugins/project-model-memory": {
       "name": "@ojii3/dsh-plugin-project-model-memory",

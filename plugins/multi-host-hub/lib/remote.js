@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { openWebSocket } from "./ws.js";
+import { REMOTE_STREAM_MUX_PATH } from "./protocol/wire.js";
+import { HostError, toHostError } from "./protocol/errors.js";
 
 // src/remote.ts
 /**
@@ -7,30 +9,6 @@ import { openWebSocket } from "./ws.js";
 * HTTP API: token exchange through `/connect`, unary `/api` calls for Session
 * lists, and the `/api/remote.mux` WebSocket stream for reading records.
 */
-const REMOTE_STREAM_MUX_PATH = "/api/remote.mux";
-/** Failure carrying a stable code the Client localizes, plus technical detail. */
-var HostError = class extends Error {
-	code;
-	detail;
-	refresh;
-	accessRefresh;
-	remote;
-	constructor(code, detail = "", flags = {}) {
-		super(detail === "" ? code : `${code}: ${detail}`);
-		this.name = "HostError";
-		this.code = code;
-		this.detail = detail;
-		this.refresh = flags.refresh === true;
-		this.accessRefresh = flags.accessRefresh === true;
-		if (flags.remote !== void 0) this.remote = flags.remote;
-	}
-};
-function toHostError(error) {
-	if (error instanceof HostError) return error;
-	if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) return new HostError("timeout", "");
-	if (error instanceof Error) return new HostError("unreachable", error.message);
-	return new HostError("unreachable", String(error));
-}
 function normalizeBaseUrl(raw) {
 	if (typeof raw !== "string") return { error: "url" };
 	const text = raw.trim();

@@ -1,0 +1,9 @@
+// src/protocol/wire.ts
+const REMOTE_STREAM_MUX_PATH = "/api/remote.mux";
+const REMOTE_EVENT_STREAM_ENDPOINT = "$events";
+const REMOTE_EVENT_RESULT_ENDPOINT = "$events/result";
+const REMOTE_EVENT_STREAM_PAYLOAD = { args: {} };
+const REMOTE_EVENT_STREAM_READY = { type: "ready" };
+const FILE_UPLOAD_PATH = "/api/session/uploadFileBinary";
+
+export { FILE_UPLOAD_PATH, REMOTE_EVENT_RESULT_ENDPOINT, REMOTE_EVENT_STREAM_ENDPOINT, REMOTE_EVENT_STREAM_PAYLOAD, REMOTE_EVENT_STREAM_READY, REMOTE_STREAM_MUX_PATH };

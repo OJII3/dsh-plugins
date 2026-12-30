@@ -1,0 +1,415 @@
+import { isHostId } from '../protocol/ids.js'
+import { OAUTH_CALLBACK_PATH } from '../protocol/routes.js'
+import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, generatePkce, generateState, refreshOAuthToken, registerOAuthClient } from '../oauth.js'
+import type { OAuthMetadata, TokenSet } from '../oauth.js'
+import { HostError, toHostError } from '../remote.js'
+import { MAX_PENDING_FLOWS, OAUTH_FLOW_TTL_MS, OAUTH_REFRESH_MARGIN_MS, SCOPE } from './constants.js'
+import {
+  HubError,
+  isRecord,
+  normalizeLocale,
+  normalizeOAuthFlow,
+  normalizeOAuthState,
+  normalizeOrigin,
+  oauthHubError,
+  snapshotOAuth,
+} from './util.js'
+import type { CredentialsService, HostEntry, OAuthCallbackParams, OAuthFlow, OAuthState } from './types.js'
+
+export interface AuthDeps {
+  credentials: CredentialsService
+  fetchImpl: typeof fetch
+  now: () => number
+  warn: (message: string) => void
+  findHost: (id: string) => HostEntry | undefined
+  refreshHosts: () => Promise<void>
+  awaitHostsSettled: () => Promise<void>
+  stopMonitor: (id: string) => void
+  invalidate: () => void
+}
+
+export interface AuthModule {
+  syncOAuthState(id: string, rawOAuth: unknown, hostUrl: string): void
+  restorePendingFlow(hostId: string, rawPending: unknown): Promise<void>
+  retainHosts(hosts: HostEntry[]): void
+  dropHost(id: string): void
+  oauthView(id: string): { connected: boolean; expiresAt: number | null }
+  getFlow(state: string): OAuthFlow | undefined
+  authFor(host: HostEntry, signal: AbortSignal | undefined, forceAccess?: boolean): Promise<{ dshToken: string; accessToken: string }>
+  startOAuth(input: Record<string, any>): Promise<{ authorizeUrl: string; redirectUri: string }>
+  completeOAuth(params: OAuthCallbackParams): Promise<{ hostId: string; hostName: string }>
+  dispose(): void
+}
+
+export function createAuth(deps: AuthDeps): AuthModule {
+  const { credentials, fetchImpl, now, warn } = deps
+  const oauthStates = new Map<string, OAuthState>()
+  const oauthFlows = new Map<string, OAuthFlow>()
+  const consumedStates = new Set<string>()
+  const stalePendingAttempts = new Set<string>()
+
+  function syncOAuthState(id: string, rawOAuth: unknown, hostUrl: string): void {
+    const existing = oauthStates.get(id)
+    if (existing !== undefined) {
+      if (existing.resource !== new URL(hostUrl).origin) oauthStates.delete(id)
+      return
+    }
+    const state = normalizeOAuthState(rawOAuth)
+    if (state !== null) oauthStates.set(id, state)
+  }
+
+  function pruneOAuthFlows(nowMs: number): void {
+    for (const [state, flow] of [...oauthFlows.entries()]) {
+      if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) oauthFlows.delete(state)
+    }
+  }
+
+  function evictOAuthFlows(): void {
+    while (oauthFlows.size > MAX_PENDING_FLOWS) {
+      let oldestState: string | undefined
+      let oldestAt = Number.POSITIVE_INFINITY
+      for (const [state, flow] of oauthFlows) {
+        if (flow.createdAt < oldestAt) {
+          oldestAt = flow.createdAt
+          oldestState = state
+        }
+      }
+      if (oldestState === undefined) break
+      oauthFlows.delete(oldestState)
+    }
+  }
+
+  function restoreOAuthFlow(state: string, flow: OAuthFlow): void {
+    if (consumedStates.has(state)) return
+    if (oauthFlows.has(state)) return
+    const nowMs = now()
+    if (nowMs - flow.createdAt > OAUTH_FLOW_TTL_MS) return
+    pruneOAuthFlows(nowMs)
+    oauthFlows.set(state, flow)
+    evictOAuthFlows()
+  }
+
+  async function clearStaleOAuthPending(hostId: string, state: string): Promise<boolean> {
+    const attemptKey = `${hostId}:${state}`
+    if (stalePendingAttempts.has(attemptKey)) return false
+    stalePendingAttempts.add(attemptKey)
+    try {
+      await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+        if (current === undefined || !isRecord(current.payload)) return undefined
+        const pendingRaw = current.payload.oauthPending
+        if (pendingRaw === undefined || pendingRaw === null) return undefined
+        const pending = normalizeOAuthFlow(pendingRaw, hostId)
+        if (pending !== null) {
+          if (now() - pending.flow.createdAt <= OAUTH_FLOW_TTL_MS) return undefined
+          if (oauthFlows.has(pending.state)) return undefined
+          if (state !== '' && pending.state !== state) return undefined
+        } else {
+          const pendingState = isRecord(pendingRaw) && typeof pendingRaw.state === 'string' ? pendingRaw.state.trim() : ''
+          if (pendingState !== '' && oauthFlows.has(pendingState)) return undefined
+          if (state !== '' && pendingState !== state) return undefined
+        }
+        const payload = { ...current.payload }
+        delete payload.oauthPending
+        return { ...current, payload }
+      })
+      stalePendingAttempts.delete(attemptKey)
+      return true
+    } catch (error) {
+      warn(`could not clear stale pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
+  async function restorePendingFlow(hostId: string, rawPending: unknown): Promise<void> {
+    const pending = normalizeOAuthFlow(rawPending, hostId)
+    if (pending !== null) {
+      if (now() - pending.flow.createdAt <= OAUTH_FLOW_TTL_MS) {
+        restoreOAuthFlow(pending.state, pending.flow)
+      } else if (!oauthFlows.has(pending.state)) {
+        if (await clearStaleOAuthPending(hostId, pending.state)) consumedStates.delete(pending.state)
+      }
+    } else if (rawPending !== undefined && rawPending !== null) {
+      const pendingState = isRecord(rawPending) && typeof rawPending.state === 'string' ? rawPending.state.trim() : ''
+      if (!(pendingState !== '' && oauthFlows.has(pendingState))) {
+        if (await clearStaleOAuthPending(hostId, pendingState)) {
+          if (pendingState !== '') consumedStates.delete(pendingState)
+        }
+      }
+    }
+  }
+
+  function retainHosts(hosts: HostEntry[]): void {
+    const desired = new Map(hosts.map(host => [host.id, host] as const))
+    for (const id of [...oauthStates.keys()]) {
+      const host = desired.get(id)
+      if (host === undefined) {
+        oauthStates.delete(id)
+        continue
+      }
+      const state = oauthStates.get(id)
+      if (state !== undefined && state.resource !== new URL(host.url).origin) oauthStates.delete(id)
+    }
+    for (const [state, flow] of [...oauthFlows.entries()]) {
+      if (!desired.has(flow.hostId)) oauthFlows.delete(state)
+    }
+  }
+
+  function dropHost(id: string): void {
+    oauthStates.delete(id)
+    for (const [state, flow] of [...oauthFlows.entries()]) {
+      if (flow.hostId === id) oauthFlows.delete(state)
+    }
+  }
+
+  function oauthView(id: string): { connected: boolean; expiresAt: number | null } {
+    const oauth = oauthStates.get(id)
+    return oauth === undefined
+      ? { connected: false, expiresAt: null }
+      : { connected: oauth.accessToken !== '' || oauth.refreshToken !== '', expiresAt: oauth.expiresAt > 0 ? oauth.expiresAt : null }
+  }
+
+  function getFlow(state: string): OAuthFlow | undefined {
+    return oauthFlows.get(state)
+  }
+
+  async function refreshOAuth(host: { id: string }, state: OAuthState, signal: AbortSignal): Promise<string> {
+    if (state.refreshing !== null) return state.refreshing
+    const pending = (async () => {
+      try {
+        const tokens = await refreshOAuthToken(state.tokenEndpoint, {
+          clientId: state.clientId,
+          refreshToken: state.refreshToken,
+        }, fetchImpl, signal)
+        state.accessToken = tokens.accessToken
+        state.refreshToken = tokens.refreshToken === '' ? state.refreshToken : tokens.refreshToken
+        state.expiresAt = now() + tokens.expiresIn * 1000
+        await persistOAuth(host.id, state)
+        return state.accessToken
+      } catch (error) {
+        if (error instanceof OAuthError) {
+          if (error.network) {
+            const timedOut = error.detail.includes('timed out') || error.detail.includes('aborted')
+            throw new HostError(timedOut ? 'timeout' : 'unreachable', error.detail)
+          }
+          state.accessToken = ''
+          state.refreshToken = ''
+          state.expiresAt = 0
+          await persistOAuth(host.id, state)
+          throw new HostError('access-required', error.detail)
+        }
+        throw toHostError(error)
+      }
+    })()
+    state.refreshing = pending
+    try {
+      return await pending
+    } finally {
+      if (state.refreshing === pending) state.refreshing = null
+    }
+  }
+
+  async function authFor(host: HostEntry, signal: AbortSignal | undefined, forceAccess = false): Promise<{ dshToken: string; accessToken: string }> {
+    const state = oauthStates.get(host.id)
+    if (state === undefined) return { dshToken: host.dshToken, accessToken: '' }
+    if (state.accessToken === '' && state.refreshToken === '') return { dshToken: host.dshToken, accessToken: '' }
+    const nowMs = now()
+    if (!forceAccess && state.accessToken !== '' && state.expiresAt - OAUTH_REFRESH_MARGIN_MS > nowMs) {
+      return { dshToken: host.dshToken, accessToken: state.accessToken }
+    }
+    if (state.refreshToken !== '') {
+      const accessToken = await refreshOAuth(host, state, signal ?? new AbortController().signal)
+      return { dshToken: host.dshToken, accessToken }
+    }
+    if (state.accessToken !== '' && state.expiresAt > nowMs) {
+      return { dshToken: host.dshToken, accessToken: state.accessToken }
+    }
+    throw new HostError('access-required', 'Cloudflare Access re-authentication is required.')
+  }
+
+  async function persistOAuth(hostId: string, state: OAuthState): Promise<void> {
+    try {
+      await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+        if (current === undefined || !isRecord(current.payload)) return undefined
+        return { ...current, payload: { ...current.payload, oauth: snapshotOAuth(state) } }
+      })
+    } catch (error) {
+      warn(`could not store OAuth tokens for ${hostId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  async function persistOAuthPending(hostId: string, state: string, flow: OAuthFlow): Promise<void> {
+    try {
+      await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+        if (current === undefined || !isRecord(current.payload)) return undefined
+        return {
+          ...current,
+          payload: {
+            ...current.payload,
+            oauthPending: {
+              state,
+              verifier: flow.verifier,
+              clientId: flow.clientId,
+              tokenEndpoint: flow.tokenEndpoint,
+              resource: flow.resource,
+              redirectUri: flow.redirectUri,
+              locale: flow.locale,
+              createdAt: flow.createdAt,
+            },
+          },
+        }
+      })
+    } catch (error) {
+      warn(`could not store pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  async function clearOAuthPending(hostId: string, state: string): Promise<boolean> {
+    try {
+      await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+        if (current === undefined || !isRecord(current.payload)) return undefined
+        const pending = current.payload.oauthPending
+        if (!isRecord(pending) || pending.state !== state) return undefined
+        const payload = { ...current.payload }
+        delete payload.oauthPending
+        return { ...current, payload }
+      })
+      return true
+    } catch (error) {
+      warn(`could not clear pending OAuth sign-in for ${hostId}: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
+  async function startOAuth(input: Record<string, any>): Promise<{ authorizeUrl: string; redirectUri: string }> {
+    const id = typeof input.id === 'string' ? input.id : ''
+    if (!isHostId(id)) throw new HubError('invalid-id')
+    const origin = normalizeOrigin(input.origin)
+    if ('error' in origin) throw new HubError('invalid-origin')
+    await deps.refreshHosts()
+    const host = deps.findHost(id)
+    if (host === undefined) throw new HubError('not-found')
+    const redirectUri = `${origin.value}${OAUTH_CALLBACK_PATH}`
+    const signal = AbortSignal.timeout(25000)
+    let metadata: OAuthMetadata
+    try {
+      metadata = await discoverOAuth(host.url, fetchImpl, signal)
+    } catch (error) {
+      throw oauthHubError(error)
+    }
+    let clientId = ''
+    const existing = oauthStates.get(id)
+    if (existing !== undefined && existing.redirectUri === redirectUri && existing.tokenEndpoint === metadata.tokenEndpoint && existing.resource === metadata.resource) {
+      clientId = existing.clientId
+    }
+    if (clientId === '') {
+      try {
+        const registered = await registerOAuthClient(metadata, { redirectUri, fetchImpl, signal })
+        clientId = registered.clientId
+      } catch (error) {
+        throw oauthHubError(error)
+      }
+    }
+    const pkce = generatePkce()
+    const state = generateState()
+    const nowMs = now()
+    const flow: OAuthFlow = {
+      hostId: id,
+      verifier: pkce.verifier,
+      clientId,
+      tokenEndpoint: metadata.tokenEndpoint,
+      resource: metadata.resource,
+      redirectUri,
+      locale: normalizeLocale(input.locale),
+      createdAt: nowMs,
+    }
+    pruneOAuthFlows(nowMs)
+    oauthFlows.set(state, flow)
+    evictOAuthFlows()
+    await persistOAuthPending(id, state, flow)
+    const authorizeUrl = buildAuthorizeUrl(metadata, {
+      clientId,
+      redirectUri,
+      challenge: pkce.challenge,
+      state,
+    })
+    return { authorizeUrl, redirectUri }
+  }
+
+  async function completeOAuth(params: OAuthCallbackParams): Promise<{ hostId: string; hostName: string }> {
+    const state = typeof params.state === 'string' ? params.state : ''
+    if (state === '' || consumedStates.has(state)) throw new HubError('oauth-expired')
+    let found = oauthFlows.get(state)
+    if (found === undefined) {
+      await deps.refreshHosts()
+      if (consumedStates.has(state)) throw new HubError('oauth-expired')
+      found = oauthFlows.get(state)
+      if (found === undefined) throw new HubError('oauth-expired')
+    }
+    const flow = found
+    // Consume atomically before any refresh or token exchange so a concurrent
+    // callback cannot exchange the same authorization code twice.
+    oauthFlows.delete(state)
+    consumedStates.add(state)
+    const cleared = await clearOAuthPending(flow.hostId, state)
+    if (cleared) {
+      await deps.awaitHostsSettled()
+      consumedStates.delete(state)
+    }
+    if (now() - flow.createdAt > OAUTH_FLOW_TTL_MS) throw new HubError('oauth-expired')
+    if (typeof params.error === 'string' && params.error !== '') {
+      const description = typeof params.errorDescription === 'string' && params.errorDescription !== '' ? params.errorDescription : params.error
+      throw new HubError(params.error === 'access_denied' ? 'oauth-denied' : 'oauth-token-failed', description)
+    }
+    if (typeof params.code !== 'string' || params.code === '') throw new HubError('oauth-token-failed', 'missing authorization code')
+    await deps.refreshHosts()
+    const host = deps.findHost(flow.hostId)
+    if (host === undefined) throw new HubError('not-found')
+    let tokens: TokenSet
+    try {
+      tokens = await exchangeOAuthCode(flow.tokenEndpoint, {
+        code: params.code,
+        clientId: flow.clientId,
+        redirectUri: flow.redirectUri,
+        verifier: flow.verifier,
+      }, fetchImpl, AbortSignal.timeout(25000))
+    } catch (error) {
+      throw oauthHubError(error)
+    }
+    const oauth: OAuthState = {
+      clientId: flow.clientId,
+      tokenEndpoint: flow.tokenEndpoint,
+      resource: flow.resource,
+      redirectUri: flow.redirectUri,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresAt: now() + tokens.expiresIn * 1000,
+      refreshing: null,
+    }
+    oauthStates.set(flow.hostId, oauth)
+    await persistOAuth(flow.hostId, oauth)
+    deps.stopMonitor(flow.hostId)
+    deps.invalidate()
+    await deps.refreshHosts()
+    return { hostId: flow.hostId, hostName: host.name }
+  }
+
+  function dispose(): void {
+    oauthFlows.clear()
+    oauthStates.clear()
+    consumedStates.clear()
+    stalePendingAttempts.clear()
+  }
+
+  return {
+    syncOAuthState,
+    restorePendingFlow,
+    retainHosts,
+    dropHost,
+    oauthView,
+    getFlow,
+    authFor,
+    startOAuth,
+    completeOAuth,
+    dispose,
+  }
+}

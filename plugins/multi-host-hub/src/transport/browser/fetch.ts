@@ -1,0 +1,441 @@
+/** Fetch and upload interception for the browser transport router. */
+import { ROUTE_PATHS } from '../../protocol/routes.js'
+import {
+  FILE_UPLOAD_PATH,
+  REMOTE_EVENT_RESULT_ENDPOINT,
+} from '../../protocol/wire.js'
+import type { RemoteEventResult } from '../../protocol/wire.js'
+import type { ConnectionRpcFailure } from '@deepseek-ai/dsh-client-connection'
+import type { OfficePreviewAvailability } from '@deepseek-ai/dsh-client-ui-office-frame-forwarding/types'
+import type { SessionAutoResumeDecision } from '@deepseek-ai/dsh-session-auto-resume/types'
+import { parseVirtualSessionId } from '../../virtual-session.js'
+import {
+  collectRemoteSessionItems,
+  collectVirtualRefs,
+  failureResult,
+  isRecord,
+  normalizeRpcError,
+  rewriteVirtualToRaw,
+  virtualizeRpcError,
+  virtualizeRpcValue,
+} from './ids.js'
+import type { VirtualRef } from './ids.js'
+import {
+  combineSignalWithTimeout,
+  endpointFromPathname,
+  jsonServerResponse,
+  parseClientRequest,
+  rebuiltResponse,
+  resolveUrl,
+  responseHeaders,
+} from './context.js'
+import type { ClientRequestEnvelope, TransportContext } from './context.js'
+
+export function createFetchRouter(context: TransportContext): {
+  fetch: (input: any, init?: RequestInit) => Promise<Response>
+  uploadFetch: (input: any, init?: RequestInit) => Promise<Response>
+} {
+  const {
+    originalFetch,
+    hubUrl,
+    eventMap,
+    sessionsTimeoutMs,
+    eventsHostsTimeoutMs,
+    hostForResourcePath,
+    isLocalWorkspaceResourcePath,
+    currentBaseURI,
+  } = context
+
+
+  const handleSessionList = async (input: any, init: RequestInit | undefined, request: ClientRequestEnvelope): Promise<Response> => {
+    const hubSignal = combineSignalWithTimeout(init?.signal, sessionsTimeoutMs)
+    const hubItemsPromise = (async (): Promise<unknown[] | null> => {
+      try {
+        const hubInit: RequestInit = {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          cache: 'no-store',
+        }
+        if (hubSignal !== undefined) hubInit.signal = hubSignal
+        const response = await originalFetch(hubUrl(ROUTE_PATHS.transportSessions), hubInit)
+        if (!response.ok) return null
+        const data: unknown = await response.json()
+        if (!isRecord(data) || !Array.isArray(data.hosts)) return null
+        return collectRemoteSessionItems(data.hosts)
+      } catch {
+        return null
+      }
+    })()
+    let local: Response
+    let text: string
+    try {
+      local = await originalFetch(input, init)
+      text = await local.text()
+    } catch (error) {
+      const remoteItems = await hubItemsPromise
+      if (remoteItems === null) throw error
+      return jsonServerResponse(request.rpcId, { ok: true, value: { items: remoteItems } })
+    }
+    const remoteItems = await hubItemsPromise
+    const localOnly = (): Response => rebuiltResponse(local, text)
+    if (!local.ok) return localOnly()
+    let envelope: unknown
+    try {
+      envelope = JSON.parse(text)
+    } catch {
+      return localOnly()
+    }
+    if (!isRecord(envelope) || envelope.type !== 'server-response' || envelope.rpcId !== request.rpcId) return localOnly()
+    const result = envelope.result
+    if (!isRecord(result) || result.ok !== true) return localOnly()
+    const value = result.value
+    if (!isRecord(value) || !Array.isArray(value.items)) return localOnly()
+    if (remoteItems === null) return localOnly()
+    const merged = {
+      ...envelope,
+      rpcId: request.rpcId,
+      result: {
+        ...result,
+        value: { ...value, items: [...value.items, ...remoteItems] },
+      },
+    }
+    return new Response(JSON.stringify(merged), {
+      status: local.status,
+      statusText: local.statusText,
+      headers: responseHeaders(local.headers),
+    })
+  }
+
+  const callHubRpc = async (
+    request: ClientRequestEnvelope,
+    hostId: string,
+    args: object,
+    signal: AbortSignal | null | undefined,
+    connectionId?: string,
+  ): Promise<Response> => {
+    let response: Response
+    try {
+      const body: Record<string, unknown> = { hostId, endpoint: request.method, args }
+      if (connectionId !== undefined) body.connectionId = connectionId
+      const init: RequestInit = {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(body),
+      }
+      if (signal !== undefined && signal !== null) init.signal = signal
+      response = await originalFetch(hubUrl(ROUTE_PATHS.transportRpc), init)
+    } catch (error) {
+      if (signal?.aborted === true) throw error
+      return jsonServerResponse(request.rpcId, failureResult('mhh/carrier', error instanceof Error ? error.message : String(error)))
+    }
+    if (!response.ok) {
+      let data: unknown = null
+      try {
+        data = await response.json()
+      } catch {
+        // The status is enough when the hub body is not JSON.
+      }
+      const hubError = isRecord(data) && isRecord(data.error) ? data.error : null
+      const detail = hubError === null
+        ? ''
+        : [hubError.code, hubError.message ?? hubError.detail].filter(value => typeof value === 'string' && value !== '').join(': ')
+      const code = hubError !== null && typeof hubError.code === 'string' && hubError.code !== ''
+        ? hubError.code
+        : 'mhh/carrier'
+      return jsonServerResponse(request.rpcId, failureResult(code, `HTTP ${response.status}${detail === '' ? '' : `: ${detail}`}`))
+    }
+    let data: unknown
+    try {
+      data = await response.json()
+    } catch {
+      return jsonServerResponse(request.rpcId, failureResult('mhh/carrier', 'invalid hub response'))
+    }
+    if (!isRecord(data) || typeof data.ok !== 'boolean') {
+      return jsonServerResponse(request.rpcId, failureResult('mhh/carrier', 'invalid hub response'))
+    }
+    if (data.ok === true) {
+      return jsonServerResponse(request.rpcId, { ok: true, value: virtualizeRpcValue(request.method, data.value, hostId) })
+    }
+    return jsonServerResponse(request.rpcId, {
+      ok: false,
+      error: virtualizeRpcError(normalizeRpcError(data.error, 'remote-error', 'remote call failed'), hostId),
+    })
+  }
+
+  const handleEventsResult = async (
+    input: any,
+    init: RequestInit | undefined,
+    request: ClientRequestEnvelope,
+  ): Promise<Response> => {
+    const args = isRecord(request.payload) && isRecord(request.payload.args) ? request.payload.args : null
+    if (args === null) return originalFetch(input, init)
+    const eventId = args.eventId
+    if (typeof eventId !== 'string' || eventId === '') return originalFetch(input, init)
+    const entry = eventMap.get(eventId)
+    if (entry === undefined) return originalFetch(input, init)
+    eventMap.delete(eventId)
+    if (entry.remoteClientId === null || entry.remoteClientId.length === 0) {
+      return jsonServerResponse(request.rpcId, failureResult('events/unavailable', 'events connection is not ready'))
+    }
+    const rewritten: RemoteEventResult = {
+      clientId: entry.remoteClientId,
+      eventId: entry.remoteEventId,
+      outcome: args.outcome as RemoteEventResult['outcome'],
+    }
+    return callHubRpc(request, entry.hostId, rewritten, init?.signal, entry.connectionId)
+  }
+
+  const handleOfficePreviewAvailability = async (
+    input: any,
+    init: RequestInit | undefined,
+    request: ClientRequestEnvelope,
+  ): Promise<Response> => {
+    const readLocal = async (): Promise<boolean> => {
+      try {
+        const response = await originalFetch(input, init)
+        if (!response.ok) return false
+        const text = await response.text()
+        let envelope: unknown
+        try {
+          envelope = JSON.parse(text)
+        } catch {
+          return false
+        }
+        if (!isRecord(envelope) || envelope.type !== 'server-response' || envelope.rpcId !== request.rpcId) return false
+        const result = envelope.result
+        if (!isRecord(result) || result.ok !== true) return false
+        if (!isRecord(result.value)) return false
+        return (result.value as Partial<OfficePreviewAvailability>).local === true
+      } catch {
+        return false
+      }
+    }
+    const readRemotes = async (): Promise<boolean[]> => {
+      const hostIds: string[] = []
+      try {
+        const hostsSignal = combineSignalWithTimeout(init?.signal, eventsHostsTimeoutMs)
+        const hostsInit: RequestInit = {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          cache: 'no-store',
+        }
+        if (hostsSignal !== undefined) hostsInit.signal = hostsSignal
+        const response = await originalFetch(hubUrl(ROUTE_PATHS.hosts), hostsInit)
+        if (response.ok) {
+          const data: unknown = await response.json()
+          if (isRecord(data) && Array.isArray(data.hosts)) {
+            const seen = new Set<string>()
+            for (const host of data.hosts) {
+              if (!isRecord(host) || typeof host.id !== 'string' || host.id === '') continue
+              if (seen.has(host.id)) continue
+              seen.add(host.id)
+              hostIds.push(host.id)
+            }
+          }
+        }
+      } catch {
+        // A failed host list falls back to the local answer.
+      }
+      return Promise.all(hostIds.map(async (hostId) => {
+        try {
+          const rpcSignal = combineSignalWithTimeout(init?.signal, sessionsTimeoutMs)
+          const rpcInit: RequestInit = {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ hostId, endpoint: 'officePreview/availability', args: {} }),
+          }
+          if (rpcSignal !== undefined) rpcInit.signal = rpcSignal
+          const response = await originalFetch(hubUrl(ROUTE_PATHS.transportRpc), rpcInit)
+          if (!response.ok) return false
+          const data: unknown = await response.json()
+          if (!isRecord(data) || data.ok !== true || !isRecord(data.value)) return false
+          return (data.value as Partial<OfficePreviewAvailability>).local === true
+        } catch {
+          return false
+        }
+      }))
+    }
+    const [local, remotes] = await Promise.all([readLocal(), readRemotes()])
+    return jsonServerResponse(request.rpcId, { ok: true, value: { local: local || remotes.some(Boolean) } })
+  }
+
+  const handleAutoResumeDecide = async (
+    input: any,
+    init: RequestInit | undefined,
+    request: ClientRequestEnvelope,
+    args: Record<string, unknown>,
+  ): Promise<Response> => {
+    const wrapped = isRecord(args.decision)
+    const decision = (wrapped ? args.decision : args) as Partial<SessionAutoResumeDecision> & Record<string, unknown>
+    const fields = ['resume', 'dismiss', 'acknowledge'] as const
+    const local: Record<string, unknown[]> = {}
+    const byHost = new Map<string, Record<string, unknown[]>>()
+    let hasLocal = false
+    let hasRemote = false
+    for (const field of fields) {
+      const raw = decision[field]
+      if (!Array.isArray(raw)) continue
+      const localItems: unknown[] = []
+      for (const item of raw) {
+        if (typeof item !== 'string') continue
+        const parsed = parseVirtualSessionId(item)
+        if (parsed === null) {
+          localItems.push(item)
+          hasLocal = true
+          continue
+        }
+        hasRemote = true
+        let group = byHost.get(parsed.hostId)
+        if (group === undefined) {
+          group = {}
+          byHost.set(parsed.hostId, group)
+        }
+        const list = Array.isArray(group[field]) ? group[field] as unknown[] : []
+        list.push(parsed.sessionId)
+        group[field] = list
+      }
+      if (localItems.length > 0) local[field] = localItems
+    }
+    if (!hasLocal && !hasRemote) return originalFetch(input, init)
+    const buildDecision = (source: Record<string, unknown[]>): Record<string, unknown> => {
+      const out: Record<string, unknown> = { ...decision }
+      out.resume = Array.isArray(source.resume) ? source.resume : []
+      out.dismiss = Array.isArray(source.dismiss) ? source.dismiss : []
+      if (Array.isArray(decision.acknowledge)) {
+        out.acknowledge = Array.isArray(source.acknowledge) ? source.acknowledge : []
+      }
+      return out
+    }
+    const buildArgs = (source: Record<string, unknown[]>): Record<string, unknown> => {
+      const built = buildDecision(source)
+      return wrapped ? { ...args, decision: built } : built
+    }
+    type DecideResult = { ok: true } | { ok: false; error: ConnectionRpcFailure }
+    const readResult = (data: unknown): DecideResult => {
+      if (!isRecord(data) || !isRecord(data.result)) {
+        return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', 'invalid response') }
+      }
+      const result = data.result
+      if (result.ok === true) return { ok: true }
+      return { ok: false, error: normalizeRpcError(result.error, 'remote-error', 'remote call failed') }
+    }
+    const tasks: Promise<DecideResult>[] = []
+    if (hasLocal) {
+      tasks.push((async (): Promise<DecideResult> => {
+        try {
+          const payloadRecord = isRecord(request.payload) ? request.payload : {}
+          const body = JSON.stringify({
+            type: 'client-request',
+            rpcId: request.rpcId,
+            method: request.method,
+            payload: { ...payloadRecord, args: buildArgs(local) },
+          })
+          const response = await originalFetch(input, { ...(init ?? {}), body })
+          if (!response.ok) {
+            return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', `HTTP ${response.status}`) }
+          }
+          let data: unknown
+          try {
+            data = await response.json()
+          } catch {
+            return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', 'invalid local response') }
+          }
+          return readResult(data)
+        } catch (error) {
+          if (init?.signal?.aborted === true) throw error
+          return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', error instanceof Error ? error.message : String(error)) }
+        }
+      })())
+    }
+    for (const [hostId, group] of byHost) {
+      tasks.push((async (): Promise<DecideResult> => {
+        const response = await callHubRpc(request, hostId, buildArgs(group), init?.signal)
+        let data: unknown
+        try {
+          data = await response.json()
+        } catch {
+          return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', 'invalid hub response') }
+        }
+        return readResult(data)
+      })())
+    }
+    const results = await Promise.all(tasks)
+    const failure = results.find((result): result is Extract<DecideResult, { ok: false }> => !result.ok)
+    if (failure !== undefined) return jsonServerResponse(request.rpcId, { ok: false, error: failure.error })
+    return jsonServerResponse(request.rpcId, { ok: true, value: undefined })
+  }
+
+  const fetch = async (input: any, init?: RequestInit): Promise<Response> => {
+    let endpoint: string | null
+    try {
+      endpoint = endpointFromPathname(resolveUrl(input, currentBaseURI()).pathname)
+    } catch {
+      return originalFetch(input, init)
+    }
+    if (endpoint === null) return originalFetch(input, init)
+    const request = parseClientRequest(init)
+    if (request === null) return originalFetch(input, init)
+    if (request.method === 'session/list') return handleSessionList(input, init, request)
+    if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT && request.method === REMOTE_EVENT_RESULT_ENDPOINT) return handleEventsResult(input, init, request)
+    if (request.method === 'officePreview/availability') return handleOfficePreviewAvailability(input, init, request)
+    const args = isRecord(request.payload) && isRecord(request.payload.args) ? request.payload.args : null
+    if (args === null) return originalFetch(input, init)
+    if (request.method === 'sessionAutoResume/decide') return handleAutoResumeDecide(input, init, request, args)
+    if (request.method === 'workspace/checkResources') {
+      const requestRecord = isRecord(args.request) ? args.request : args
+      const resources = Array.isArray(requestRecord.resources) ? requestRecord.resources : []
+      const paths: string[] = []
+      for (const resource of resources) {
+        if (!isRecord(resource) || typeof resource.path !== 'string' || resource.path === '') continue
+        paths.push(resource.path)
+      }
+      let targetHost: string | null = null
+      const localMatch = paths.some(path => isLocalWorkspaceResourcePath(path))
+      if (!localMatch) {
+        for (const path of paths) {
+          targetHost = hostForResourcePath(path)
+          if (targetHost !== null) break
+        }
+      }
+      if (targetHost !== null) return callHubRpc(request, targetHost, rewriteVirtualToRaw(args, targetHost), init?.signal)
+    }
+    const refs: VirtualRef[] = []
+    collectVirtualRefs(args, refs)
+    if (refs.length === 0) return originalFetch(input, init)
+    const hostIds = new Set(refs.map(ref => ref.hostId))
+    if (hostIds.size > 1) {
+      return jsonServerResponse(request.rpcId, failureResult('mhh/mixed-hosts', 'virtual session ids from multiple hosts'))
+    }
+    const hostId = [...hostIds][0] as string
+    return callHubRpc(request, hostId, rewriteVirtualToRaw(args, hostId), init?.signal)
+  }
+
+  const uploadFetch = async (input: any, init?: RequestInit): Promise<Response> => {
+    let url: URL
+    try {
+      url = resolveUrl(input, currentBaseURI())
+    } catch {
+      return originalFetch(input, init)
+    }
+    if (!url.pathname.endsWith(FILE_UPLOAD_PATH)) return originalFetch(input, init)
+    const sessionId = url.searchParams.get('sessionId')
+    if (sessionId === null || sessionId === '') return originalFetch(input, init)
+    const parsed = parseVirtualSessionId(sessionId)
+    if (parsed === null) return originalFetch(input, init)
+    const target = new URL(hubUrl(ROUTE_PATHS.transportUpload))
+    target.searchParams.set('hostId', parsed.hostId)
+    target.searchParams.set('sessionId', parsed.sessionId)
+    const name = url.searchParams.get('name')
+    if (name !== null) target.searchParams.set('name', name)
+    const mediaType = url.searchParams.get('mediaType')
+    if (mediaType !== null) target.searchParams.set('mediaType', mediaType)
+    const forward: RequestInit & { duplex?: 'half' } = { ...(init ?? {}) }
+    forward.method = init?.method ?? 'POST'
+    if (forward.duplex === undefined && typeof ReadableStream !== 'undefined' && init?.body instanceof ReadableStream) {
+      forward.duplex = 'half'
+    }
+    return originalFetch(target.toString(), forward)
+  }
+
+  return { fetch, uploadFetch }
+}
