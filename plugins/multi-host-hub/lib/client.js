@@ -46,36 +46,36 @@ const en = {
 	refresh: "Refresh",
 	refreshing: "Refreshing…",
 	backToConversation: "Back to conversation",
-	tabsLabel: "Multi-host hub sections",
-	"tab.sessions": "Sessions",
-	"tab.hosts": "Hosts",
 	loading: "Loading…",
 	loadError: "Could not load the hub.",
 	retry: "Retry",
 	"noHosts.title": "No hosts registered",
-	"noHosts.body": "Add a DSH host URL and auth token on the Hosts tab to see its sessions and notifications here.",
+	"noHosts.body": "Add a DSH host URL and auth token on the Multi-host hub's Hosts page to see its workspaces and sessions in this sidebar.",
 	openHosts: "Open hosts",
-	"host.connected": "Connected",
-	"host.unavailable": "Unavailable",
 	"host.notificationsUnavailable": "Notifications unavailable",
-	"hostStatus.label": "Host connection status",
-	"notifications.title": "Notifications",
-	"notifications.empty": "No unread notifications.",
-	"notifications.completed": "Turn completed",
-	"notifications.failed": "Turn failed",
-	"projects.title": "Projects",
-	"projects.empty": "No sessions found on the registered hosts.",
 	"project.noProject": "No project",
-	"project.machine": "Machine",
-	"project.machineLabel": "Machine for {project}",
-	"project.open": "Open",
-	"project.openLatest": "Open the latest session for {project}",
-	"project.label": "Project {project}",
 	"session.untitled": "Untitled session",
+	"session.new": "New session",
 	"session.running": "Running",
 	"session.unread": "Unread",
 	"session.failed": "Failed",
-	"session.open": "Open session",
+	"session.pendingInteraction": "Waiting for your response",
+	"workspaces.title": "Workspaces",
+	"workspaces.add": "Add workspace",
+	"workspaces.refresh": "Refresh",
+	"workspaces.empty": "No workspaces yet",
+	"workspaces.emptyHint": "Add a workspace to start a session, or manage hosts in the Multi-host hub.",
+	"workspaces.defaultName": "Default workspace",
+	"workspaces.remote": "Remote",
+	"workspaces.ungrouped": "Ungrouped",
+	"workspaces.newSession": "New session",
+	"workspaces.edit": "Edit workspace",
+	"workspaces.delete": "Delete workspace",
+	"workspaces.confirmDelete": "Delete",
+	"workspaces.cancel": "Cancel",
+	"workspaces.deleteWarning": "Delete {name} from this GUI? Its sessions and files are not removed.",
+	"workspaces.deleteFailed": "Could not delete the workspace.",
+	"workspaces.addFailed": "Could not add the workspace.",
 	"hosts.title": "Hosts",
 	"hosts.empty": "No hosts yet.",
 	"hosts.emptyHint": "Add a DSH host with its URL and DSH token or sign-in URL. Settings stay on this host.",
@@ -121,7 +121,7 @@ const en = {
 	"hosts.error.notFound": "The host no longer exists. Refresh and try again.",
 	"hosts.error.storage": "Could not save host settings. Try again.",
 	"hosts.error.generic": "The host settings were not accepted.",
-	"error.access-required": "Cloudflare Access sign-in is required. Open the Hosts tab and sign in to this host.",
+	"error.access-required": "Cloudflare Access sign-in is required. Open the Multi-host hub Hosts page and sign in to this host.",
 	"error.auth-failed": "The host rejected the auth token.",
 	"error.timeout": "The host did not respond in time.",
 	"error.unreachable": "Could not reach the host.",
@@ -136,36 +136,36 @@ const ja = {
 	refresh: "更新",
 	refreshing: "更新中…",
 	backToConversation: "会話に戻る",
-	tabsLabel: "マルチホストハブのセクション",
-	"tab.sessions": "セッション",
-	"tab.hosts": "ホスト",
 	loading: "読み込み中…",
 	loadError: "ハブを読み込めませんでした。",
 	retry: "再試行",
 	"noHosts.title": "ホストが登録されていません",
-	"noHosts.body": "「ホスト」タブで DSH ホストの URL と認証トークンを追加すると、ここにセッションと通知が表示されます。",
+	"noHosts.body": "「マルチホストハブ」のホストページで DSH ホストの URL と認証トークンを追加すると、このサイドバーにそのワークスペースとセッションが表示されます。",
 	openHosts: "ホストを開く",
-	"host.connected": "接続済み",
-	"host.unavailable": "利用不可",
 	"host.notificationsUnavailable": "通知を取得できません",
-	"hostStatus.label": "ホストの接続状態",
-	"notifications.title": "通知",
-	"notifications.empty": "未読の通知はありません。",
-	"notifications.completed": "ターン完了",
-	"notifications.failed": "ターン失敗",
-	"projects.title": "プロジェクト",
-	"projects.empty": "登録されたホストにセッションが見つかりません。",
 	"project.noProject": "プロジェクトなし",
-	"project.machine": "マシン",
-	"project.machineLabel": "{project} のマシン",
-	"project.open": "開く",
-	"project.openLatest": "{project} の最新セッションを開く",
-	"project.label": "プロジェクト {project}",
 	"session.untitled": "無題のセッション",
+	"session.new": "新しいセッション",
 	"session.running": "実行中",
 	"session.unread": "未読",
 	"session.failed": "失敗",
-	"session.open": "セッションを開く",
+	"session.pendingInteraction": "応答待ち",
+	"workspaces.title": "ワークスペース",
+	"workspaces.add": "ワークスペースを追加",
+	"workspaces.refresh": "更新",
+	"workspaces.empty": "ワークスペースはまだありません",
+	"workspaces.emptyHint": "ワークスペースを追加してセッションを開始するか、マルチホストハブでホストを管理します。",
+	"workspaces.defaultName": "デフォルトワークスペース",
+	"workspaces.remote": "リモート",
+	"workspaces.ungrouped": "未分類",
+	"workspaces.newSession": "新しいセッション",
+	"workspaces.edit": "ワークスペースを編集",
+	"workspaces.delete": "ワークスペースを削除",
+	"workspaces.confirmDelete": "削除",
+	"workspaces.cancel": "キャンセル",
+	"workspaces.deleteWarning": "この GUI から {name} を削除しますか? セッションとファイルは削除されません。",
+	"workspaces.deleteFailed": "ワークスペースを削除できませんでした。",
+	"workspaces.addFailed": "ワークスペースを追加できませんでした。",
 	"hosts.title": "ホスト",
 	"hosts.empty": "ホストはまだありません。",
 	"hosts.emptyHint": "DSH ホストの URL と認証トークンまたは認証 URL を追加します。設定はこのホストに保存されます。",
@@ -211,7 +211,7 @@ const ja = {
 	"hosts.error.notFound": "ホストは存在しません。更新してからもう一度お試しください。",
 	"hosts.error.storage": "ホスト設定を保存できませんでした。もう一度お試しください。",
 	"hosts.error.generic": "ホスト設定が受け付けられませんでした。",
-	"error.access-required": "Cloudflare Access へのサインインが必要です。「ホスト」タブでこのホストにサインインしてください。",
+	"error.access-required": "Cloudflare Access へのサインインが必要です。「マルチホストハブ」のホストページでこのホストにサインインしてください。",
 	"error.auth-failed": "ホストが認証トークンを拒否しました。",
 	"error.timeout": "ホストが時間内に応答しませんでした。",
 	"error.unreachable": "ホストに接続できませんでした。",
@@ -226,36 +226,36 @@ const zh = {
 	refresh: "刷新",
 	refreshing: "正在刷新…",
 	backToConversation: "返回对话",
-	tabsLabel: "多主机中心分区",
-	"tab.sessions": "会话",
-	"tab.hosts": "主机",
 	loading: "正在加载…",
 	loadError: "无法加载多主机中心。",
 	retry: "重试",
 	"noHosts.title": "尚未注册主机",
-	"noHosts.body": "在“主机”标签页中添加 DSH 主机的 URL 和认证令牌，即可在此查看其会话和通知。",
+	"noHosts.body": "在“多主机中心”的主机页面添加 DSH 主机的 URL 和认证令牌，即可在此侧边栏查看其工作区和会话。",
 	openHosts: "打开主机",
-	"host.connected": "已连接",
-	"host.unavailable": "不可用",
 	"host.notificationsUnavailable": "通知不可用",
-	"hostStatus.label": "主机连接状态",
-	"notifications.title": "通知",
-	"notifications.empty": "没有未读通知。",
-	"notifications.completed": "回合完成",
-	"notifications.failed": "回合失败",
-	"projects.title": "项目",
-	"projects.empty": "已注册主机上未找到会话。",
 	"project.noProject": "无项目",
-	"project.machine": "机器",
-	"project.machineLabel": "{project} 的机器",
-	"project.open": "打开",
-	"project.openLatest": "打开 {project} 的最新会话",
-	"project.label": "项目 {project}",
 	"session.untitled": "未命名会话",
+	"session.new": "新建会话",
 	"session.running": "运行中",
 	"session.unread": "未读",
 	"session.failed": "失败",
-	"session.open": "打开会话",
+	"session.pendingInteraction": "等待你的操作",
+	"workspaces.title": "工作区",
+	"workspaces.add": "添加工作区",
+	"workspaces.refresh": "刷新",
+	"workspaces.empty": "尚无工作区",
+	"workspaces.emptyHint": "添加工作区以开始会话，或在多主机中心管理主机。",
+	"workspaces.defaultName": "默认工作区",
+	"workspaces.remote": "远程",
+	"workspaces.ungrouped": "未分组",
+	"workspaces.newSession": "新建会话",
+	"workspaces.edit": "编辑工作区",
+	"workspaces.delete": "删除工作区",
+	"workspaces.confirmDelete": "删除",
+	"workspaces.cancel": "取消",
+	"workspaces.deleteWarning": "从此 GUI 删除 {name}？其会话和文件不会被删除。",
+	"workspaces.deleteFailed": "无法删除工作区。",
+	"workspaces.addFailed": "无法添加工作区。",
 	"hosts.title": "主机",
 	"hosts.empty": "尚无主机。",
 	"hosts.emptyHint": "添加 DSH 主机的 URL 和认证令牌或登录 URL。设置保存在当前主机上。",
@@ -301,7 +301,7 @@ const zh = {
 	"hosts.error.notFound": "主机已不存在。请刷新后重试。",
 	"hosts.error.storage": "无法保存主机设置。请重试。",
 	"hosts.error.generic": "主机设置未被接受。",
-	"error.access-required": "需要登录 Cloudflare Access。请在“主机”标签页登录此主机。",
+	"error.access-required": "需要登录 Cloudflare Access。请在“多主机中心”的主机页面登录此主机。",
 	"error.auth-failed": "主机拒绝了认证令牌。",
 	"error.timeout": "主机未及时响应。",
 	"error.unreachable": "无法连接到主机。",
@@ -392,11 +392,7 @@ html[data-platform='darwin'] .mhh-heading {
   cursor: not-allowed;
   opacity: 0.4;
 }
-.mhh-btn:focus-visible,
-.mhh-tab:focus-visible,
-.mhh-select:focus-visible,
-.mhh-notification:focus-visible,
-.mhh-session-link:focus-visible {
+.mhh-btn:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
@@ -424,47 +420,9 @@ html[data-platform='darwin'] .mhh-heading {
   .mhh-btn-primary:hover:not(:disabled) {
     background: var(--dsw-alias-button-primary-hover);
   }
-  .mhh-notification:hover,
-  .mhh-session-link:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-  .mhh-session-link:hover .mhh-session-title {
-    text-decoration: underline;
-  }
 }
 .mhh-btn:active:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-active);
-}
-.mhh-tabs {
-  display: inline-flex;
-  align-self: flex-start;
-  padding: 4px;
-  border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-bg-module-platform);
-}
-.mhh-tab {
-  box-sizing: border-box;
-  height: 34px;
-  padding: 0 12px;
-  border: 0.5px solid transparent;
-  border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  font-size: 14px;
-  line-height: 20px;
-  cursor: pointer;
-}
-.mhh-tab[aria-pressed='true'] {
-  border-color: var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-3);
-  color: var(--dsw-alias-label-primary);
-  font-weight: 500;
-}
-@media (hover: hover) {
-  .mhh-tab:hover:not([aria-pressed='true']) {
-    color: var(--dsw-alias-label-primary);
-  }
 }
 .mhh-activity {
   margin: 0;
@@ -534,256 +492,6 @@ html[data-platform='darwin'] .mhh-heading {
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
   line-height: 20px;
-}
-.mhh-host-status {
-  list-style: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-}
-.mhh-host-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 4px 10px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
-.mhh-chip-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mhh-chip-state {
-  flex: none;
-  color: var(--dsw-alias-label-tertiary);
-}
-.mhh-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dsw-alias-state-idle-primary);
-}
-.mhh-dot-ok {
-  background: var(--dsw-alias-state-success-primary);
-}
-.mhh-dot-error {
-  background: var(--dsw-alias-state-error-primary);
-}
-.mhh-host-errors {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-state-error-primary);
-  overflow-wrap: anywhere;
-}
-.mhh-host-warnings {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary));
-  overflow-wrap: anywhere;
-}
-.mhh-list {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-}
-.mhh-notification {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-1);
-  color: inherit;
-  text-decoration: none;
-}
-.mhh-row-main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.mhh-row-title {
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-.mhh-meta {
-  min-width: 0;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
-}
-.mhh-badge {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.mhh-badge-success {
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent);
-  color: var(--dsw-alias-state-success-primary);
-}
-.mhh-badge-warn {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent);
-  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary));
-}
-.mhh-badge-error {
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
-  color: var(--dsw-alias-state-error-primary);
-}
-.mhh-badge-info {
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
-  color: var(--dsw-alias-state-business-primary);
-}
-.mhh-projects {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-.mhh-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-layer-1);
-}
-.mhh-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-.mhh-project-name {
-  display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.mhh-project-title {
-  margin: 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.mhh-project-path {
-  margin: 0;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
-}
-.mhh-machine {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-}
-.mhh-machine-label {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
-.mhh-select {
-  box-sizing: border-box;
-  height: 28px;
-  max-width: 220px;
-  padding: 0 6px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 12px;
-  line-height: 18px;
-}
-.mhh-sessions {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-}
-.mhh-session-link {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 0.5px solid transparent;
-  border-radius: var(--dsw-radius-sm);
-  color: inherit;
-  text-decoration: none;
-}
-.mhh-session-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  line-height: 20px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mhh-session-meta {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  max-width: 55%;
 }
 .mhh-form {
   box-sizing: border-box;
@@ -923,34 +631,33 @@ html[data-platform='darwin'] .mhh-heading {
   justify-content: space-between;
   gap: 8px;
 }
+.mhh-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.mhh-badge-success {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent);
+  color: var(--dsw-alias-state-success-primary);
+}
 @media (max-width: 767px) {
   .mhh-content {
     padding-inline: 20px;
-  }
-}
-@media (max-width: 640px) {
-  .mhh-session-link {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-  }
-  .mhh-session-meta {
-    justify-content: flex-start;
-    max-width: none;
-    width: 100%;
-  }
-  .mhh-session-title {
-    max-width: 100%;
   }
 }
 @media (pointer: coarse) {
   .mhh-input {
     font-size: 16px;
     height: 38px;
-  }
-  .mhh-select {
-    height: 34px;
-    font-size: 14px;
   }
   .mhh-btn {
     height: 36px;
@@ -960,13 +667,479 @@ html[data-platform='darwin'] .mhh-heading {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mhh-tab,
-  .mhh-btn,
-  .mhh-notification,
-  .mhh-session-link {
+  .mhh-btn {
     transition: none;
   }
 }`;
+const SIDEBAR_CSS = String.raw`
+.mhs-root {
+  --workspace-toolbar-height: 36px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-primary);
+}
+.mhs-root.mhs-wide {
+  flex: none;
+  max-height: 100cqh;
+}
+.mhs-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: var(--workspace-toolbar-height);
+  padding-left: var(--dsh-sidebar-row-padding);
+  margin-right: -4px;
+  padding-right: 1px;
+  box-sizing: border-box;
+  border-radius: var(--dsw-radius-md);
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+}
+.mhs-header-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 20px;
+}
+.mhs-header-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.mhs-icon-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary);
+}
+.mhs-icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.mhs-icon-button:focus-visible,
+.mhs-action:focus-visible,
+.mhs-row:focus-visible,
+.mhs-link-button:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .mhs-icon-button:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.mhs-root:not(.mhs-wide) .mhs-header {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 12px;
+  height: auto;
+  padding-left: 0;
+  margin-right: 0;
+  margin-bottom: 12px;
+}
+.mhs-root:not(.mhs-wide) .mhs-header-actions {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.mhs-root:not(.mhs-wide) .mhs-icon-button {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-primary);
+}
+.mhs-list-area {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+.mhs-list-area[data-sidebar-scrollbar-quiet] {
+  --dsh-scrollbar-thumb: transparent;
+  --dsh-scrollbar-thumb-hover: transparent;
+  transition:
+    --dsh-scrollbar-thumb 200ms linear 500ms,
+    --dsh-scrollbar-thumb-hover 200ms linear 500ms;
+}
+.mhs-root.mhs-wide .mhs-list-area {
+  display: block;
+  margin-left: -4px;
+  margin-right: calc(2px - var(--dsh-sidebar-inline-padding));
+  padding-left: 4px;
+  padding-right: calc(var(--dsh-sidebar-inline-padding) - var(--dsh-scrollbar-width) - 2px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+@container scroll-state(scrollable: bottom) {
+  .mhs-root.mhs-wide .mhs-list-area {
+    overflow-y: hidden;
+  }
+}
+.mhs-list {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 16px;
+}
+.mhs-workspace {
+  display: flex;
+  flex-direction: column;
+}
+.mhs-workspace + .mhs-workspace {
+  margin-top: 4px;
+}
+.mhs-row {
+  display: flex;
+  align-items: center;
+  gap: var(--dsh-sidebar-label-gap);
+  height: 32px;
+  box-sizing: border-box;
+  border-radius: var(--dsw-radius-md);
+  border-inline: var(--dsh-sidebar-paint-inset) solid transparent;
+  background-clip: padding-box;
+  padding: 0 8px;
+  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--dsw-alias-label-primary);
+  text-decoration: none;
+}
+.mhs-session-row + .mhs-session-row {
+  margin-top: 2px;
+}
+@media (hover: hover) {
+  .mhs-row:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.mhs-session-row.mhs-selected {
+  background-color: var(--dsw-alias-interactive-bg-hover);
+}
+.mhs-row-chevron {
+  flex: none;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.mhs-chevron {
+  transition: transform 150ms var(--ds-ease-in-out, ease-in-out);
+}
+.mhs-chevron-open {
+  transform: rotate(90deg);
+}
+.mhs-row-folder {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+@media (hover: hover) {
+  .mhs-workspace-row:hover .mhs-row-chevron,
+  .mhs-workspace-row:focus-within .mhs-row-chevron {
+    display: inline-flex;
+  }
+  .mhs-workspace-row:hover .mhs-row-folder,
+  .mhs-workspace-row:focus-within .mhs-row-folder {
+    display: none;
+  }
+}
+.mhs-folder-active {
+  color: var(--dsw-alias-state-business-primary);
+}
+.mhs-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
+}
+.mhs-row-meta {
+  flex: none;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.mhs-row-host {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.mhs-row-time {
+  flex: none;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+  margin-inline-end: -1px;
+}
+.mhs-row-actions {
+  flex: none;
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+@media (hover: hover) {
+  .mhs-row:hover .mhs-row-actions,
+  .mhs-row:focus-within .mhs-row-actions {
+    display: inline-flex;
+  }
+  .mhs-workspace-row.mhs-has-actions:hover .mhs-row-meta,
+  .mhs-workspace-row.mhs-has-actions:focus-within .mhs-row-meta {
+    display: none;
+  }
+}
+@media (hover: none) {
+  .mhs-row-actions {
+    display: inline-flex;
+  }
+  .mhs-workspace-row.mhs-has-actions .mhs-row-meta {
+    display: none;
+  }
+}
+.mhs-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 -2px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--dsw-alias-label-tertiary);
+}
+.mhs-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+@media (hover: hover) {
+  .mhs-action:hover:not(:disabled) {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.mhs-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: auto;
+  min-width: 16px;
+  height: 20px;
+}
+.mhs-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-idle-primary);
+}
+.mhs-dot-running {
+  background: var(--dsw-alias-state-business-primary);
+}
+.mhs-dot-pending,
+.mhs-dot-unread {
+  background: var(--dsw-alias-state-warn-primary);
+}
+.mhs-dot-failed {
+  background: var(--dsw-alias-state-error-primary);
+}
+.mhs-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 6px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mhs-confirm-text {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mhs-link-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-state-business-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.mhs-link-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.mhs-link-button.mhs-danger {
+  color: var(--dsw-alias-state-error-primary);
+}
+@media (hover: hover) {
+  .mhs-link-button:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.mhs-section-label {
+  margin-top: 12px;
+  padding: 0 calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mhs-remote {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mhs-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.mhs-empty-title {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.mhs-empty-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mhs-loading {
+  margin: 0;
+  padding: 4px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mhs-inline-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.mhs-inline-error-detail {
+  color: var(--dsw-alias-label-tertiary);
+}
+.mhs-host-errors,
+.mhs-host-warnings {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 4px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.mhs-host-errors {
+  color: var(--dsw-alias-state-error-primary);
+}
+.mhs-host-warnings {
+  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary));
+}
+.mhs-host-error {
+  color: var(--dsw-alias-state-error-primary);
+}
+.mhs-host-warning {
+  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary));
+}
+.mhs-remote-session {
+  color: var(--dsw-alias-label-primary);
+}
+@media (pointer: coarse) {
+  .mhs-row {
+    height: 36px;
+  }
+  .mhs-action {
+    width: 28px;
+    height: 28px;
+  }
+  .mhs-root:not(.mhs-wide) .mhs-icon-button {
+    width: 36px;
+    height: 36px;
+  }
+  .mhs-link-button {
+    min-height: 32px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mhs-chevron {
+    transition: none;
+  }
+  .mhs-list-area[data-sidebar-scrollbar-quiet] {
+    transition: none;
+  }
+}`;
+const EMPTY_HUB_SNAPSHOT = {
+	hosts: [],
+	hostsLoaded: false,
+	aggregate: null,
+	loading: true,
+	refreshing: false,
+	loadError: null
+};
 function isObject(value) {
 	return typeof value === "object" && value !== null;
 }
@@ -1022,23 +1195,16 @@ async function requestJson(path, init) {
 function sessionUrl(hostUrl, sessionId) {
 	return `${typeof hostUrl === "string" ? hostUrl.replace(/\/+$/, "") : ""}/#session=${encodeURIComponent(sessionId)}`;
 }
-function formatTimestamp(value) {
-	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "";
-	try {
-		const lang = typeof document !== "undefined" && document.documentElement.lang ? document.documentElement.lang : void 0;
-		return new Intl.DateTimeFormat(lang, {
-			dateStyle: "medium",
-			timeStyle: "short"
-		}).format(new Date(value));
-	} catch {
-		return new Date(value).toLocaleString();
-	}
-}
 function projectLabel(cwd, t) {
 	if (typeof cwd !== "string" || cwd === "") return t("project.noProject");
 	const parts = cwd.split(/[\\/]+/).filter(Boolean);
 	const last = parts[parts.length - 1];
 	return last !== void 0 ? last : cwd;
+}
+function pathBasename(path) {
+	if (typeof path !== "string" || path === "") return "";
+	const parts = path.split(/[\\/]+/).filter(Boolean);
+	return parts[parts.length - 1] ?? "";
 }
 function displayTitle(title, t) {
 	return typeof title === "string" && title.trim() !== "" ? title : t("session.untitled");
@@ -1056,6 +1222,79 @@ function errorMessage(error, t) {
 	].includes(error.code) ? error.code : "unreachable"}`);
 	const detail = isObject(error) && typeof error.detail === "string" ? error.detail.trim() : "";
 	return detail === "" ? base : `${base} (${detail})`;
+}
+function workspaceLabel(workspace, t) {
+	const title = workspace && typeof workspace.title === "string" ? workspace.title.trim() : "";
+	if (title === "default-workspace") return t("workspaces.defaultName");
+	if (title !== "") return title;
+	const base = pathBasename(workspace ? workspace.path : void 0);
+	if (base === "default-workspace") return t("workspaces.defaultName");
+	return base !== "" ? base : t("project.noProject");
+}
+function compactTime(value) {
+	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "";
+	const date = new Date(value);
+	const now = /* @__PURE__ */ new Date();
+	const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+	try {
+		const lang = typeof document !== "undefined" && document.documentElement && document.documentElement.lang ? document.documentElement.lang : void 0;
+		if (sameDay) return new Intl.DateTimeFormat(lang, {
+			hour: "2-digit",
+			minute: "2-digit",
+			hour12: false
+		}).format(date);
+		return new Intl.DateTimeFormat(lang, {
+			month: "numeric",
+			day: "numeric"
+		}).format(date);
+	} catch {
+		const pad = (part) => String(part).padStart(2, "0");
+		return sameDay ? `${pad(date.getHours())}:${pad(date.getMinutes())}` : `${date.getMonth() + 1}/${date.getDate()}`;
+	}
+}
+function mapValue(map, key) {
+	if (map === null || map === void 0) return void 0;
+	if (typeof map.get === "function") return map.get(key);
+	if (typeof map === "object") return map[key];
+}
+function hostDisplay(hostById, item) {
+	const host = hostById.get(item.hostId);
+	if (host !== void 0 && typeof host.name === "string" && typeof host.url === "string") return {
+		name: host.name,
+		url: host.url
+	};
+	return {
+		name: typeof item.hostName === "string" ? item.hostName : item.hostId,
+		url: typeof item.hostUrl === "string" ? item.hostUrl : ""
+	};
+}
+function groupRemoteSessions(sessions, hostById, t) {
+	const groups = /* @__PURE__ */ new Map();
+	for (const session of sessions) {
+		if (!isObject(session) || typeof session.sessionId !== "string" || typeof session.hostId !== "string") continue;
+		const cwd = typeof session.cwd === "string" && session.cwd !== "" ? session.cwd : null;
+		const key = `${session.hostId}:${cwd ?? ""}`;
+		let group = groups.get(key);
+		if (group === void 0) {
+			group = {
+				key,
+				hostId: session.hostId,
+				cwd,
+				label: projectLabel(cwd, t),
+				sessions: [],
+				host: hostDisplay(hostById, session),
+				latest: 0
+			};
+			groups.set(key, group);
+		}
+		group.sessions.push(session);
+		const time = typeof session.updatedAt === "number" && Number.isFinite(session.updatedAt) ? session.updatedAt : 0;
+		if (time > group.latest) group.latest = time;
+	}
+	const list = [...groups.values()];
+	for (const group of list) group.sessions.sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0));
+	list.sort((left, right) => right.latest - left.latest);
+	return list;
 }
 const HOST_ERROR_KEYS = {
 	"invalid-name": "hosts.error.name",
@@ -1084,43 +1323,146 @@ function oauthErrorText(code, detail, redirectUri, t) {
 	const extra = typeof detail === "string" ? detail.trim() : "";
 	return extra === "" ? base : `${base} (${extra})`;
 }
-function groupProjects(sessions) {
-	const groups = /* @__PURE__ */ new Map();
-	for (const session of sessions) {
-		const key = typeof session.cwd === "string" && session.cwd !== "" ? session.cwd : "";
-		let group = groups.get(key);
-		if (group === void 0) {
-			group = {
-				key,
-				cwd: key === "" ? null : key,
-				sessions: [],
-				hostIds: [],
-				latestByHost: /* @__PURE__ */ new Map(),
-				latest: 0
-			};
-			groups.set(key, group);
-		}
-		group.sessions.push(session);
-		const time = typeof session.updatedAt === "number" && Number.isFinite(session.updatedAt) ? session.updatedAt : 0;
-		if (time > group.latest) group.latest = time;
-		const previous = group.latestByHost.get(session.hostId);
-		if (previous === void 0 || time > previous) group.latestByHost.set(session.hostId, time);
-		if (!group.hostIds.includes(session.hostId)) group.hostIds.push(session.hostId);
+function authUrlBase(raw) {
+	const text = raw.trim();
+	if (!/^https?:\/\//i.test(text)) return null;
+	if (/[\s\u0000-\u001f\u007f]/.test(text)) return null;
+	let parsed;
+	try {
+		parsed = new URL(text);
+	} catch {
+		return null;
 	}
-	const list = [...groups.values()];
-	for (const group of list) group.hostIds.sort((left, right) => (group.latestByHost.get(right) ?? 0) - (group.latestByHost.get(left) ?? 0));
-	list.sort((left, right) => right.latest - left.latest);
-	return list;
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+	if (parsed.username !== "" || parsed.password !== "" || parsed.hash !== "") return null;
+	const tokens = parsed.searchParams.getAll("token");
+	if (tokens.length !== 1) return null;
+	const token = tokens[0];
+	if (token === void 0 || token.trim() === "" || /[\s\u0000-\u001f\u007f]/.test(token.trim())) return null;
+	let path = parsed.pathname.replace(/\/+$/, "");
+	if (path === "/connect") path = "";
+	else if (path.endsWith("/connect")) path = path.slice(0, -8);
+	return `${parsed.origin}${path}`;
 }
-function hostDisplay(hostById, item) {
-	const host = hostById.get(item.hostId);
-	if (host !== void 0 && typeof host.name === "string" && typeof host.url === "string") return {
-		name: host.name,
-		url: host.url
+function createHubStore() {
+	let state = { ...EMPTY_HUB_SNAPSHOT };
+	const listeners = /* @__PURE__ */ new Set();
+	let seq = 0;
+	let inFlight = null;
+	const emit = () => {
+		for (const listener of [...listeners]) try {
+			listener();
+		} catch {}
+	};
+	const update = (patch) => {
+		state = {
+			...state,
+			...patch
+		};
+		emit();
+	};
+	const getSnapshot = () => state;
+	const subscribe = (listener) => {
+		listeners.add(listener);
+		return () => {
+			listeners.delete(listener);
+		};
+	};
+	const refresh = (quiet = false) => {
+		if (quiet === true && inFlight !== null) return inFlight;
+		const current = ++seq;
+		if (quiet !== true) update({ refreshing: true });
+		let promise = null;
+		const run = async () => {
+			try {
+				const [hostsResult, aggregateResult] = await Promise.all([requestJson("/hosts"), requestJson("/aggregate")]);
+				if (current !== seq) return false;
+				const nextHosts = hostsResult.ok ? normalizeHostList(hostsResult.data) : null;
+				const nextAggregate = aggregateResult.ok ? normalizeAggregate(aggregateResult.data) : null;
+				if (nextHosts === null || nextAggregate === null) {
+					const failed = !hostsResult.ok ? hostsResult : !aggregateResult.ok ? aggregateResult : null;
+					throw new Error(failed !== null ? `HTTP ${failed.status}` : "unexpected hub response");
+				}
+				state = {
+					...state,
+					hosts: nextHosts,
+					aggregate: nextAggregate,
+					hostsLoaded: true,
+					loadError: null,
+					loading: false,
+					refreshing: false
+				};
+				emit();
+				return true;
+			} catch (error) {
+				if (current !== seq) return false;
+				state = {
+					...state,
+					loadError: error instanceof Error ? error.message : String(error),
+					loading: false,
+					refreshing: false
+				};
+				emit();
+				return false;
+			} finally {
+				if (inFlight === promise) inFlight = null;
+			}
+		};
+		promise = run();
+		inFlight = promise;
+		return promise;
 	};
 	return {
-		name: typeof item.hostName === "string" ? item.hostName : item.hostId,
-		url: typeof item.hostUrl === "string" ? item.hostUrl : ""
+		getSnapshot,
+		subscribe,
+		refresh
+	};
+}
+function useHubData(store) {
+	const [snapshot, setSnapshot] = useState(() => store ? store.getSnapshot() : EMPTY_HUB_SNAPSHOT);
+	useEffect(() => {
+		if (!store) return void 0;
+		let cancelled = false;
+		const sync = () => {
+			if (!cancelled) setSnapshot(store.getSnapshot());
+		};
+		const unsubscribe = typeof store.subscribe === "function" ? store.subscribe(sync) : () => {};
+		sync();
+		store.refresh(false);
+		const tick = () => {
+			if (!cancelled && typeof document !== "undefined" && document.visibilityState === "visible") store.refresh(true);
+		};
+		const timer = setInterval(tick, 15e3);
+		const onVisibility = () => {
+			tick();
+		};
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+		return () => {
+			cancelled = true;
+			if (typeof unsubscribe === "function") unsubscribe();
+			clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+		};
+	}, [store]);
+	return snapshot;
+}
+function readService(ctx, name) {
+	try {
+		if (typeof ctx.get === "function") {
+			const value = ctx.get(name);
+			if (value !== void 0 && value !== null) return value;
+		}
+	} catch {}
+	return ctx[name];
+}
+function svgProps(size) {
+	return {
+		width: size,
+		height: size,
+		viewBox: "0 0 16 16",
+		fill: "none",
+		"aria-hidden": true,
+		focusable: false
 	};
 }
 function HubIcon(props) {
@@ -1168,189 +1510,146 @@ function HubIcon(props) {
 		strokeLinecap: "round"
 	}));
 }
-function HostStatus(props) {
-	const { t, aggregate } = props;
-	if (aggregate === null) return null;
-	const hosts = aggregate.hosts;
-	if (hosts.length === 0) return null;
-	const errors = [];
-	const warnings = [];
-	for (const host of hosts) {
-		if (host.status === "error" && host.error !== null && host.error !== void 0) errors.push(h("li", { key: host.id }, `${host.name}: ${errorMessage(host.error, t)}`));
-		if (host.status === "ok" && host.notifications === "error") warnings.push(h("li", { key: host.id }, `${host.name}: ${t("host.notificationsUnavailable")} — ${errorMessage(host.notificationsError, t)}`));
-	}
-	return h("div", { className: "mhh-section" }, h("ul", {
-		className: "mhh-host-status",
-		"aria-label": t("hostStatus.label")
-	}, hosts.map((host) => h("li", {
-		key: host.id,
-		className: "mhh-host-chip"
-	}, h("span", {
-		className: `mhh-dot ${host.status === "error" ? "mhh-dot-error" : "mhh-dot-ok"}`,
-		"aria-hidden": true
-	}), h("span", { className: "mhh-chip-name" }, host.name), h("span", { className: "mhh-chip-state" }, host.status === "error" ? t("host.unavailable") : t("host.connected"))))), errors.length > 0 ? h("ul", { className: "mhh-host-errors" }, errors) : null, warnings.length > 0 ? h("ul", { className: "mhh-host-warnings" }, warnings) : null);
+function PlusIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 16;
+	return h("svg", svgProps(size), h("path", {
+		d: "M8 3v10M3 8h10",
+		stroke: "currentColor",
+		strokeWidth: 1.5,
+		strokeLinecap: "round"
+	}));
 }
-function NotificationList(props) {
-	const { t, notifications, hostById } = props;
-	return h("section", {
-		className: "mhh-section",
-		"aria-labelledby": "mhh-notifications-title"
-	}, h("h2", {
-		id: "mhh-notifications-title",
-		className: "mhh-section-title"
-	}, t("notifications.title")), notifications.length === 0 ? h("p", { className: "mhh-loading" }, t("notifications.empty")) : h("ul", { className: "mhh-list" }, notifications.map((item) => {
-		const host = hostDisplay(hostById, item);
-		const failed = item.kind === "failed";
-		return h("li", { key: `${item.hostId}:${item.sessionId}:${item.completedTurn}:${item.kind}` }, h("a", {
-			className: "mhh-notification",
-			href: sessionUrl(host.url, item.sessionId),
-			target: "_blank",
-			rel: "noopener noreferrer",
-			"aria-label": `${failed ? t("notifications.failed") : t("notifications.completed")}: ${displayTitle(item.title, t)} (${host.name})`
-		}, h("span", { className: `mhh-badge ${failed ? "mhh-badge-error" : "mhh-badge-success"}` }, failed ? t("notifications.failed") : t("notifications.completed")), h("span", { className: "mhh-row-main" }, h("span", { className: "mhh-row-title" }, displayTitle(item.title, t)), h("span", { className: "mhh-meta" }, `${host.name}${item.updatedAt > 0 ? ` · ${formatTimestamp(item.updatedAt)}` : ""}`))));
-	})));
+function RefreshIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 16;
+	return h("svg", svgProps(size), h("path", {
+		d: "M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.5H10",
+		stroke: "currentColor",
+		strokeWidth: 1.4,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
 }
-function SessionRow(props) {
-	const { t, session, host } = props;
-	const time = formatTimestamp(session.updatedAt);
-	const badges = [];
-	if (session.running === true) badges.push(h("span", {
-		key: "running",
-		className: "mhh-badge mhh-badge-info"
-	}, t("session.running")));
-	if (session.unread === true) badges.push(h("span", {
-		key: "unread",
-		className: "mhh-badge mhh-badge-warn"
-	}, t("session.unread")));
-	if (session.failed === true) badges.push(h("span", {
-		key: "failed",
-		className: "mhh-badge mhh-badge-error"
-	}, t("session.failed")));
-	return h("li", null, h("a", {
-		className: "mhh-session-link",
-		href: sessionUrl(host.url, session.sessionId),
-		target: "_blank",
-		rel: "noopener noreferrer",
-		"aria-label": `${t("session.open")}: ${displayTitle(session.title, t)} (${host.name})`
-	}, h("span", { className: "mhh-session-title" }, displayTitle(session.title, t)), h("span", { className: "mhh-session-meta" }, h("span", { className: "mhh-meta" }, `${host.name}${time === "" ? "" : ` · ${time}`}`), badges)));
+function ChevronIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 12;
+	return h("svg", {
+		...svgProps(size),
+		className: props.open === true ? "mhs-chevron mhs-chevron-open" : "mhs-chevron"
+	}, h("path", {
+		d: "M6 4l4 4-4 4",
+		stroke: "currentColor",
+		strokeWidth: 1.5,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
 }
-function ProjectCard(props) {
-	const { t, project, hostById, selectedHostId, onSelectHost } = props;
-	const label = projectLabel(project.cwd, t);
-	const hostOptions = project.hostIds.map((hostId) => {
-		const host = hostById.get(hostId);
-		return {
-			id: hostId,
-			name: host !== void 0 && typeof host.name === "string" ? host.name : hostId
-		};
+function FolderCloseIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinejoin: "round"
+	}));
+}
+function FolderOpenIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v.5H4.2L2.6 12H2V4.5z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinejoin: "round"
+	}), h("path", {
+		d: "M4.2 6.5H14l-1.4 5.5H2.6L4.2 6.5z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinejoin: "round"
+	}));
+}
+function NewSessionIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M3.5 3h9a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5v-9A.5.5 0 0 1 3.5 3z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinejoin: "round"
+	}), h("path", {
+		d: "M8 5.5v5M5.5 8h5",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinecap: "round"
+	}));
+}
+function EditIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M10.5 2.5l3 3L6 13H3v-3l7.5-7.5z",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
+}
+function DeleteIcon(props) {
+	const size = typeof props.size === "number" ? props.size : 14;
+	return h("svg", svgProps(size), h("path", {
+		d: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v4M9.2 7v4",
+		stroke: "currentColor",
+		strokeWidth: 1.2,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
+}
+function statusDot(kind, label) {
+	return h("span", {
+		key: kind,
+		className: `mhs-dot mhs-dot-${kind}`,
+		role: "img",
+		"aria-label": label,
+		title: label
 	});
-	const selected = hostOptions.some((option) => option.id === selectedHostId) ? selectedHostId : hostOptions[0]?.id ?? "";
-	const sessions = project.sessions.filter((session) => session.hostId === selected).sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0));
-	const latest = sessions[0];
-	const latestHost = latest === void 0 ? void 0 : hostDisplay(hostById, latest);
-	return h("section", {
-		className: "mhh-card",
-		"aria-label": t("project.label", { project: label })
-	}, h("div", { className: "mhh-card-head" }, h("div", { className: "mhh-project-name" }, h("h3", { className: "mhh-project-title" }, label), project.cwd !== null ? h("p", {
-		className: "mhh-project-path",
-		title: project.cwd
-	}, project.cwd) : null), h("div", { className: "mhh-machine" }, h("span", {
-		className: "mhh-machine-label",
-		"aria-hidden": true
-	}, t("project.machine")), h("select", {
-		className: "mhh-select",
-		"aria-label": t("project.machineLabel", { project: label }),
-		value: selected,
-		onChange: (event) => {
-			onSelectHost(project.key, event.target.value);
-		}
-	}, hostOptions.map((option) => h("option", {
-		key: option.id,
-		value: option.id
-	}, option.name))), h("button", {
-		type: "button",
-		className: "mhh-btn mhh-btn-primary mhh-btn-small",
-		disabled: latest === void 0 || latestHost === void 0,
-		"aria-label": t("project.openLatest", { project: label }),
-		onClick: () => {
-			if (latest !== void 0 && latestHost !== void 0) window.open(sessionUrl(latestHost.url, latest.sessionId), "_blank", "noopener,noreferrer");
-		}
-	}, t("project.open")))), h("ul", { className: "mhh-sessions" }, sessions.map((session) => h(SessionRow, {
-		key: `${session.hostId}:${session.sessionId}`,
-		t,
-		session,
-		host: hostDisplay(hostById, session)
-	}))));
 }
-function SessionsTab(props) {
-	const { t, aggregate, hosts, hostsLoaded, loading, loadError, onOpenHosts } = props;
-	const byId = aggregate === null ? hosts : aggregate.hosts;
-	const hostById = useMemo(() => {
-		const map = /* @__PURE__ */ new Map();
-		for (const host of byId) if (isObject(host) && typeof host.id === "string" && typeof host.name === "string" && typeof host.url === "string") map.set(host.id, host);
-		return map;
-	}, [byId]);
-	const projects = useMemo(() => groupProjects(aggregate === null ? [] : aggregate.sessions), [aggregate]);
-	const [machineByProject, setMachineByProject] = useState({});
-	const selectHost = useCallback((projectKey, hostId) => {
-		setMachineByProject((previous) => Object.assign({}, previous, { [projectKey]: hostId }));
-	}, []);
-	if (loading && aggregate === null) return h("p", {
-		className: "mhh-loading",
-		role: "status"
-	}, t("loading"));
-	if (aggregate === null) return null;
-	if (hostsLoaded && hosts.length === 0 && loadError === null) return h("div", { className: "mhh-empty" }, h("p", { className: "mhh-empty-title" }, t("noHosts.title")), h("p", { className: "mhh-empty-text" }, t("noHosts.body")), h("button", {
-		type: "button",
-		className: "mhh-btn mhh-btn-primary mhh-btn-small",
-		onClick: onOpenHosts
-	}, t("openHosts")));
-	return h(react.Fragment, null, h(HostStatus, {
-		t,
-		aggregate
-	}), h(NotificationList, {
-		t,
-		notifications: aggregate.notifications,
-		hostById
-	}), h("section", {
-		className: "mhh-section",
-		"aria-labelledby": "mhh-projects-title"
-	}, h("h2", {
-		id: "mhh-projects-title",
-		className: "mhh-section-title"
-	}, t("projects.title")), projects.length === 0 ? h("p", { className: "mhh-loading" }, t("projects.empty")) : h("div", { className: "mhh-projects" }, projects.map((project) => {
-		const chosen = machineByProject[project.key];
-		const selectedHostId = chosen !== void 0 && project.hostIds.includes(chosen) ? chosen : project.hostIds[0];
-		return h(ProjectCard, {
-			key: project.key === "" ? "__no_project__" : project.key,
-			t,
-			project,
-			hostById,
-			selectedHostId,
-			onSelectHost: selectHost
-		});
-	}))));
+function rowKeyHandler(action) {
+	return (event) => {
+		if (event.target !== event.currentTarget) return;
+		if (event.key !== "Enter" && event.key !== " ") return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		event.preventDefault();
+		action();
+	};
 }
-function authUrlBase(raw) {
-	const text = raw.trim();
-	if (!/^https?:\/\//i.test(text)) return null;
-	if (/[\s\u0000-\u001f\u007f]/.test(text)) return null;
-	let parsed;
-	try {
-		parsed = new URL(text);
-	} catch {
-		return null;
+function actionButton(kind, label, name, onClick, Icon) {
+	return h("button", {
+		key: kind,
+		type: "button",
+		className: `mhs-action mhs-action-${kind}`,
+		"aria-label": `${label}: ${name}`,
+		title: label,
+		onClick: (event) => {
+			event.stopPropagation();
+			onClick();
+		},
+		onKeyDown: (event) => {
+			event.stopPropagation();
+		}
+	}, h(Icon, { size: 14 }));
+}
+function isLocalSessionVisible(summary, archived, currentSessionId) {
+	if (!isObject(summary)) return false;
+	if (summary.origin === "subagent" || summary.origin === "side") return false;
+	if (summary.blank === true && summary.id !== currentSessionId) return false;
+	if (archived.has(summary.id)) return false;
+	return true;
+}
+function visibleLocalSessions(ids, byId, archived, currentSessionId) {
+	if (!Array.isArray(ids)) return [];
+	const list = [];
+	for (const id of ids) {
+		const summary = byId[id];
+		if (!isLocalSessionVisible(summary, archived, currentSessionId)) continue;
+		list.push(summary);
 	}
-	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-	if (parsed.username !== "" || parsed.password !== "" || parsed.hash !== "") return null;
-	const tokens = parsed.searchParams.getAll("token");
-	if (tokens.length !== 1) return null;
-	const token = tokens[0];
-	if (token === void 0 || token.trim() === "" || /[\s\u0000-\u001f\u007f]/.test(token.trim())) return null;
-	let path = parsed.pathname.replace(/\/+$/, "");
-	if (path === "/connect") path = "";
-	else if (path.endsWith("/connect")) path = path.slice(0, -8);
-	return `${parsed.origin}${path}`;
+	list.sort((left, right) => (typeof right.updatedAt === "number" ? right.updatedAt : 0) - (typeof left.updatedAt === "number" ? left.updatedAt : 0));
+	return list;
 }
 function HostForm(props) {
 	const { t, host, onSaved, onCancel } = props;
@@ -1718,15 +2017,9 @@ function HostsTab(props) {
 function HubPage(props) {
 	const t = props.t;
 	const closePanel = props.closePanel;
-	const [tab, setTab] = useState("sessions");
-	const [hosts, setHosts] = useState([]);
-	const [hostsLoaded, setHostsLoaded] = useState(false);
-	const [aggregate, setAggregate] = useState(null);
-	const [initialLoading, setInitialLoading] = useState(true);
-	const [refreshing, setRefreshing] = useState(false);
-	const [loadError, setLoadError] = useState(null);
+	const hubStore = props.hubStore;
+	const { hosts, hostsLoaded, aggregate, loading, refreshing, loadError } = useHubData(hubStore);
 	const [activityKey, setActivityKey] = useState(null);
-	const seqRef = useRef(0);
 	const activityTimer = useRef(null);
 	const announce = useCallback((key) => {
 		setActivityKey(key);
@@ -1736,55 +2029,16 @@ function HubPage(props) {
 			setActivityKey(null);
 		}, 4e3);
 	}, []);
-	const refresh = useCallback(async (quiet) => {
-		const seq = seqRef.current + 1;
-		seqRef.current = seq;
-		if (quiet !== true) setRefreshing(true);
-		try {
-			const [hostsResult, aggregateResult] = await Promise.all([requestJson("/hosts"), requestJson("/aggregate")]);
-			if (seq !== seqRef.current) return false;
-			const nextHosts = hostsResult.ok ? normalizeHostList(hostsResult.data) : null;
-			const nextAggregate = aggregateResult.ok ? normalizeAggregate(aggregateResult.data) : null;
-			if (nextHosts === null || nextAggregate === null) throw new Error(`HTTP ${hostsResult.ok ? aggregateResult.status : hostsResult.status}`);
-			setHosts(nextHosts);
-			setAggregate(nextAggregate);
-			setHostsLoaded(true);
-			setLoadError(null);
-			return true;
-		} catch (error) {
-			if (seq !== seqRef.current) return false;
-			setLoadError(error instanceof Error ? error.message : String(error));
-			return false;
-		} finally {
-			if (seq === seqRef.current) {
-				setInitialLoading(false);
-				setRefreshing(false);
-			}
-		}
-	}, []);
-	useEffect(() => {
-		let cancelled = false;
-		refresh(false);
-		const tick = () => {
-			if (!cancelled && typeof document !== "undefined" && document.visibilityState === "visible") refresh(true);
-		};
-		const timer = setInterval(tick, 15e3);
-		const onVisibility = () => {
-			if (!cancelled && typeof document !== "undefined" && document.visibilityState === "visible") refresh(true);
-		};
-		document.addEventListener("visibilitychange", onVisibility);
-		return () => {
-			cancelled = true;
-			clearInterval(timer);
-			document.removeEventListener("visibilitychange", onVisibility);
-		};
-	}, [refresh]);
+	const refreshNow = useCallback(async () => {
+		if (!hubStore) return false;
+		return hubStore.refresh(false);
+	}, [hubStore]);
+	const hostsChanged = useCallback(async (kind) => {
+		if (await refreshNow()) announce(kind === "removed" ? "hosts.removed" : kind === "oauth" ? "hosts.oauthConnected" : "hosts.saved");
+	}, [refreshNow, announce]);
 	useEffect(() => () => {
 		if (activityTimer.current !== null) clearTimeout(activityTimer.current);
 	}, []);
-	const hostsChanged = useCallback(async (kind) => {
-		if (await refresh(false)) announce(kind === "removed" ? "hosts.removed" : kind === "oauth" ? "hosts.oauthConnected" : "hosts.saved");
-	}, [refresh, announce]);
 	const hostStatus = useMemo(() => {
 		const map = {};
 		if (aggregate !== null && Array.isArray(aggregate.hosts)) {
@@ -1802,7 +2056,7 @@ function HubPage(props) {
 		disabled: refreshing,
 		"aria-busy": refreshing,
 		onClick: () => {
-			refresh(false);
+			refreshNow();
 		}
 	}, refreshing ? t("refreshing") : t("refresh")), h("button", {
 		type: "button",
@@ -1810,25 +2064,7 @@ function HubPage(props) {
 		onClick: () => {
 			closePanel();
 		}
-	}, t("backToConversation")))), h("div", {
-		className: "mhh-tabs",
-		role: "group",
-		"aria-label": t("tabsLabel")
-	}, h("button", {
-		type: "button",
-		className: "mhh-tab",
-		"aria-pressed": tab === "sessions",
-		onClick: () => {
-			setTab("sessions");
-		}
-	}, t("tab.sessions")), h("button", {
-		type: "button",
-		className: "mhh-tab",
-		"aria-pressed": tab === "hosts",
-		onClick: () => {
-			setTab("hosts");
-		}
-	}, t("tab.hosts"))), activityKey !== null ? h("p", {
+	}, t("backToConversation")))), activityKey !== null ? h("p", {
 		className: "mhh-activity",
 		role: "status"
 	}, t(activityKey)) : null, loadError !== null ? h("div", {
@@ -1838,31 +2074,552 @@ function HubPage(props) {
 		type: "button",
 		className: "mhh-btn mhh-btn-small",
 		onClick: () => {
-			refresh(false);
+			refreshNow();
 		}
-	}, t("retry"))) : null, tab === "sessions" ? h(SessionsTab, {
-		t,
-		aggregate,
-		hosts,
-		hostsLoaded,
-		loading: initialLoading,
-		loadError,
-		onOpenHosts: () => {
-			setTab("hosts");
-		}
-	}) : h(HostsTab, {
+	}, t("retry"))) : null, h(HostsTab, {
 		t,
 		hosts,
 		hostStatus,
 		loaded: hostsLoaded,
-		loading: initialLoading,
+		loading,
 		onChanged: hostsChanged
 	}))));
+}
+function LocalWorkspaceRow(props) {
+	const workspace = props.workspace;
+	const t = props.t;
+	const useWorkspaceAccess = props.useWorkspaceAccess;
+	const canCreate = useWorkspaceAccess(workspace.workspaceId, "session/create") !== false;
+	const canRename = useWorkspaceAccess(workspace.workspaceId, "workspace/rename") !== false;
+	const canDelete = useWorkspaceAccess(workspace.workspaceId, "workspace/delete") !== false;
+	const label = workspaceLabel(workspace, t);
+	const expanded = props.expanded === true;
+	return h("div", {
+		className: `mhs-row mhs-workspace-row${canCreate || canRename || canDelete ? " mhs-has-actions" : ""}`,
+		role: "treeitem",
+		tabIndex: 0,
+		"aria-expanded": expanded,
+		onClick: props.onToggle,
+		onKeyDown: rowKeyHandler(props.onToggle)
+	}, h("span", {
+		className: "mhs-row-chevron",
+		"aria-hidden": true
+	}, h(ChevronIcon, { open: expanded })), h("span", {
+		className: `mhs-row-folder${props.containsCurrent === true ? " mhs-folder-active" : ""}`,
+		"aria-hidden": true
+	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
+		className: "mhs-row-title",
+		title: label
+	}, label), typeof props.sessionCount === "number" && props.sessionCount > 0 ? h("span", { className: "mhs-row-meta" }, String(props.sessionCount)) : null, h("span", {
+		className: "mhs-row-actions",
+		onClick: (event) => {
+			event.stopPropagation();
+		}
+	}, canCreate ? actionButton("newSession", t("workspaces.newSession"), label, () => props.onStartSession(workspace.workspaceId), NewSessionIcon) : null, canRename ? actionButton("edit", t("workspaces.edit"), label, () => props.onEdit(workspace.workspaceId), EditIcon) : null, canDelete ? actionButton("delete", t("workspaces.delete"), label, () => props.onDelete(workspace.workspaceId), DeleteIcon) : null));
+}
+function LocalSessionRow(props) {
+	const t = props.t;
+	const session = props.session;
+	const status = props.status;
+	const running = status !== void 0 && status !== null && typeof status.running === "boolean" ? status.running : session.running === true;
+	const pending = status !== void 0 && status !== null && status.pendingInteraction !== void 0 && status.pendingInteraction !== null;
+	const unread = status !== void 0 && status !== null && status.completionUnread === true;
+	const failed = status !== void 0 && status !== null && status.completionFailed === true;
+	const title = session.blank === true ? t("session.new") : displayTitle(session.title, t);
+	const dots = [];
+	if (running) dots.push(statusDot("running", t("session.running")));
+	if (pending) dots.push(statusDot("pending", t("session.pendingInteraction")));
+	if (unread) dots.push(statusDot("unread", t("session.unread")));
+	if (failed) dots.push(statusDot("failed", t("session.failed")));
+	const selected = props.selected === true;
+	return h("div", {
+		className: `mhs-row mhs-session-row${selected ? " mhs-selected" : ""}`,
+		role: "treeitem",
+		"aria-selected": selected,
+		tabIndex: 0,
+		onClick: () => props.onOpen(session.id),
+		onKeyDown: rowKeyHandler(() => props.onOpen(session.id))
+	}, h("span", { className: "mhs-status" }, dots), h("span", {
+		className: "mhs-row-title",
+		title
+	}, title), h("span", { className: "mhs-row-time" }, compactTime(session.updatedAt)));
+}
+function RemoteWorkspaceRow(props) {
+	const group = props.group;
+	const host = props.host;
+	const expanded = props.expanded === true;
+	return h("div", {
+		className: "mhs-row mhs-workspace-row mhs-remote-workspace",
+		role: "treeitem",
+		tabIndex: 0,
+		"aria-expanded": expanded,
+		onClick: props.onToggle,
+		onKeyDown: rowKeyHandler(props.onToggle)
+	}, h("span", {
+		className: "mhs-row-chevron",
+		"aria-hidden": true
+	}, h(ChevronIcon, { open: expanded })), h("span", {
+		className: "mhs-row-folder",
+		"aria-hidden": true
+	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
+		className: "mhs-row-title",
+		title: group.label
+	}, group.label), h("span", {
+		className: "mhs-row-host",
+		title: host.name
+	}, host.name));
+}
+function RemoteSessionRow(props) {
+	const t = props.t;
+	const session = props.session;
+	const host = props.host;
+	const title = displayTitle(session.title, t);
+	const dots = [];
+	if (session.running === true) dots.push(statusDot("running", t("session.running")));
+	if (session.unread === true) dots.push(statusDot("unread", t("session.unread")));
+	if (session.failed === true) dots.push(statusDot("failed", t("session.failed")));
+	const label = `${title} (${host.name})`;
+	const content = [
+		h("span", { className: "mhs-status" }, dots),
+		h("span", { className: "mhs-row-title" }, title),
+		h("span", { className: "mhs-row-time" }, compactTime(session.updatedAt))
+	];
+	const url = typeof host.url === "string" ? host.url : "";
+	if (url === "") return h("div", {
+		className: "mhs-row mhs-session-row mhs-remote-session",
+		role: "treeitem",
+		"aria-selected": false,
+		"aria-disabled": true,
+		"aria-label": label,
+		title: label
+	}, ...content);
+	return h("a", {
+		className: "mhs-row mhs-session-row mhs-remote-session",
+		href: sessionUrl(url, session.sessionId),
+		target: "_blank",
+		rel: "noopener noreferrer",
+		role: "treeitem",
+		"aria-selected": false,
+		tabIndex: 0,
+		"aria-label": label,
+		title: label
+	}, ...content);
+}
+function PseudoGroupRow(props) {
+	const expanded = props.expanded === true;
+	const label = props.label;
+	return h("div", {
+		className: "mhs-row mhs-workspace-row",
+		role: "treeitem",
+		tabIndex: 0,
+		"aria-expanded": expanded,
+		onClick: props.onToggle,
+		onKeyDown: rowKeyHandler(props.onToggle)
+	}, h("span", {
+		className: "mhs-row-chevron",
+		"aria-hidden": true
+	}, h(ChevronIcon, { open: expanded })), h("span", {
+		className: "mhs-row-folder",
+		"aria-hidden": true
+	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
+		className: "mhs-row-title",
+		title: label
+	}, label));
+}
+function WorkspaceSidebar(props) {
+	const wide = props.wide !== false;
+	const t = props.t;
+	const hubStore = props.hubStore;
+	const uiWorkspace = props.uiWorkspace;
+	const workspacesService = props.workspaces;
+	const openHosts = typeof props.openHosts === "function" ? props.openHosts : () => {};
+	const useSessions = props.useSessions;
+	const useWorkspaces = props.useWorkspaces;
+	const useSessionStatus = props.useSessionStatus;
+	const usePanelInfo = props.usePanelInfo;
+	const useSectionScroller = props.useSectionScroller;
+	const useDirectoryFlowAvailable = props.useDirectoryFlowAvailable;
+	const renderFactorySlot = props.renderFactorySlot;
+	const hubData = useHubData(hubStore);
+	const sectionScroller = useSectionScroller();
+	const bindScrollerRef = sectionScroller !== null && sectionScroller !== void 0 && typeof sectionScroller.bindScrollerRef === "function" ? sectionScroller.bindScrollerRef : void 0;
+	const sessionsSnapshot = useSessions((state) => state);
+	const workspacesSnapshot = useWorkspaces((state) => state);
+	const statuses = useSessionStatus((state) => state);
+	const panelActive = usePanelInfo((info) => info.activePanelId !== null);
+	const canAddWorkspace = useDirectoryFlowAvailable((value) => value) !== false && typeof renderFactorySlot === "function";
+	const [expandedLocal, setExpandedLocal] = useState({});
+	const [expandedRemote, setExpandedRemote] = useState({});
+	const [ungroupedExpanded, setUngroupedExpanded] = useState(true);
+	const [addOpen, setAddOpen] = useState(false);
+	const [addBusy, setAddBusy] = useState(false);
+	const [addError, setAddError] = useState(null);
+	const [confirmDelete, setConfirmDelete] = useState(null);
+	const [deleting, setDeleting] = useState(null);
+	const [deleteError, setDeleteError] = useState(null);
+	const byId = isObject(sessionsSnapshot) && isObject(sessionsSnapshot.byId) ? sessionsSnapshot.byId : {};
+	let currentSession = void 0;
+	for (const row of Object.values(byId)) if (isObject(row) && ((row.retainedBy && row.retainedBy.mainView) ?? 0) > 0) {
+		currentSession = row;
+		break;
+	}
+	if (currentSession !== void 0) {
+		const seen = /* @__PURE__ */ new Set();
+		while (currentSession !== void 0 && (currentSession.origin === "subagent" || currentSession.origin === "side") && typeof currentSession.parentId === "string" && !seen.has(currentSession.id)) {
+			seen.add(currentSession.id);
+			const parent = byId[currentSession.parentId];
+			if (parent === void 0) break;
+			currentSession = parent;
+		}
+	}
+	const currentRowId = currentSession !== void 0 && typeof currentSession.id === "string" ? currentSession.id : void 0;
+	const selectedId = panelActive ? void 0 : currentRowId;
+	const archived = new Set(isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.archivedSessionIds) ? workspacesSnapshot.archivedSessionIds.filter((id) => typeof id === "string") : []);
+	const workspaceItems = isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.items) ? workspacesSnapshot.items.filter((item) => isObject(item) && typeof item.workspaceId === "string") : [];
+	let currentWorkspaceId = null;
+	if (currentRowId !== void 0) {
+		for (const workspace of workspaceItems) if (Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(currentRowId)) {
+			currentWorkspaceId = workspace.workspaceId;
+			break;
+		}
+	}
+	const toggleLocal = useCallback((workspaceId) => {
+		setExpandedLocal((previous) => {
+			const current = Object.prototype.hasOwnProperty.call(previous, workspaceId) ? previous[workspaceId] === true : workspaceId === currentWorkspaceId;
+			return {
+				...previous,
+				[workspaceId]: !current
+			};
+		});
+	}, [currentWorkspaceId]);
+	const toggleRemote = useCallback((key) => {
+		setExpandedRemote((previous) => ({
+			...previous,
+			[key]: !(previous[key] === true)
+		}));
+	}, []);
+	const toggleUngrouped = useCallback(() => {
+		setUngroupedExpanded((value) => !value);
+	}, []);
+	const openSession = useCallback((sessionId) => {
+		if (!uiWorkspace || typeof uiWorkspace.openSession !== "function") return;
+		try {
+			uiWorkspace.openSession(sessionId);
+		} catch {}
+	}, [uiWorkspace]);
+	const startNewSession = useCallback((workspaceId) => {
+		setExpandedLocal((previous) => ({
+			...previous,
+			[workspaceId]: true
+		}));
+		if (!uiWorkspace || typeof uiWorkspace.startSession !== "function") return;
+		try {
+			uiWorkspace.startSession(workspaceId, { clearPreviousDraft: false });
+		} catch {}
+	}, [uiWorkspace]);
+	const editWorkspace = useCallback((workspaceId) => {
+		if (!uiWorkspace || typeof uiWorkspace.editProject !== "function") return;
+		try {
+			uiWorkspace.editProject(workspaceId);
+		} catch {}
+	}, [uiWorkspace]);
+	const removeWorkspace = useCallback(async (workspaceId) => {
+		if (!workspacesService || typeof workspacesService.delete !== "function") {
+			setDeleteError({
+				workspaceId,
+				message: t("workspaces.deleteFailed")
+			});
+			return;
+		}
+		setDeleting(workspaceId);
+		setDeleteError(null);
+		try {
+			await workspacesService.delete(workspaceId);
+			setConfirmDelete(null);
+		} catch (error) {
+			setDeleteError({
+				workspaceId,
+				message: error instanceof Error && error.message.trim() !== "" ? error.message : t("workspaces.deleteFailed")
+			});
+		} finally {
+			setDeleting(null);
+		}
+	}, [workspacesService, t]);
+	const addWorkspace = useCallback(async (path) => {
+		if (!workspacesService || typeof workspacesService.create !== "function") {
+			setAddOpen(false);
+			setAddBusy(false);
+			setAddError(t("workspaces.addFailed"));
+			return;
+		}
+		setAddBusy(true);
+		setAddError(null);
+		try {
+			const created = await workspacesService.create({ path });
+			setAddOpen(false);
+			setAddBusy(false);
+			const workspaceId = isObject(created) && typeof created.workspaceId === "string" ? created.workspaceId : null;
+			if (workspaceId !== null) {
+				setExpandedLocal((previous) => ({
+					...previous,
+					[workspaceId]: true
+				}));
+				if (uiWorkspace && typeof uiWorkspace.startSession === "function") try {
+					uiWorkspace.startSession(workspaceId, { clearPreviousDraft: false });
+				} catch {}
+			}
+		} catch (error) {
+			setAddOpen(false);
+			setAddBusy(false);
+			setAddError(error instanceof Error && error.message.trim() !== "" ? error.message : t("workspaces.addFailed"));
+		}
+	}, [
+		workspacesService,
+		uiWorkspace,
+		t
+	]);
+	const refreshHub = useCallback(() => {
+		if (hubStore && typeof hubStore.refresh === "function") hubStore.refresh(false);
+	}, [hubStore]);
+	const openAdd = useCallback(() => {
+		setAddError(null);
+		setAddBusy(false);
+		setAddOpen(true);
+	}, []);
+	const cancelAdd = useCallback(() => {
+		setAddOpen(false);
+		setAddBusy(false);
+		setAddError(null);
+	}, []);
+	const failAdd = useCallback((message) => {
+		setAddOpen(false);
+		setAddBusy(false);
+		setAddError(typeof message === "string" && message !== "" ? message : t("workspaces.addFailed"));
+	}, [t]);
+	const isLocalExpanded = (workspaceId) => {
+		if (Object.prototype.hasOwnProperty.call(expandedLocal, workspaceId)) return expandedLocal[workspaceId] === true;
+		return workspaceId === currentWorkspaceId;
+	};
+	const isRemoteExpanded = (key) => expandedRemote[key] === true;
+	const accounted = /* @__PURE__ */ new Set();
+	for (const workspace of workspaceItems) if (Array.isArray(workspace.sessionIds)) {
+		for (const id of workspace.sessionIds) if (typeof id === "string") accounted.add(id);
+	}
+	const ungrouped = [];
+	if (isObject(sessionsSnapshot) && Array.isArray(sessionsSnapshot.ids)) for (const id of sessionsSnapshot.ids) {
+		if (typeof id !== "string" || accounted.has(id)) continue;
+		const summary = byId[id];
+		if (!isLocalSessionVisible(summary, archived, currentRowId)) continue;
+		ungrouped.push(summary);
+	}
+	ungrouped.sort((left, right) => (typeof right.updatedAt === "number" ? right.updatedAt : 0) - (typeof left.updatedAt === "number" ? left.updatedAt : 0));
+	const aggregate = hubData.aggregate;
+	const aggregateHosts = aggregate !== null && Array.isArray(aggregate.hosts) ? aggregate.hosts : [];
+	const hostById = /* @__PURE__ */ new Map();
+	for (const host of hubData.hosts) if (isObject(host) && typeof host.id === "string" && typeof host.name === "string" && typeof host.url === "string") hostById.set(host.id, host);
+	for (const host of aggregateHosts) if (isObject(host) && typeof host.id === "string" && !hostById.has(host.id)) hostById.set(host.id, host);
+	const remoteGroups = groupRemoteSessions(aggregate !== null && Array.isArray(aggregate.sessions) ? aggregate.sessions : [], hostById, t);
+	const hostErrors = [];
+	const hostWarnings = [];
+	for (const host of aggregateHosts) {
+		if (!isObject(host) || typeof host.id !== "string") continue;
+		const hostName = typeof host.name === "string" && host.name !== "" ? host.name : host.id;
+		if (host.status === "error" && host.error !== null && host.error !== void 0) hostErrors.push(h("li", {
+			key: `error:${host.id}`,
+			className: "mhs-host-error"
+		}, `${hostName}: ${errorMessage(host.error, t)}`));
+		if (host.notifications === "error") {
+			const notificationError = host.notificationsError;
+			const detail = isObject(notificationError) && (typeof notificationError.code === "string" || typeof notificationError.detail === "string") ? ` — ${errorMessage(notificationError, t)}` : "";
+			hostWarnings.push(h("li", {
+				key: `warning:${host.id}`,
+				className: "mhs-host-warning"
+			}, `${hostName}: ${t("host.notificationsUnavailable")}${detail}`));
+		}
+	}
+	const showNoHosts = hubData.hostsLoaded && hubData.hosts.length === 0 && hubData.loadError === null;
+	const remoteLoading = hubData.loading && aggregate === null;
+	const hasRemoteContent = remoteGroups.length > 0 || hostErrors.length > 0 || hostWarnings.length > 0 || showNoHosts || remoteLoading || hubData.loadError !== null;
+	const localReady = isObject(sessionsSnapshot) && sessionsSnapshot.phase === "ready";
+	const workspacesReady = isObject(workspacesSnapshot) && workspacesSnapshot.phase !== "pending" && workspacesSnapshot.state !== "loading";
+	const localEmpty = workspaceItems.length === 0 && ungrouped.length === 0 && localReady && workspacesReady;
+	const localGroups = workspaceItems.map((workspace) => {
+		return {
+			workspace,
+			sessions: visibleLocalSessions(workspace.sessionIds, byId, archived, currentRowId),
+			containsCurrent: currentRowId !== void 0 && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(currentRowId)
+		};
+	});
+	const renderLocalSession = (session) => h(LocalSessionRow, {
+		key: session.id,
+		t,
+		session,
+		selected: session.id === selectedId,
+		status: mapValue(statuses, session.id),
+		onOpen: openSession
+	});
+	const localBody = localEmpty ? h("div", { className: "mhs-empty" }, h("p", { className: "mhs-empty-title" }, t("workspaces.empty")), h("p", { className: "mhs-empty-text" }, t("workspaces.emptyHint"))) : h(react.Fragment, null, localGroups.map((group) => {
+		const workspace = group.workspace;
+		const expanded = isLocalExpanded(workspace.workspaceId);
+		const label = workspaceLabel(workspace, t);
+		const isConfirming = confirmDelete === workspace.workspaceId;
+		const workspaceError = deleteError !== null && deleteError.workspaceId === workspace.workspaceId ? deleteError : null;
+		return h("div", {
+			key: `local:${workspace.workspaceId}`,
+			className: "mhs-workspace",
+			role: "none"
+		}, h(LocalWorkspaceRow, {
+			t,
+			workspace,
+			expanded,
+			containsCurrent: group.containsCurrent,
+			sessionCount: group.sessions.length,
+			useWorkspaceAccess: props.useWorkspaceAccess,
+			onToggle: () => {
+				toggleLocal(workspace.workspaceId);
+			},
+			onStartSession: startNewSession,
+			onEdit: editWorkspace,
+			onDelete: (id) => {
+				setConfirmDelete(id);
+				setDeleteError(null);
+			}
+		}), isConfirming ? h("div", {
+			className: "mhs-confirm",
+			role: "group"
+		}, h("span", { className: "mhs-confirm-text" }, t("workspaces.deleteWarning", { name: label })), h("button", {
+			type: "button",
+			className: "mhs-link-button mhs-danger",
+			disabled: deleting === workspace.workspaceId,
+			onClick: () => {
+				removeWorkspace(workspace.workspaceId);
+			}
+		}, t("workspaces.confirmDelete")), h("button", {
+			type: "button",
+			className: "mhs-link-button",
+			disabled: deleting === workspace.workspaceId,
+			onClick: () => {
+				setConfirmDelete(null);
+				setDeleteError(null);
+			}
+		}, t("workspaces.cancel"))) : null, workspaceError !== null ? h("p", {
+			className: "mhs-inline-error",
+			role: "alert"
+		}, workspaceError.message) : null, expanded ? h("div", {
+			className: "mhs-session-group",
+			role: "group"
+		}, group.sessions.map(renderLocalSession)) : null);
+	}), ungrouped.length > 0 ? h("div", {
+		key: "ungrouped",
+		className: "mhs-workspace",
+		role: "none"
+	}, h(PseudoGroupRow, {
+		label: t("workspaces.ungrouped"),
+		expanded: ungroupedExpanded,
+		onToggle: toggleUngrouped
+	}), ungroupedExpanded ? h("div", {
+		className: "mhs-session-group",
+		role: "group"
+	}, ungrouped.map(renderLocalSession)) : null) : null);
+	const remoteBody = hasRemoteContent ? h("div", {
+		className: "mhs-remote",
+		role: "none"
+	}, hostErrors.length > 0 ? h("ul", { className: "mhs-host-errors" }, hostErrors) : null, hostWarnings.length > 0 ? h("ul", { className: "mhs-host-warnings" }, hostWarnings) : null, hubData.loadError !== null ? h("div", {
+		className: "mhs-inline-error",
+		role: "alert"
+	}, h("span", { className: "mhs-inline-error-text" }, t("loadError")), hubData.loadError !== "" ? h("span", { className: "mhs-inline-error-detail" }, hubData.loadError) : null, h("button", {
+		type: "button",
+		className: "mhs-link-button",
+		onClick: refreshHub
+	}, t("retry"))) : null, showNoHosts ? h("div", { className: "mhs-empty" }, h("p", { className: "mhs-empty-title" }, t("noHosts.title")), h("p", { className: "mhs-empty-text" }, t("noHosts.body")), h("button", {
+		type: "button",
+		className: "mhs-link-button",
+		onClick: () => {
+			openHosts();
+		}
+	}, t("openHosts"))) : null, remoteLoading ? h("p", {
+		className: "mhs-loading",
+		role: "status"
+	}, t("loading")) : null, remoteGroups.length > 0 ? h(react.Fragment, null, h("div", { className: "mhs-section-label" }, t("workspaces.remote")), remoteGroups.map((group) => {
+		const expanded = isRemoteExpanded(group.key);
+		return h("div", {
+			key: `remote:${group.key}`,
+			className: "mhs-workspace",
+			role: "none"
+		}, h(RemoteWorkspaceRow, {
+			group,
+			host: group.host,
+			expanded,
+			onToggle: () => {
+				toggleRemote(group.key);
+			}
+		}), expanded ? h("div", {
+			className: "mhs-session-group",
+			role: "group"
+		}, group.sessions.map((session) => h(RemoteSessionRow, {
+			key: `${group.key}:${session.sessionId}`,
+			t,
+			session,
+			host: group.host
+		}))) : null);
+	})) : null) : null;
+	return h("section", {
+		className: `mhs-root${wide ? " mhs-wide" : ""}`,
+		"aria-label": t("workspaces.title"),
+		"data-multi-host-sidebar": ""
+	}, h("style", null, SIDEBAR_CSS), h("div", {
+		className: "mhs-header",
+		"data-sidebar-workspace-header": ""
+	}, wide ? h("span", { className: "mhs-header-label" }, t("workspaces.title")) : null, h("div", { className: "mhs-header-actions" }, canAddWorkspace ? h("button", {
+		type: "button",
+		className: "mhs-icon-button",
+		"aria-label": t("workspaces.add"),
+		title: t("workspaces.add"),
+		disabled: addBusy,
+		onClick: openAdd
+	}, h(PlusIcon, { size: wide ? 16 : 18 })) : null, h("button", {
+		type: "button",
+		className: "mhs-icon-button",
+		"aria-label": t("workspaces.refresh"),
+		title: t("workspaces.refresh"),
+		disabled: hubData.refreshing,
+		"aria-busy": hubData.refreshing,
+		onClick: refreshHub
+	}, h(RefreshIcon, { size: wide ? 16 : 18 })))), addError !== null ? h("div", {
+		className: "mhs-inline-error",
+		role: "alert"
+	}, h("span", { className: "mhs-inline-error-text" }, addError), h("button", {
+		type: "button",
+		className: "mhs-link-button",
+		onClick: () => {
+			setAddError(null);
+		}
+	}, t("workspaces.cancel"))) : null, canAddWorkspace ? renderFactorySlot("directory.browser", {
+		open: addOpen,
+		busy: addBusy,
+		onPicked: (path) => {
+			addWorkspace(path);
+		},
+		onCancel: cancelAdd,
+		onError: failAdd
+	}, { fallback: null }) : null, wide ? h("div", {
+		ref: bindScrollerRef,
+		className: "mhs-list-area",
+		"data-sidebar-list-area": ""
+	}, h("div", {
+		className: "mhs-list",
+		role: "tree",
+		"aria-label": t("workspaces.title")
+	}, localBody, remoteBody)) : null);
 }
 const inject = [
 	"slots",
 	"locale",
-	"layout"
+	"layout",
+	"uiWorkspace",
+	"workspaces",
+	"uiSession",
+	"uiSession:sessionStatus"
 ];
 function apply(ctx) {
 	ctx.effect(() => ctx.locale.register(NS, {
@@ -1871,13 +2628,23 @@ function apply(ctx) {
 		zh
 	}), "multi-host-hub: dictionaries");
 	const t = ctx.locale.bind(NS);
+	const hubStore = createHubStore();
+	const uiWorkspace = readService(ctx, "uiWorkspace");
+	const workspaces = readService(ctx, "workspaces");
+	const directoryFlowAvailable = {
+		getSnapshot: () => ctx.slots.entries("sidebar.workspaces.directoryFlow").length > 0,
+		subscribe: (listener) => ctx.slots.subscribe("sidebar.workspaces.directoryFlow", listener)
+	};
 	ctx.slots.inject("main", () => ctx.slots.register({
 		name: "main",
 		key: PANEL_ID,
 		locale: NS,
-		inject: () => ({ closePanel: () => {
-			ctx.layout.selectPanel(null);
-		} })
+		inject: () => ({
+			closePanel: () => {
+				ctx.layout.selectPanel(null);
+			},
+			hubStore
+		})
 	}, HubPage));
 	ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
 		name: "sidebar.panellist",
@@ -1886,6 +2653,22 @@ function apply(ctx) {
 		label: () => t("panel"),
 		locale: NS
 	}, HubIcon));
+	ctx.slots.inject("sidebar.workspaces", () => ctx.slots.register({
+		name: "sidebar.workspaces",
+		priority: -1,
+		locale: NS,
+		inject: () => ({
+			hubStore,
+			uiWorkspace,
+			workspaces,
+			openHosts: () => {
+				try {
+					ctx.layout.selectPanel(PANEL_ID);
+				} catch {}
+			},
+			hooks: { directoryFlowAvailable }
+		})
+	}, WorkspaceSidebar));
 	ctx.effect(() => () => {
 		try {
 			const panel = ctx.layout.panelInfo.getSnapshot();

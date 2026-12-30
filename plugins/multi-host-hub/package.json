@@ -1,12 +1,13 @@
 {
   "name": "@ojii3/dsh-plugin-multi-host-hub",
-  "version": "0.4.1",
-  "description": "Registers multiple DSH hosts and aggregates their session lists and notifications in a Multi-host hub page reached from the left sidebar.",
+  "version": "0.5.0",
+  "description": "Registers multiple DSH hosts, integrates their remote workspaces and sessions into the left sidebar workspace list, and manages hosts in a Multi-host hub page.",
   "keywords": [
     "multi-host",
     "hub",
+    "workspaces",
     "sessions",
-    "notifications",
+    "sidebar",
     "cloudflare-access",
     "oauth",
     "remote"
@@ -39,9 +40,13 @@
     "client": {
       "platform": "web",
       "inject": [
+        "@deepseek-ai/dsh-api-workspace-controller",
         "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status",
         "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace"
       ]
     }
   },

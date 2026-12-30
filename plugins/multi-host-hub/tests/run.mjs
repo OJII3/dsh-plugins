@@ -58,6 +58,50 @@ function createFakeReact() {
   }
 }
 
+function expandTree(node, depth = 0) {
+  if (node === null || node === undefined) return []
+  if (typeof node !== 'object') return [node]
+  if (Array.isArray(node)) return node.flatMap(child => expandTree(child, depth + 1))
+  if (typeof node.type === 'function') {
+    if (depth > 100) throw new Error('component expansion exceeded depth limit')
+    const children = node.children ?? []
+    const rendered = node.type({ ...node.props, children: children.length === 1 ? children[0] : children })
+    return expandTree(rendered, depth + 1)
+  }
+  const children = (node.children ?? []).flatMap(child => expandTree(child, depth + 1))
+  return [{ ...node, children }]
+}
+
+function walkTree(nodes, visit) {
+  for (const node of nodes) {
+    if (node === null || node === undefined || typeof node !== 'object') continue
+    visit(node)
+    if (Array.isArray(node.children)) walkTree(node.children, visit)
+  }
+}
+
+function findAll(nodes, predicate) {
+  const found = []
+  walkTree(nodes, node => { if (predicate(node)) found.push(node) })
+  return found
+}
+
+function findOne(nodes, predicate) {
+  return findAll(nodes, predicate)[0]
+}
+
+function treeText(node) {
+  if (node === null || node === undefined) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(treeText).join('')
+  return (node.children ?? []).map(treeText).join('')
+}
+
+function hasClass(node, name) {
+  return node !== null && node !== undefined && typeof node.props?.className === 'string'
+    && node.props.className.split(/\s+/).includes(name)
+}
+
 function createCredentials(records = new Map()) {
   return {
     records,
@@ -1120,7 +1164,7 @@ await test('Client bundle registers the sidebar entry and main page with complet
     if (id === 'react') return React
     throw new Error(`unexpected require ${id}`)
   })
-  assert.deepEqual(plugin.inject, ['slots', 'locale', 'layout'])
+  assert.deepEqual(plugin.inject, ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus'])
   assert.equal(typeof plugin.apply, 'function')
 
   const registrations = []
@@ -1128,6 +1172,7 @@ await test('Client bundle registers the sidebar entry and main page with complet
   const selected = []
   const cleanups = []
   const panelInfo = { activePanelId: null }
+  const slotEntries = new Map()
   const ctx = {
     effect(fn) {
       const disposer = fn()
@@ -1149,6 +1194,12 @@ await test('Client bundle registers the sidebar entry and main page with complet
       },
       register(options, component) {
         registrations.push({ options, component })
+        return () => {}
+      },
+      entries(key) {
+        return slotEntries.get(key) ?? []
+      },
+      subscribe(key, listener) {
         return () => {}
       },
     },
@@ -1205,16 +1256,26 @@ await test('Client bundle registers the sidebar entry and main page with complet
   ]) {
     assert.ok(key in en, `referenced key exists: ${key}`)
   }
+  for (const removed of ['host.connected', 'host.unavailable']) {
+    assert.ok(!(removed in en), `unused key removed: ${removed}`)
+  }
+  assert.ok('workspaces.defaultName' in en, 'default workspace label key exists')
 
   const main = registrations.find(registration => registration.options.name === 'main')
   const sidebar = registrations.find(registration => registration.options.name === 'sidebar.panellist')
+  const workspacesSidebar = registrations.find(registration => registration.options.name === 'sidebar.workspaces')
   assert.ok(main, 'main page registered')
   assert.ok(sidebar, 'sidebar entry registered')
+  assert.ok(workspacesSidebar, 'sidebar workspace list registered')
   assert.equal(typeof main.options.key, 'string')
   assert.equal(main.options.key, 'multi-host-hub', 'panel key is the plugin name')
   assert.equal(sidebar.options.id, main.options.key, 'launcher and page share one key')
   assert.equal(main.options.locale, 'multi-host-hub')
   assert.equal(sidebar.options.locale, 'multi-host-hub')
+  assert.equal(workspacesSidebar.options.locale, 'multi-host-hub')
+  assert.equal(workspacesSidebar.options.priority, -1, 'sidebar workspace list shadows ui-workspace at priority -1')
+  assert.equal(typeof workspacesSidebar.component, 'function')
+  assert.ok(workspacesSidebar.options.children === undefined || Object.keys(workspacesSidebar.options.children).length === 0, 'sidebar workspace registration declares no children')
   assert.equal(typeof sidebar.options.label, 'function')
   assert.equal(sidebar.options.label(), 'Multi-host hub')
   assert.equal(typeof sidebar.options.order, 'number')
@@ -1226,16 +1287,360 @@ await test('Client bundle registers the sidebar entry and main page with complet
   assert.equal(icon.props['aria-hidden'], true)
   assert.equal(icon.props.focusable, false)
 
-  const tree = main.component({ t: makeT(en), closePanel: () => {} })
+  const injected = main.options.inject()
+  const tree = main.component({ t: makeT(en), ...injected })
   assert.equal(tree.type, 'section')
   assert.equal(tree.props.className, 'mhh-page')
   const style = tree.children.find(child => child.type === 'style')
   assert.ok(style && typeof style.children[0] === 'string' && style.children[0].includes('.mhh-page'), 'page carries its own styles')
   assert.ok(!/--dsw-alias-\w+\s*:\s*#/.test(style.children[0]), 'styles do not redefine theme tokens')
+  const expandedHub = expandTree(tree)
+  assert.equal(findAll(expandedHub, node => hasClass(node, 'mhh-tab')).length, 0, 'hub page keeps host management only')
+  assert.ok(treeText(expandedHub).includes('Hosts'), 'hub page shows the hosts section')
 
-  const injected = main.options.inject()
   injected.closePanel()
   assert.deepEqual(selected, [null], 'close returns to the conversation panel')
+
+  // The combined sidebar workspace list renders with local and remote workspaces.
+  const sidebarInjected = workspacesSidebar.options.inject()
+  assert.equal(typeof sidebarInjected.hooks.directoryFlowAvailable.getSnapshot, 'function', 'sidebar receives a directory flow availability observable')
+  assert.equal(sidebarInjected.hooks.directoryFlowAvailable.getSnapshot(), false, 'directory flow is unavailable while no occupant is registered')
+  slotEntries.set('sidebar.workspaces.directoryFlow', [{}])
+  assert.equal(sidebarInjected.hooks.directoryFlowAvailable.getSnapshot(), true, 'directory flow availability follows the slot occupant')
+  slotEntries.delete('sidebar.workspaces.directoryFlow')
+  const sessionsSnapshot = {
+    ids: ['s1', 's2', 's3', 's4', 's5'],
+    byId: {
+      s1: { id: 's1', title: 'Alpha session', displayTitle: 'Alpha session', cwd: '/work/alpha', running: false, blank: false, updatedAt: 3000, retainedBy: { mainView: 1 } },
+      s2: { id: 's2', title: '', displayTitle: 'Beta session', cwd: '/work/alpha', running: true, blank: false, updatedAt: 2000, retainedBy: {} },
+      s3: { id: 's3', title: 'Other session', displayTitle: 'Other session', cwd: '/work/other', running: false, blank: false, updatedAt: 1000, retainedBy: {} },
+      s4: { id: 's4', title: '', displayTitle: 's4', cwd: '/work/other', running: false, blank: true, updatedAt: 900, retainedBy: {} },
+      s5: { id: 's5', title: 'Ungrouped session', displayTitle: 'Ungrouped session', cwd: '/work/stray', running: false, blank: false, updatedAt: 500, retainedBy: {} },
+    },
+    phase: 'ready',
+  }
+  const workspacesSnapshot = {
+    items: [
+      { workspaceId: 'w1', defaultEnvironmentId: 'e1', path: '/work/alpha', title: 'Alpha', sessionIds: ['s1', 's2'], createdAt: '', updatedAt: '' },
+      { workspaceId: 'w2', defaultEnvironmentId: 'e2', path: '/work/other', title: 'Other', sessionIds: ['s3', 's4'], createdAt: '', updatedAt: '' },
+    ],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+    state: 'idle',
+    phase: 'ready',
+    error: null,
+  }
+  const statuses = new Map([
+    ['s1', { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+    ['s2', { running: true, pendingInteraction: undefined, completionUnread: false, completionFailed: false }],
+  ])
+  const baseHubSnapshot = {
+    hosts: [
+      { id: 'h1', name: 'Work desktop', url: 'https://host.example', oauth: { connected: false, expiresAt: null } },
+      { id: 'h2', name: 'Home server', url: 'https://home.example', oauth: { connected: false, expiresAt: null } },
+    ],
+    hostsLoaded: true,
+    aggregate: {
+      hosts: [
+        { id: 'h1', name: 'Aggregate work', url: 'https://host.example', status: 'ok', notifications: 'ok' },
+        { id: 'h2', name: 'Aggregate home', url: 'https://home.example', status: 'ok', notifications: 'ok' },
+      ],
+      sessions: [
+        { hostId: 'h1', sessionId: 'r1', title: 'Remote one', cwd: '/remote/project', updatedAt: 4000, running: true, unread: true, failed: false, hostName: 'Work desktop', hostUrl: 'https://host.example' },
+        { hostId: 'h1', sessionId: 'r2', title: 'Remote two', cwd: '/remote/project', updatedAt: 3500, running: false, unread: false, failed: true, hostName: 'Work desktop', hostUrl: 'https://host.example' },
+        { hostId: 'h1', sessionId: 'r3', title: 'Other remote', cwd: '/remote/other', updatedAt: 2000, running: false, unread: true, failed: false, hostName: 'Work desktop', hostUrl: 'https://host.example' },
+        { hostId: 'h2', sessionId: 'r4', title: 'Home remote', cwd: '/remote/project', updatedAt: 1000, running: false, unread: false, failed: false, hostName: 'Home server', hostUrl: 'https://home.example' },
+      ],
+      notifications: [],
+    },
+    loading: false,
+    refreshing: false,
+    loadError: null,
+  }
+  const makeHubStore = snapshot => ({
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    refresh: async () => true,
+  })
+  const makeSidebarProps = (overrides = {}) => ({
+    t: makeT(en),
+    wide: true,
+    collapsed: false,
+    expandSidebar: () => {},
+    useSessions: selector => selector(sessionsSnapshot),
+    useWorkspaces: selector => selector(workspacesSnapshot),
+    useSessionStatus: selector => selector(statuses),
+    usePanelInfo: selector => selector({ activePanelId: null }),
+    useWorkspaceAccess: () => true,
+    useSessionAccess: () => true,
+    useSectionScroller: () => ({ bindScrollerRef: () => {} }),
+    useDirectoryFlowAvailable: selector => selector(true),
+    renderFactorySlot: () => null,
+    ...sidebarInjected,
+    hubStore: makeHubStore(baseHubSnapshot),
+    ...overrides,
+  })
+  const sidebarTree = workspacesSidebar.component(makeSidebarProps())
+  assert.equal(sidebarTree.type, 'section')
+  assert.match(sidebarTree.props.className, /\bmhs-root\b/)
+  assert.match(sidebarTree.props.className, /\bmhs-wide\b/)
+  const sidebarStyle = sidebarTree.children.find(child => child.type === 'style')
+  assert.ok(sidebarStyle && typeof sidebarStyle.children[0] === 'string' && sidebarStyle.children[0].includes('.mhs-root'), 'sidebar carries its own styles')
+  assert.ok(!/--dsw-alias-\w+\s*:\s*#/.test(sidebarStyle.children[0]), 'sidebar styles do not redefine theme tokens')
+  const listArea = sidebarTree.children.find(child => child && child.props && child.props['data-sidebar-list-area'] !== undefined)
+  assert.ok(listArea, 'sidebar renders the workspace list area when wide')
+  assert.equal(typeof sidebarInjected.hubStore.getSnapshot, 'function', 'sidebar receives the shared hub store snapshot reader')
+  assert.equal(typeof sidebarInjected.hubStore.subscribe, 'function', 'sidebar receives the shared hub store subscriber')
+  assert.equal(typeof sidebarInjected.hubStore.refresh, 'function', 'sidebar receives the shared hub store refresher')
+  assert.equal(typeof sidebarInjected.openHosts, 'function', 'sidebar can open the host management page')
+  const originalSelectPanel = ctx.layout.selectPanel
+  ctx.layout.selectPanel = () => { throw new Error('layout disposed') }
+  assert.doesNotThrow(() => sidebarInjected.openHosts(), 'open hosts tolerates a disposed layout service')
+  ctx.layout.selectPanel = originalSelectPanel
+
+  const expanded = expandTree(sidebarTree)
+  const localSessionRows = findAll(expanded, node => hasClass(node, 'mhs-session-row') && !hasClass(node, 'mhs-remote-session'))
+  const localSessionText = localSessionRows.map(row => treeText(row)).join('\n')
+  assert.equal(localSessionRows.length, 3, 'local session rows show the current workspace and ungrouped sessions')
+  assert.ok(localSessionText.includes('Alpha session'), 'current workspace session is visible')
+  assert.ok(localSessionText.includes('Untitled session'), 'second session of the current workspace is visible')
+  assert.ok(localSessionText.includes('Ungrouped session'), 'ungrouped session is visible')
+  assert.ok(!localSessionText.includes('Other session'), 'workspace without the current session starts collapsed')
+  assert.ok(!localSessionText.includes('New session'), 'blank non-current session is hidden')
+  const selectedRows = findAll(expanded, node => hasClass(node, 'mhs-selected'))
+  assert.equal(selectedRows.length, 1, 'only the current local session is highlighted')
+  assert.ok(treeText(selectedRows[0]).includes('Alpha session'))
+  const activeFolders = findAll(expanded, node => hasClass(node, 'mhs-folder-active'))
+  assert.equal(activeFolders.length, 1, 'only the workspace containing the current session highlights its folder')
+  assert.ok(hasClass(findOne(expanded, node => hasClass(node, 'mhs-workspace-row')), 'mhs-has-actions'), 'local workspace rows carry actions')
+  const actionStrip = findOne(expanded, node => hasClass(node, 'mhs-row-actions'))
+  let actionStripStopped = false
+  actionStrip.props.onClick({ stopPropagation: () => { actionStripStopped = true } })
+  assert.equal(actionStripStopped, true, 'row action strip stops click propagation')
+
+  const defaultWorkspaces = {
+    items: [
+      { workspaceId: 'wd1', defaultEnvironmentId: 'e1', path: '/work/other', title: 'default-workspace', sessionIds: [], createdAt: '', updatedAt: '' },
+      { workspaceId: 'wd2', defaultEnvironmentId: 'e2', path: '/work/default-workspace', title: '', sessionIds: [], createdAt: '', updatedAt: '' },
+    ],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+    state: 'idle',
+    phase: 'ready',
+    error: null,
+  }
+  const defaultExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    useWorkspaces: selector => selector(defaultWorkspaces),
+  })))
+  const defaultRows = findAll(defaultExpanded, node => hasClass(node, 'mhs-workspace-row') && treeText(node).includes('Default workspace'))
+  assert.equal(defaultRows.length, 2, 'default workspace titles are localized')
+
+  const remoteRows = findAll(expanded, node => hasClass(node, 'mhs-remote-workspace'))
+  assert.equal(remoteRows.length, 3, 'remote workspaces are grouped by host and working directory')
+  const remoteTexts = remoteRows.map(row => treeText(row))
+  assert.equal(remoteTexts.filter(text => text.includes('project')).length, 2, 'same directory on different hosts stays separate')
+  assert.equal(remoteTexts.filter(text => text.includes('Work desktop')).length, 2, 'remote rows show their host name')
+  assert.ok(remoteTexts.some(text => text.includes('Home server') && text.includes('project')), 'second host remote workspace shows its host name')
+  assert.ok(remoteTexts.some(text => text.includes('other') && text.includes('Work desktop')), 'other directory forms its own remote row')
+  assert.ok(treeText(expanded).includes('Remote'), 'remote divider label is shown')
+
+  // With a main panel active, the current session still drives visibility and expansion, but is not highlighted.
+  const panelActiveExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub' }),
+  })))
+  assert.equal(findAll(panelActiveExpanded, node => hasClass(node, 'mhs-session-row') && !hasClass(node, 'mhs-remote-session')).length, 3, 'current workspace stays expanded while a panel is active')
+  assert.equal(findAll(panelActiveExpanded, node => hasClass(node, 'mhs-selected')).length, 0, 'no local session is highlighted while a panel is active')
+
+  const blankCurrentSessions = {
+    ids: ['b1'],
+    byId: {
+      b1: { id: 'b1', title: '', displayTitle: 'b1', cwd: '/work/alpha', running: false, blank: true, updatedAt: 100, retainedBy: { mainView: 1 } },
+    },
+    phase: 'ready',
+  }
+  const blankCurrentWorkspaces = {
+    items: [{ workspaceId: 'wb', defaultEnvironmentId: 'eb', path: '/work/alpha', title: '', sessionIds: ['b1'], createdAt: '', updatedAt: '' }],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+    state: 'idle',
+    phase: 'ready',
+    error: null,
+  }
+  const blankExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    useSessions: selector => selector(blankCurrentSessions),
+    useWorkspaces: selector => selector(blankCurrentWorkspaces),
+    usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub' }),
+  })))
+  const blankRows = findAll(blankExpanded, node => hasClass(node, 'mhs-session-row'))
+  assert.equal(blankRows.length, 1, 'current blank session stays visible while a panel is active')
+  assert.ok(treeText(blankRows[0]).includes('New session'), 'current blank session shows the new session label')
+  assert.equal(findAll(blankExpanded, node => hasClass(node, 'mhs-selected')).length, 0, 'current blank session is not highlighted while a panel is active')
+
+  // Host errors and notification warnings are shown compactly; missing notification details add no fallback text.
+  const errorHubSnapshot = {
+    hosts: [
+      { id: 'h1', name: 'Broken host', url: 'https://broken.example', oauth: { connected: false, expiresAt: null } },
+      { id: 'h2', name: 'Quiet host', url: 'https://quiet.example', oauth: { connected: false, expiresAt: null } },
+    ],
+    hostsLoaded: true,
+    aggregate: {
+      hosts: [
+        { id: 'h1', name: 'Broken host', url: 'https://broken.example', status: 'error', error: { code: 'auth-failed' }, notifications: 'error', notificationsError: null },
+        { id: 'h2', name: 'Quiet host', url: 'https://quiet.example', status: 'ok', notifications: 'error', notificationsError: { code: 'timeout' } },
+      ],
+      sessions: [],
+      notifications: [],
+    },
+    loading: false,
+    refreshing: false,
+    loadError: null,
+  }
+  const errorExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({ hubStore: makeHubStore(errorHubSnapshot) })))
+  const errorText = treeText(errorExpanded)
+  assert.ok(errorText.includes('Broken host: The host rejected the auth token.'), 'host error is shown')
+  assert.ok(errorText.includes('Broken host: Notifications unavailable'), 'notification warning is shown')
+  assert.ok(!errorText.includes('Could not reach the host.'), 'missing notification error detail adds no unreachable text')
+  assert.ok(errorText.includes('Quiet host: Notifications unavailable — The host did not respond in time.'), 'notification error detail is appended when present')
+  assert.equal(findAll(errorExpanded, node => hasClass(node, 'mhs-host-error')).length, 1, 'host error list item is present')
+
+  // No hosts configured shows the empty state and opens the hosts page.
+  let openedHosts = 0
+  const noHostsSnapshot = {
+    hosts: [],
+    hostsLoaded: true,
+    aggregate: { hosts: [], sessions: [], notifications: [] },
+    loading: false,
+    refreshing: false,
+    loadError: null,
+  }
+  const noHostsExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    hubStore: makeHubStore(noHostsSnapshot),
+    openHosts: () => { openedHosts += 1 },
+  })))
+  const noHostsText = treeText(noHostsExpanded)
+  assert.ok(noHostsText.includes('No hosts registered'), 'no-hosts empty state is shown')
+  const openHostsButton = findOne(noHostsExpanded, node => node.type === 'button' && treeText(node) === 'Open hosts')
+  assert.ok(openHostsButton, 'open hosts button is shown')
+  openHostsButton.props.onClick()
+  assert.equal(openedHosts, 1, 'open hosts button selects the hub panel')
+
+  // Rail mode hides the list area but keeps the header controls.
+  const railExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({ wide: false })))
+  assert.equal(findAll(railExpanded, node => node.props && node.props['data-sidebar-list-area'] !== undefined).length, 0, 'rail mode omits the workspace list area')
+  assert.ok(findOne(railExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Add workspace'), 'rail mode keeps the add workspace button')
+  assert.ok(findOne(railExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Refresh'), 'rail mode keeps the refresh button')
+
+  // Directory-flow availability hides the add button and the directory factory when absent.
+  let factoryCalls = 0
+  const factoryAvailableExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    useDirectoryFlowAvailable: selector => selector(true),
+    renderFactorySlot: (name, props, options) => {
+      factoryCalls += 1
+      assert.equal(name, 'directory.browser')
+      assert.equal(props.open, false)
+      assert.equal(props.busy, false)
+      assert.equal(options.fallback, null)
+      return null
+    },
+  })))
+  assert.equal(factoryCalls, 1, 'directory browser factory renders when available')
+  assert.ok(findOne(factoryAvailableExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Add workspace'), 'add workspace button renders when the directory flow is available')
+
+  let hiddenFactoryCalls = 0
+  const factoryHiddenExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    useDirectoryFlowAvailable: selector => selector(false),
+    renderFactorySlot: () => { hiddenFactoryCalls += 1; return null },
+  })))
+  assert.equal(hiddenFactoryCalls, 0, 'directory browser factory is not rendered when unavailable')
+  assert.equal(findOne(factoryHiddenExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Add workspace'), undefined, 'add workspace button is hidden when the directory flow is unavailable')
+  assert.ok(findOne(factoryHiddenExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Refresh'), 'refresh button remains when the directory flow is unavailable')
+
+  // Shared hub store refresh behavior.
+  const { hubStore: sharedHubStore } = main.options.inject()
+  const originalFetch = globalThis.fetch
+  const jsonResponse = (status, data) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => data,
+  })
+  try {
+    let fetchCalls = []
+    globalThis.fetch = async (url) => {
+      const text = String(url)
+      fetchCalls.push(text)
+      if (text.endsWith('/hosts')) {
+        return jsonResponse(200, { hosts: [{ id: 'h1', name: 'Refreshed host', url: 'https://refreshed.example', oauth: { connected: true, expiresAt: 42 } }] })
+      }
+      if (text.endsWith('/aggregate')) {
+        return jsonResponse(200, { hosts: [{ id: 'h1', name: 'Refreshed host', url: 'https://refreshed.example', status: 'ok', notifications: 'ok' }], sessions: [], notifications: [] })
+      }
+      return jsonResponse(404, {})
+    }
+    assert.equal(await sharedHubStore.refresh(false), true, 'successful refresh resolves true')
+    const snapshot = sharedHubStore.getSnapshot()
+    assert.equal(snapshot.hostsLoaded, true)
+    assert.equal(snapshot.hosts.length, 1)
+    assert.equal(snapshot.hosts[0].name, 'Refreshed host')
+    assert.equal(snapshot.hosts[0].oauth.connected, true)
+    assert.equal(snapshot.aggregate.hosts.length, 1)
+    assert.equal(snapshot.loading, false)
+    assert.equal(snapshot.refreshing, false)
+    assert.equal(snapshot.loadError, null)
+    assert.equal(fetchCalls.length, 2, 'one refresh fetches hosts and aggregate')
+
+    // Two concurrent quiet refreshes share one in-flight request.
+    let pending = []
+    let quietFetchCount = 0
+    globalThis.fetch = (url) => new Promise(resolve => {
+      quietFetchCount += 1
+      pending.push({ url: String(url), resolve })
+    })
+    const quietOne = sharedHubStore.refresh(true)
+    const quietTwo = sharedHubStore.refresh(true)
+    assert.equal(quietOne, quietTwo, 'quiet refresh reuses the in-flight promise')
+    assert.equal(quietFetchCount, 2, 'quiet refresh shares one hosts/aggregate fetch pair')
+    for (const item of pending) {
+      if (item.url.endsWith('/hosts')) item.resolve(jsonResponse(200, { hosts: [] }))
+      else item.resolve(jsonResponse(200, { hosts: [], sessions: [], notifications: [] }))
+    }
+    assert.equal(await quietOne, true, 'shared quiet refresh resolves true')
+    assert.equal(sharedHubStore.getSnapshot().hosts.length, 0)
+
+    // A non-quiet refresh supersedes an in-flight quiet refresh.
+    pending = []
+    let raceFetchCount = 0
+    globalThis.fetch = (url) => new Promise(resolve => {
+      raceFetchCount += 1
+      pending.push({ url: String(url), resolve })
+    })
+    const quietSuperseded = sharedHubStore.refresh(true)
+    const freshRefresh = sharedHubStore.refresh(false)
+    assert.equal(raceFetchCount, 4, 'non-quiet refresh starts its own fetch pair')
+    for (const item of pending) {
+      if (item.url.endsWith('/hosts')) item.resolve(jsonResponse(200, { hosts: [] }))
+      else item.resolve(jsonResponse(200, { hosts: [], sessions: [], notifications: [] }))
+    }
+    assert.equal(await quietSuperseded, false, 'superseded quiet refresh resolves false')
+    assert.equal(await freshRefresh, true, 'latest non-quiet refresh resolves true')
+
+    // Normalization failures and HTTP failures report distinct errors.
+    globalThis.fetch = async (url) => {
+      const text = String(url)
+      if (text.endsWith('/hosts')) return jsonResponse(200, { hosts: 'not-an-array' })
+      return jsonResponse(200, { hosts: [], sessions: [], notifications: [] })
+    }
+    assert.equal(await sharedHubStore.refresh(false), false)
+    assert.equal(sharedHubStore.getSnapshot().loadError, 'unexpected hub response')
+    globalThis.fetch = async (url) => {
+      const text = String(url)
+      if (text.endsWith('/hosts')) return jsonResponse(503, {})
+      return jsonResponse(200, { hosts: [], sessions: [], notifications: [] })
+    }
+    assert.equal(await sharedHubStore.refresh(false), false)
+    assert.equal(sharedHubStore.getSnapshot().loadError, 'HTTP 503')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 
   // Disposal leaves the panel only when this plugin owns the selected panel.
   panelInfo.activePanelId = 'plugins'
@@ -1264,14 +1669,34 @@ await test('Client bundle registers the sidebar entry and main page with complet
 
 await test('styles use host theme tokens only for colors', async () => {
   const source = readFileSync(join(pkgDir, 'lib', 'client.js'), 'utf8')
-  const cssMatch = source.match(/const CSS = String\.raw`([\s\S]*?)`;\n/)
-  assert.ok(cssMatch, 'styles are present')
-  const css = cssMatch[1]
-  const colors = css.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(/g) ?? []
-  assert.deepEqual(colors, [], 'no literal colors in page styles')
+  const extractCss = (name) => {
+    const match = source.match(new RegExp(`const ${name} = String\\.raw\`([\\s\\S]*?)\`;\\n`))
+    assert.ok(match, `${name} styles are present`)
+    return match[1]
+  }
+  const css = extractCss('CSS')
+  const sidebarCss = extractCss('SIDEBAR_CSS')
+  for (const [name, text] of [['page', css], ['sidebar', sidebarCss]]) {
+    const colors = text.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(/g) ?? []
+    assert.deepEqual(colors, [], `no literal colors in ${name} styles`)
+  }
   assert.ok(css.includes('var(--dsw-alias-bg-base)'))
   assert.ok(css.includes('var(--dsw-alias-label-primary)'))
   assert.ok(css.includes('var(--dsw-focus-ring') || css.includes('outline'))
+  assert.ok(sidebarCss.includes('var(--dsw-alias-label-primary)'))
+  assert.ok(sidebarCss.includes('var(--dsw-alias-label-secondary)'))
+  assert.ok(sidebarCss.includes('var(--dsw-alias-label-tertiary)'))
+  assert.ok(sidebarCss.includes('var(--dsw-alias-interactive-bg-hover)'))
+  assert.ok(sidebarCss.includes('var(--dsw-alias-state-business-primary)'))
+  assert.ok(sidebarCss.includes('var(--dsw-alias-state-error-primary)'))
+  assert.ok(sidebarCss.includes('var(--dsw-alias-state-warn-'))
+  assert.ok(sidebarCss.includes('var(--dsw-focus-ring') || sidebarCss.includes('outline'))
+  assert.ok(sidebarCss.includes('@container scroll-state(scrollable: bottom)'))
+  assert.ok(sidebarCss.includes('.mhs-status'))
+  assert.ok(/\.mhs-status\s*\{[^}]*min-width:\s*16px/.test(sidebarCss), 'status slot fits multiple dots')
+  assert.ok(/\.mhs-row-chevron\s*\{[^}]*display:\s*none/.test(sidebarCss), 'workspace chevron is hidden until hover or focus')
+  assert.ok(!/\.mhs-error\s*\{/.test(sidebarCss), 'unused .mhs-error rule is removed')
+  assert.ok(!/\.mhs-session-row\s*\{[^}]*padding-inline-start/.test(sidebarCss), 'session rows do not double-count the status slot indent')
   assert.ok(!source.includes('@deepseek-ai/dsh-client-ui-primitives'), 'client bundle imports no Harness client package')
 })
 

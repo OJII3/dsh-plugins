@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "多主机中心",
-    "description": "在左侧边栏添加“多主机中心”入口。在“主机”标签页注册 DSH 主机的 URL 和 DSH 令牌或登录 URL；位于 Cloudflare Access 之后的主机可从同一界面使用 Cloudflare Access Managed OAuth 登录，当前主机会保存并刷新其 OAuth 令牌。各 Access 应用需按 README 中的 cf CLI 步骤手动设置。中心通过各主机经过认证的 API 读取会话列表和未读回合通知。会话按项目分组：为项目选择机器，然后在新浏览器标签页中打开该主机上的会话，打开时使用目标主机自身的浏览器登录状态。保存的令牌不会离开当前主机。每台远程主机必须信任当前主机的 authority，每个 Access 应用都必须允许中心的 OAuth 回调 URL。移除插件会删除其侧边栏入口和页面。",
+    "description": "在左侧边栏添加用于管理 DSH 主机的“多主机中心”入口。在其中注册 DSH 主机的 URL 和 DSH 令牌或登录 URL；位于 Cloudflare Access 之后的主机使用 Cloudflare Access Managed OAuth 登录，当前主机会保存并刷新其 OAuth 令牌。各 Access 应用需按 README 中的 cf CLI 步骤手动配置。本插件还会把左侧边栏的工作区列表替换为本地与远程的统合列表：本地工作区可展开显示其会话，远程工作区按主机和目录分组，并可展开显示其会话。点击远程会话会在新的浏览器标签页中打开该主机的会话 URL，打开时使用目标主机自身的浏览器登录状态。保存的令牌不会离开当前主机。每台远程主机必须信任当前主机的 authority，每个 Access 应用都必须允许中心的 OAuth 回调 URL。移除插件会删除中心入口并恢复内置的工作区列表。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
