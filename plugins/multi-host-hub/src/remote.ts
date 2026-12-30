@@ -5,10 +5,14 @@
  */
 import { randomUUID } from 'node:crypto'
 import { openWebSocket } from './ws.js'
+import { REMOTE_STREAM_MUX_PATH } from './protocol/wire.js'
+import { HostError, toHostError } from './protocol/errors.js'
+import type { RemoteRpcResult } from './protocol/errors.js'
+import type { StatusStream } from './protocol/service.js'
 import type {
   RemoteStreamClientMessage,
   RemoteStreamServerMessage,
-} from '@deepseek-ai/dsh-api-gateway/stream-protocol'
+} from './protocol/wire.js'
 import type {
   ClientRequest,
   ConnectionRpcFailure,
@@ -19,10 +23,9 @@ import type {
 import type { SessionFollowRequest } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
-// The Host build is unbundled, so this wire constant stays literal here; its
-// official literal type still catches a DSH value change at type-check time.
-type GatewayStreamProtocol = typeof import('@deepseek-ai/dsh-api-gateway/stream-protocol')
-const REMOTE_STREAM_MUX_PATH: GatewayStreamProtocol['REMOTE_STREAM_MUX_PATH'] = '/api/remote.mux'
+export { HostError, toHostError } from './protocol/errors.js'
+export type { RemoteRpcError, RemoteRpcResult } from './protocol/errors.js'
+export type { StatusStream } from './protocol/service.js'
 
 export interface RemoteAuth {
   dshToken: string
@@ -32,46 +35,6 @@ export interface RemoteAuth {
 export interface ApiCookie {
   cookie: string
   expiresAt: number
-}
-
-export interface StatusStream {
-  on(event: 'item' | 'error' | 'end' | 'close', handler: (value?: unknown) => void): void
-  cancel(): void
-  sendItem?(value: unknown): void
-  sendEnd?(): void
-}
-
-/** Structured failure returned by a remote unary RPC result. */
-export type RemoteRpcError = ConnectionRpcFailure
-
-export type RemoteRpcResult = ConnectionRpcResult<unknown>
-
-/** Failure carrying a stable code the Client localizes, plus technical detail. */
-export class HostError extends Error {
-  code: string
-  detail: string
-  refresh: boolean
-  accessRefresh: boolean
-  remote?: RemoteRpcError
-
-  constructor(code: string, detail = '', flags: { refresh?: boolean; accessRefresh?: boolean; remote?: RemoteRpcError } = {}) {
-    super(detail === '' ? code : `${code}: ${detail}`)
-    this.name = 'HostError'
-    this.code = code
-    this.detail = detail
-    this.refresh = flags.refresh === true
-    this.accessRefresh = flags.accessRefresh === true
-    if (flags.remote !== undefined) this.remote = flags.remote
-  }
-}
-
-export function toHostError(error: unknown): HostError {
-  if (error instanceof HostError) return error
-  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
-    return new HostError('timeout', '')
-  }
-  if (error instanceof Error) return new HostError('unreachable', error.message)
-  return new HostError('unreachable', String(error))
 }
 
 export function normalizeBaseUrl(raw: unknown): { value: string } | { error: 'url' } {

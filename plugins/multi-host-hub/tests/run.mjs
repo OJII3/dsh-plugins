@@ -132,6 +132,7 @@ function createHostContext(credentials) {
   const listeners = new Map()
   const listenerOptions = []
   const warnings = []
+  const services = new Map()
   const ctx = {
     credentials,
     logger: { warn: (...args) => warnings.push(args.map(String).join(' ')) },
@@ -157,8 +158,148 @@ function createHostContext(credentials) {
       disposers.push(off)
       return off
     },
+    provide(name, value) {
+      if (services.has(name)) throw new Error(`service already provided: ${name}`)
+      services.set(name, value)
+      ctx[name] = value
+      let disposed = false
+      const dispose = () => {
+        if (disposed) return
+        disposed = true
+        if (services.get(name) === value) {
+          services.delete(name)
+          if (ctx[name] === value) delete ctx[name]
+        }
+      }
+      disposers.push(dispose)
+      return dispose
+    },
+    get(name) {
+      return services.get(name)
+    },
   }
-  return { ctx, routes, disposers, listeners, listenerOptions, warnings }
+  return { ctx, routes, disposers, listeners, listenerOptions, warnings, services }
+}
+
+async function applyPluginRows(context, transportConfig) {
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  if (transportConfig === false) return { index, transportHost: null }
+  const transportHost = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-host.js')).href)
+  await transportHost.apply(context.ctx, transportConfig)
+  return { index, transportHost }
+}
+
+function createFakeStatusStream() {
+  const handlers = new Map()
+  const stream = {
+    cancelled: false,
+    sentItems: [],
+    sentEnds: 0,
+    sendItem(value) {
+      stream.sentItems.push(value)
+    },
+    sendEnd() {
+      stream.sentEnds += 1
+    },
+    on(event, handler) {
+      if (!handlers.has(event)) handlers.set(event, new Set())
+      handlers.get(event).add(handler)
+    },
+    emit(event, value) {
+      for (const handler of handlers.get(event) ?? []) handler(value)
+    },
+    cancel() {
+      stream.cancelled = true
+    },
+  }
+  return stream
+}
+
+function createFakeHubService(config = {}) {
+  const hosts = config.hosts ?? [{ id: 'host-a', name: 'Host A' }]
+  const calls = {
+    refreshHosts: 0,
+    listSessions: [],
+    call: [],
+    openStream: [],
+    openEvents: [],
+    eventsResult: [],
+    upload: [],
+  }
+  const listeners = new Set()
+  const streams = []
+  const eventConnections = new Set(config.eventConnections ?? [])
+  const rowsFor = hostId => config.rows?.[hostId] ?? config.rows?.default ?? []
+  const remoteFor = (hostId) => {
+    const remoteConfig = config.remotes?.[hostId] ?? config.remote ?? {}
+    return {
+      async listSessions(signal) {
+        calls.listSessions.push({ hostId, signal })
+        if (remoteConfig.listSessions !== undefined) return remoteConfig.listSessions(signal, hostId)
+        return rowsFor(hostId)
+      },
+      async call(endpoint, args, signal) {
+        calls.call.push({ hostId, endpoint, args, signal })
+        if (remoteConfig.call !== undefined) return remoteConfig.call(endpoint, args, signal)
+        return { ok: true, value: { endpoint } }
+      },
+      async openStream(endpoint, args, signal) {
+        calls.openStream.push({ hostId, endpoint, args, signal })
+        if (remoteConfig.openStream !== undefined) return remoteConfig.openStream(endpoint, args, signal)
+        const stream = createFakeStatusStream()
+        streams.push(stream)
+        return stream
+      },
+      async openEvents(connectionId, signal) {
+        calls.openEvents.push({ hostId, connectionId, signal })
+        if (remoteConfig.openEvents !== undefined) return remoteConfig.openEvents(connectionId, signal)
+        const stream = createFakeStatusStream()
+        streams.push(stream)
+        return stream
+      },
+      async eventsResult(connectionId, args, signal) {
+        calls.eventsResult.push({ hostId, connectionId, args, signal })
+        if (remoteConfig.eventsResult !== undefined) return remoteConfig.eventsResult(connectionId, args, signal)
+        return { ok: true }
+      },
+      async upload(sessionId, query, body) {
+        calls.upload.push({ hostId, sessionId, query, body })
+        if (remoteConfig.upload !== undefined) return remoteConfig.upload(sessionId, query, body)
+        return new Response(JSON.stringify({ ok: true, value: { sessionId, query } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      },
+    }
+  }
+  const service = {
+    hosts: () => hosts,
+    refreshHosts: async () => {
+      calls.refreshHosts += 1
+    },
+    invalidateAggregate: () => {
+      for (const listener of [...listeners]) listener()
+    },
+    onInvalidate: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    remote: hostId => hosts.some(host => host.id === hostId) ? remoteFor(hostId) : null,
+    hasEventConnection: (hostId, connectionId) => eventConnections.has(`${hostId}:${connectionId}`),
+  }
+  return { service, hosts, calls, streams, listeners, eventConnections, invalidate: () => service.invalidateAggregate() }
+}
+
+function createTransportOnlyContext(service, config) {
+  const context = createHostContext(createCredentials(new Map()))
+  context.ctx.provide('multiHostHub', service)
+  return import(pathToFileURL(join(pkgDir, 'lib', 'transport-host.js')).href).then((transportHost) => {
+    transportHost.apply(context.ctx, config)
+    return { ...context, transportHost }
+  })
 }
 
 async function waitFor(check, label, timeout = 6000) {
@@ -226,12 +367,15 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
   const patch = readFileSync(join(pkgDir, 'cordis.patch.yml'), 'utf8')
   assert.match(patch, /^- insert:/m)
   assert.ok(!/!!|&\*|^- (group|include):/m.test(patch.replace(/&\*/g, '')), 'patch uses no custom tags')
-  const idMatch = patch.match(/-\s+id:\s+'?([^'\s]+)'?/)
-  assert.ok(idMatch, 'patch has one inserted id')
-  assert.equal(idMatch[1], 'multi-host-hub', 'inserted id is the plugin name')
-  const nameMatch = patch.match(/name:\s+'([^']+)'/)
-  assert.equal(nameMatch[1], packageName)
-  for (const target of ['.', packageJson.exports['.'], packageJson.exports['./client'], packageJson.exports['./icon'], packageJson.exports['./package.json'], packageJson.exports['./cordis.patch.yml']]) {
+  const ids = [...patch.matchAll(/-\s+id:\s+'?([^'\s]+)'?/g)].map(match => match[1])
+  assert.deepEqual(ids, ['multi-host-hub', 'multi-host-hub-transport'], 'patch inserts the core and transport rows')
+  const names = [...patch.matchAll(/name:\s+'([^']+)'/g)].map(match => match[1])
+  assert.deepEqual(names, [packageName, `${packageName}/transport`], 'patch rows name the package root and transport subpath')
+  assert.equal(packageJson.exports['./transport'], './lib/transport-host.js', 'transport export points at the flat transport host build')
+  assert.equal(packageJson.exports['./transport/locale/*.json'], './locale/transport/*.json', 'transport locale export points at the subpath locale files')
+  assert.equal(packageJson.exports['./transport/icon'], './icon.svg', 'transport icon export points at the plugin icon')
+  assert.ok(packageJson.files.includes('locale/transport/*.json'), 'transport locale files are published')
+  for (const target of ['.', packageJson.exports['.'], packageJson.exports['./client'], packageJson.exports['./transport'], packageJson.exports['./icon'], packageJson.exports['./package.json'], packageJson.exports['./cordis.patch.yml']]) {
     const relative = typeof target === 'string' && target.startsWith('./') ? target : target
     assert.ok(existsSync(join(pkgDir, relative)), `export target exists: ${relative}`)
   }
@@ -265,8 +409,16 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
     assert.ok(imageMatch, 'detail image syntax')
     assert.ok(existsSync(join(pkgDir, 'docs', imageMatch[1])), 'detail image exists')
   }
+  for (const locale of ['en', 'ja', 'zh']) {
+    const meta = JSON.parse(readFileSync(join(pkgDir, 'locale', 'transport', `${locale}.json`), 'utf8')).meta
+    assert.equal(typeof meta.title, 'string')
+    assert.ok(meta.title.length > 0, `transport title declared for ${locale}`)
+    assert.equal(typeof meta.description, 'string')
+    assert.ok(meta.description.length > 0, `transport description declared for ${locale}`)
+  }
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
+      if (name === 'node_modules') continue
       const path = join(dir, name)
       const stat = lstatSync(path)
       assert.ok(!stat.isSymbolicLink(), `no symlink: ${path}`)
@@ -274,6 +426,127 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
     }
   }
   walk(pkgDir)
+})
+
+await test('transport row exports a Config schema with defaults and validation', async () => {
+  assert.equal(packageJson.dependencies['@deepseek-ai/schemastery'], '~3.21.0', 'transport row declares its schemastery runtime dependency')
+  const transportHost = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-host.js')).href)
+  assert.equal(typeof transportHost.Config, 'function', 'Config schema is exported')
+  const defaults = transportHost.Config({})
+  assert.equal(defaults.transportSessionsMaxPerHost, 10000)
+  assert.equal(defaults.transportSessionsTimeoutMs, 2500)
+  const custom = transportHost.Config({ transportSessionsMaxPerHost: 5, transportSessionsTimeoutMs: 40 })
+  assert.equal(custom.transportSessionsMaxPerHost, 5)
+  assert.equal(custom.transportSessionsTimeoutMs, 40)
+  for (const invalid of [0, -1, 1.5, '10', NaN, Infinity]) {
+    assert.throws(() => transportHost.Config({ transportSessionsMaxPerHost: invalid }), `rejects transportSessionsMaxPerHost ${String(invalid)}`)
+    assert.throws(() => transportHost.Config({ transportSessionsTimeoutMs: invalid }), `rejects transportSessionsTimeoutMs ${String(invalid)}`)
+  }
+  const source = readFileSync(join(pkgDir, 'lib', 'transport-host.js'), 'utf8')
+  assert.match(source, /from ["']@deepseek-ai\/schemastery["']/, 'unbundled host output imports schemastery at runtime')
+})
+
+await test('protocol exposes shared ids, routes, contracts, and wire constants', async () => {
+  const protocolDir = join(pkgDir, 'lib', 'protocol')
+  const ids = await import(pathToFileURL(join(protocolDir, 'ids.js')).href)
+  const routes = await import(pathToFileURL(join(protocolDir, 'routes.js')).href)
+  const contracts = await import(pathToFileURL(join(protocolDir, 'contracts.js')).href)
+  const wire = await import(pathToFileURL(join(protocolDir, 'wire.js')).href)
+
+  assert.equal(ids.VIRTUAL_SESSION_PREFIX, 'mhh:')
+  assert.equal(ids.virtualSessionId('host-1', 'session-1'), 'mhh:host-1:session-1')
+  assert.deepEqual(ids.parseVirtualSessionId('mhh:host-1:session-1'), { hostId: 'host-1', sessionId: 'session-1' })
+  for (const malformed of ['session-1', 'mhh::session-1', 'mhh:host-1:', 'mhh:host-1:a:b', 'mhh:host 1:session-1', 'mhh:host-1:session 1', 'mhh:host-1:session\u00001', 42]) {
+    assert.equal(ids.parseVirtualSessionId(malformed), null, `rejects ${String(malformed)}`)
+  }
+  for (const [hostId, sessionId] of [['', 'session-1'], ['host-1', 'a:b'], ['host 1', 'session-1'], ['host-1', 'session 1'], ['h'.repeat(201), 'session-1'], ['host-1', 's'.repeat(257)]]) {
+    assert.equal(ids.virtualSessionId(hostId, sessionId), '')
+  }
+  assert.equal(ids.syntheticEventId('host-1', 'event-1'), 'mhh:host-1:event-1')
+  assert.equal(ids.HOST_ID_PATTERN.source, '^host-[a-z0-9-]{1,80}$')
+  assert.ok(ids.isHostId('host-abc-123'))
+  assert.ok(ids.isHostId(`host-${'a'.repeat(80)}`))
+  for (const invalid of ['host-', 'host-ABC', 'other-1', `host-${'a'.repeat(81)}`, 42]) {
+    assert.ok(!ids.isHostId(invalid), `rejects host id ${String(invalid)}`)
+  }
+
+  assert.equal(routes.API_ROOT, '/api/multi-host-hub')
+  assert.equal(routes.OAUTH_CALLBACK_PATH, '/api/multi-host-hub/oauth/callback')
+  assert.equal(routes.TRANSPORT_MARKER, '__DSH_MULTI_HOST_TRANSPORT__')
+  const expectedRoutes = {
+    HOSTS_PATH: '/api/multi-host-hub/hosts',
+    AGGREGATE_PATH: '/api/multi-host-hub/aggregate',
+    SESSION_PATH: '/api/multi-host-hub/session',
+    SESSION_FOLLOW_PATH: '/api/multi-host-hub/session/follow',
+    TRANSPORT_SESSIONS_PATH: '/api/multi-host-hub/transport/sessions',
+    TRANSPORT_RPC_PATH: '/api/multi-host-hub/transport/rpc',
+    TRANSPORT_STREAM_PATH: '/api/multi-host-hub/transport/stream',
+    TRANSPORT_STREAM_ITEM_PATH: '/api/multi-host-hub/transport/stream/item',
+    TRANSPORT_STREAM_END_PATH: '/api/multi-host-hub/transport/stream/end',
+    TRANSPORT_UPLOAD_PATH: '/api/multi-host-hub/transport/upload',
+  }
+  for (const [name, expected] of Object.entries(expectedRoutes)) {
+    assert.equal(routes[name], expected, name)
+    assert.ok(routes[name].startsWith(`${routes.API_ROOT}/`), `${name} is below API_ROOT`)
+  }
+  assert.equal(routes.ROUTE_PATHS.oauthCallback, '/oauth/callback')
+  assert.equal(new Set(Object.values(routes.ROUTE_PATHS)).size, Object.keys(routes.ROUTE_PATHS).length, 'route suffixes are unique')
+  for (const [name, suffix] of Object.entries(routes.ROUTE_PATHS)) {
+    assert.ok(!suffix.startsWith('/api/'), `${name} is a suffix`)
+  }
+
+  for (const prefix of contracts.TRANSPORT_RPC_PREFIXES) {
+    assert.ok(contracts.isAllowedRpcEndpoint(`${prefix}probe`), `RPC prefix ${prefix}`)
+  }
+  for (const prefix of contracts.TRANSPORT_STREAM_PREFIXES) {
+    assert.ok(contracts.isAllowedStreamEndpoint(`${prefix}probe`), `stream prefix ${prefix}`)
+  }
+  assert.ok(contracts.isAllowedRpcEndpoint('$events/result'))
+  assert.ok(!contracts.isAllowedRpcEndpoint('$events'))
+  assert.ok(contracts.isAllowedStreamEndpoint('$events'))
+  assert.ok(!contracts.isAllowedStreamEndpoint('$events/result'))
+  for (const invalid of ['notallowed/run', 'session/../prompt', 'session/prompt?x=1', 'session/prompt#x', '', 42]) {
+    assert.ok(!contracts.isAllowedRpcEndpoint(invalid), `rejects RPC ${String(invalid)}`)
+    assert.ok(!contracts.isAllowedStreamEndpoint(invalid), `rejects stream ${String(invalid)}`)
+  }
+
+  assert.equal(wire.REMOTE_STREAM_MUX_PATH, '/api/remote.mux')
+  assert.equal(wire.REMOTE_EVENT_STREAM_ENDPOINT, '$events')
+  assert.equal(wire.REMOTE_EVENT_RESULT_ENDPOINT, '$events/result')
+  assert.deepEqual(wire.REMOTE_EVENT_STREAM_PAYLOAD, { args: {} })
+  assert.deepEqual(wire.REMOTE_EVENT_STREAM_READY, { type: 'ready' })
+  assert.equal(wire.FILE_UPLOAD_PATH, '/api/session/uploadFileBinary')
+  const gatewayProtocol = await import('@deepseek-ai/dsh-api-gateway/stream-protocol')
+  const fileUploadProtocol = await import('@deepseek-ai/dsh-client-file-upload/src/protocol.ts')
+  assert.equal(wire.REMOTE_STREAM_MUX_PATH, gatewayProtocol.REMOTE_STREAM_MUX_PATH)
+  assert.equal(wire.REMOTE_EVENT_STREAM_ENDPOINT, gatewayProtocol.REMOTE_EVENT_STREAM_ENDPOINT)
+  assert.equal(wire.REMOTE_EVENT_RESULT_ENDPOINT, gatewayProtocol.REMOTE_EVENT_RESULT_ENDPOINT)
+  assert.deepEqual(wire.REMOTE_EVENT_STREAM_PAYLOAD, gatewayProtocol.REMOTE_EVENT_STREAM_PAYLOAD)
+  assert.deepEqual(wire.REMOTE_EVENT_STREAM_READY, gatewayProtocol.REMOTE_EVENT_STREAM_READY)
+  assert.equal(wire.FILE_UPLOAD_PATH, fileUploadProtocol.FILE_UPLOAD_PATH)
+
+  for (const file of readdirSync(protocolDir).filter(name => name.endsWith('.js'))) {
+    const source = readFileSync(join(protocolDir, file), 'utf8')
+    assert.ok(!/from\s+["']@deepseek-ai\//.test(source), `${file} has no runtime DSH import`)
+  }
+  for (const name of ['index.js', 'hub.js', 'remote.js', 'oauth.js', 'ws.js']) {
+    const source = readFileSync(join(pkgDir, 'lib', name), 'utf8')
+    assert.ok(!/from\s+["']@deepseek-ai\//.test(source), `${name} has no runtime DSH import`)
+  }
+  for (const name of ['transportCore.js', 'transport.js']) {
+    const source = readFileSync(join(pkgDir, 'lib', name), 'utf8')
+    assert.ok(!/from\s+["']@deepseek-ai\//.test(source), `${name} has no runtime DSH import`)
+    assert.ok(!/require\(\s*["']@deepseek-ai\//.test(source), `${name} has no runtime DSH require`)
+    assert.ok(!/import\(\s*["']@deepseek-ai\//.test(source), `${name} has no runtime DSH dynamic import`)
+  }
+  const transportHostSource = readFileSync(join(pkgDir, 'lib', 'transport-host.js'), 'utf8')
+  for (const match of transportHostSource.matchAll(/from\s+["']([^"']+)["']/g)) {
+    const specifier = match[1]
+    assert.ok(
+      specifier.startsWith('node:') || specifier.startsWith('./protocol/') || specifier === '@deepseek-ai/schemastery',
+      `transport-host runtime import stays protocol and schema only: ${specifier}`,
+    )
+  }
 })
 
 await test('remote helpers validate URLs and tokens', async () => {
@@ -491,6 +764,19 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.ok(routes.has('/api/multi-host-hub/oauth/callback'))
   assert.ok(routes.has('/api/multi-host-hub/session'))
   assert.ok(routes.has('/api/multi-host-hub/session/follow'))
+  assert.equal(routes.size, 5, 'the root row registers only the five core routes')
+  for (const path of [
+    '/api/multi-host-hub/transport/sessions',
+    '/api/multi-host-hub/transport/rpc',
+    '/api/multi-host-hub/transport/stream',
+    '/api/multi-host-hub/transport/stream/item',
+    '/api/multi-host-hub/transport/stream/end',
+    '/api/multi-host-hub/transport/upload',
+  ]) {
+    assert.ok(!routes.has(path), `the root row does not register ${path}`)
+  }
+  assert.ok(hostContext.services.get('multiHostHub'), 'the root row provides the multiHostHub service')
+  assert.ok(!hostContext.listenerOptions.some(entry => entry.event === 'webserver/index-inject'), 'the root row does not inject the transport script')
   assert.ok(warnings.some(line => line.includes('invalid stored settings')), 'malformed stored host is skipped with a warning')
 
   const empty = await getHosts(routes)
@@ -1011,8 +1297,7 @@ await test('Host transport routes expose sessions, unary RPC, and structured str
   const wrong = await startFakeDsh({ token: 'tokW', sessions: [] })
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
-  await index.apply(context.ctx)
+  await applyPluginRows(context)
   const { routes, disposers, listenerOptions } = context
   const postJson = async (path, body) => {
     const response = await request(routes, path, {
@@ -1341,6 +1626,42 @@ await test('Host transport routes expose sessions, unary RPC, and structured str
   }
 })
 
+await test('Transport sessions route lists credential records once for multiple hosts', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokN',
+    sessions: [{ sessionId: 'n1', updatedAt: 1000, running: false, blank: false, cwd: '/work/n' }],
+  })
+  const credentials = createCredentials(new Map())
+  let listRecordsCalls = 0
+  const listRecords = credentials.listRecords.bind(credentials)
+  credentials.listRecords = async () => {
+    listRecordsCalls += 1
+    return listRecords()
+  }
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  try {
+    const first = await postHosts(routes, { action: 'save', name: 'Host N1', url: dsh.url, dshToken: 'tokN' })
+    const second = await postHosts(routes, { action: 'save', name: 'Host N2', url: dsh.url, dshToken: 'tokN' })
+    assert.equal(first.status, 200)
+    assert.equal(second.status, 200)
+    listRecordsCalls = 0
+    const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    assert.equal(data.hosts.length, 2)
+    for (const host of data.hosts) {
+      assert.equal(host.error, null)
+      assert.deepEqual(host.items.map(item => item.sessionId), ['n1'])
+    }
+    assert.equal(listRecordsCalls, 1, 'one sessions request lists credential records once')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
 await test('Host transport routes uplink frames and streams file uploads', async () => {
   const dsh = await startFakeDsh({
     token: 'tokU',
@@ -1367,8 +1688,7 @@ await test('Host transport routes uplink frames and streams file uploads', async
   })
   const credentials = createCredentials(records)
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
-  await index.apply(context.ctx)
+  await applyPluginRows(context)
   const { routes, disposers } = context
   const hostId = 'host-upload'
   const postJson = async (path, body) => {
@@ -1540,8 +1860,7 @@ await test('Host upload retries a 401 with a fresh cookie and strips unsafe upst
   })
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
-  await index.apply(context.ctx)
+  await applyPluginRows(context)
   const { routes, disposers } = context
   try {
     const saved = await postHosts(routes, { action: 'save', name: 'Retry host', url: dsh.url, dshToken: 'tokRetry' })
@@ -1577,23 +1896,20 @@ await test('Hub transport sessions apply a configurable per-host cap', async () 
     ],
   })
   const credentials = createCredentials(new Map())
-  const hubModule = await import(pathToFileURL(join(pkgDir, 'lib', 'hub.js')).href)
-  const hub = hubModule.createHub({ credentials, logger: { warn() {} }, transportSessionsMaxPerHost: 2 })
+  const context = createHostContext(credentials)
+  await applyPluginRows(context, { transportSessionsMaxPerHost: 2 })
+  const { routes, disposers } = context
   try {
-    await hub.start()
-    const saved = await (await hub.handleHosts(new Request('http://local.test/api/multi-host-hub/hosts', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'save', name: 'Cap host', url: dsh.url, dshToken: 'tokCap' }),
-    }))).json()
-    const response = await hub.handleTransportSessions()
+    const saved = await postHosts(routes, { action: 'save', name: 'Cap host', url: dsh.url, dshToken: 'tokCap' })
+    assert.equal(saved.status, 200)
+    const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
     assert.equal(response.status, 200)
     const data = await response.json()
-    const hostView = data.hosts.find(host => host.id === saved.host.id)
+    const hostView = data.hosts.find(host => host.id === saved.data.host.id)
     assert.equal(hostView.items.length, 2, 'the configured per-host cap bounds the transport session list')
     assert.deepEqual(hostView.items.map(item => item.sessionId), ['cap-1', 'cap-2'])
   } finally {
-    hub.dispose()
+    for (const dispose of disposers.reverse()) await dispose()
     await dsh.close()
   }
 })
@@ -1609,33 +1925,25 @@ await test('Hub transport sessions time out slow hosts without blocking others',
     sessionListDelayMs: 300,
   })
   const credentials = createCredentials(new Map())
-  const hubModule = await import(pathToFileURL(join(pkgDir, 'lib', 'hub.js')).href)
-  const hub = hubModule.createHub({ credentials, logger: { warn() {} }, transportSessionsTimeoutMs: 60 })
-  const save = async (body) => {
-    const response = await hub.handleHosts(new Request('http://local.test/api/multi-host-hub/hosts', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    }))
-    return response.json()
-  }
+  const context = createHostContext(credentials)
+  await applyPluginRows(context, { transportSessionsTimeoutMs: 60 })
+  const { routes, disposers } = context
   try {
-    await hub.start()
-    const fast = await save({ action: 'save', name: 'Fast host', url: dshFast.url, dshToken: 'tokFast' })
-    const slow = await save({ action: 'save', name: 'Slow host', url: dshSlow.url, dshToken: 'tokSlow' })
+    const fast = await postHosts(routes, { action: 'save', name: 'Fast host', url: dshFast.url, dshToken: 'tokFast' })
+    const slow = await postHosts(routes, { action: 'save', name: 'Slow host', url: dshSlow.url, dshToken: 'tokSlow' })
     const started = Date.now()
-    const response = await hub.handleTransportSessions()
+    const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
     const elapsed = Date.now() - started
     assert.equal(response.status, 200)
     const data = await response.json()
-    const fastView = data.hosts.find(host => host.id === fast.host.id)
-    const slowView = data.hosts.find(host => host.id === slow.host.id)
+    const fastView = data.hosts.find(host => host.id === fast.data.host.id)
+    const slowView = data.hosts.find(host => host.id === slow.data.host.id)
     assert.deepEqual(fastView.items.map(item => item.sessionId), ['fast-1'], 'fast host results survive a slow host')
     assert.equal(fastView.error, null)
     assert.equal(slowView.error.code, 'timeout', 'the slow host reports a timeout')
     assert.ok(elapsed < 800, `the slow host timeout bounds the response (${elapsed}ms)`)
   } finally {
-    hub.dispose()
+    for (const dispose of disposers.reverse()) await dispose()
     await dshFast.close()
     await dshSlow.close()
   }
@@ -1645,8 +1953,7 @@ await test('Host transport keeps one $events connection for concurrent duplicate
   const dsh = await startFakeDsh({ token: 'tokRace', sessions: [], connectDelayMs: 80, statusError: true })
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
-  await index.apply(context.ctx)
+  await applyPluginRows(context)
   const { routes, disposers } = context
   const postStream = (body) => request(routes, '/api/multi-host-hub/transport/stream', {
     method: 'POST',
@@ -1689,8 +1996,7 @@ await test('Host transport routes proxy remote $events streams and results', asy
   })
   const credentials = createCredentials(new Map())
   const context = createHostContext(credentials)
-  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
-  await index.apply(context.ctx)
+  await applyPluginRows(context)
   const { routes, disposers } = context
   const postJson = async (path, body) => {
     const response = await request(routes, path, {
@@ -1872,6 +2178,342 @@ await test('Host transport routes proxy remote $events streams and results', asy
   } finally {
     for (const dispose of disposers.reverse()) await dispose()
     await dsh.close()
+  }
+})
+
+await test('Transport $events/result keeps the deleted-host and unopened-connection outcomes distinct', async () => {
+  const dsh = await startFakeDsh({ token: 'tokGone', sessions: [] })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    return { status: response.status, data }
+  }
+  const postStream = body => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Gone host', url: dsh.url, dshToken: 'tokGone' })
+    const hostId = saved.data.host.id
+    const streamResponse = await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'gone-1' })
+    assert.equal(streamResponse.status, 200)
+    const reader = streamResponse.body.getReader()
+    const firstChunk = await reader.read()
+    assert.ok(!firstChunk.done && new TextDecoder().decode(firstChunk.value).includes('"ready"'))
+
+    const deleted = await postHosts(routes, { action: 'delete', id: hostId })
+    assert.equal(deleted.status, 200)
+    const withConnection = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: '$events/result',
+      args: {},
+      connectionId: 'gone-1',
+    })
+    assert.equal(withConnection.status, 404)
+    assert.equal(withConnection.data.error.code, 'not-found')
+    const withoutConnection = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: '$events/result',
+      args: {},
+      connectionId: 'never-opened',
+    })
+    assert.equal(withoutConnection.status, 200)
+    assert.equal(withoutConnection.data.error.code, 'events/unavailable')
+
+    await reader.cancel()
+    await waitFor(async () => {
+      const probe = await postJson('/api/multi-host-hub/transport/rpc', {
+        hostId,
+        endpoint: '$events/result',
+        args: {},
+        connectionId: 'gone-1',
+      })
+      return probe.status === 200 && probe.data?.error?.code === 'events/unavailable'
+    }, 'events connection is cleaned up after the host is deleted')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Transport row registers relay routes, injects the owner script, and delegates to multiHostHub', async () => {
+  const transportHost = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-host.js')).href)
+  assert.equal(transportHost.name, 'multi-host-hub-transport')
+  assert.deepEqual(transportHost.inject, ['connection', 'multiHostHub'])
+  assert.equal(typeof transportHost.apply, 'function')
+  const hub = createFakeHubService({
+    hosts: [{ id: 'host-a', name: 'Host A' }, { id: 'host-b', name: 'Host B' }],
+    rows: {
+      'host-a': [{ sessionId: 'a1' }, { sessionId: 'a2' }, { sessionId: 'a3' }],
+      'host-b': [{ sessionId: 'b1' }],
+    },
+  })
+  const context = await createTransportOnlyContext(hub.service, {
+    transportSessionsMaxPerHost: 2,
+    transportSessionsTimeoutMs: 500,
+  })
+  const { routes, disposers, listenerOptions, warnings } = context
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    return { status: response.status, data }
+  }
+  const postStream = (body) => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  try {
+    assert.equal(routes.size, 6, 'the transport row registers six routes')
+    const expectedRoutes = {
+      '/api/multi-host-hub/transport/sessions': { methods: ['GET'], requestBody: 'buffered' },
+      '/api/multi-host-hub/transport/rpc': { methods: ['POST'], requestBody: 'buffered' },
+      '/api/multi-host-hub/transport/stream': { methods: ['POST'], requestBody: 'buffered' },
+      '/api/multi-host-hub/transport/stream/item': { methods: ['POST'], requestBody: 'buffered' },
+      '/api/multi-host-hub/transport/stream/end': { methods: ['POST'], requestBody: 'buffered' },
+      '/api/multi-host-hub/transport/upload': { methods: ['POST'], requestBody: 'streaming' },
+    }
+    for (const [path, spec] of Object.entries(expectedRoutes)) {
+      const route = routes.get(path)
+      assert.ok(route, `missing route ${path}`)
+      assert.deepEqual(route.methods, spec.methods, `${path} methods`)
+      assert.equal(route.requestBody, spec.requestBody, `${path} request body mode`)
+    }
+    assert.deepEqual(warnings, [], 'no transport script warnings')
+
+    const injection = listenerOptions.find(entry => entry.event === 'webserver/index-inject')
+    assert.ok(injection, 'webserver index injection is registered by the transport row')
+    assert.equal(injection.options?.prepend, true, 'transport injection prepends to the head table')
+    const scriptText = readFileSync(join(pkgDir, 'lib', 'transport.js'), 'utf8')
+    const ownerTable = []
+    injection.handler(ownerTable, { principal: { kind: 'owner' } })
+    assert.deepEqual(ownerTable, [{ kind: 'script', placement: 'head', text: scriptText }], 'the owner receives the built transport script')
+    assert.ok(ownerTable[0].text.includes('__DSH_MULTI_HOST_TRANSPORT__'), 'the injected script sets the transport marker')
+    for (const peer of [{ principal: { kind: 'guest' } }, { principal: { kind: 'anonymous' } }, {}]) {
+      const table = []
+      injection.handler(table, peer)
+      assert.equal(table.length, 0, 'non-owner peers receive no transport script')
+    }
+
+    const sessionsResponse = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    assert.equal(sessionsResponse.status, 200)
+    const sessions = await sessionsResponse.json()
+    assert.equal(hub.calls.refreshHosts, 1, 'the sessions route refreshes hosts')
+    assert.deepEqual(sessions.hosts.map(host => host.id), ['host-a', 'host-b'])
+    assert.deepEqual(sessions.hosts[0].items.map(item => item.sessionId), ['a1', 'a2'], 'the configured per-host cap is applied')
+    assert.deepEqual(sessions.hosts[1].items.map(item => item.sessionId), ['b1'])
+    assert.equal(sessions.hosts[0].error, null)
+
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: 'notallowed/run', args: {} })).status, 400)
+    assert.equal(hub.calls.call.length, 0, 'disallowed rpc endpoints never reach the service')
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: 'session/../prompt', args: {} })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: 'workspace/list', args: [] })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: '$events/result', args: {} })).status, 400, '$events/result requires a connectionId')
+    const allowed = await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: 'workspace/list', args: { request: {} } })
+    assert.equal(allowed.status, 200)
+    assert.deepEqual(allowed.data, { ok: true, value: { endpoint: 'workspace/list' } })
+    assert.equal(hub.calls.call.length, 1)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-missing', endpoint: 'workspace/list', args: {} })).status, 404)
+    const eventsResult = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId: 'host-a',
+      endpoint: '$events/result',
+      args: { clientId: 'c1' },
+      connectionId: 'ev-1',
+    })
+    assert.equal(eventsResult.status, 200)
+    assert.deepEqual(eventsResult.data, { ok: true, value: { ok: true } })
+    assert.equal(hub.calls.eventsResult.length, 1)
+
+    assert.equal((await postStream({ hostId: 'host-a', endpoint: 'notallowed/follow', args: {} })).status, 400)
+    assert.equal(hub.calls.openStream.length, 0, 'disallowed stream endpoints never reach the service')
+    assert.equal((await postStream({ hostId: 'host-a', endpoint: '$events', args: {} })).status, 400, '$events requires a connectionId')
+    assert.equal((await postStream({ hostId: 'host-missing', endpoint: 'session/follow', args: {} })).status, 404)
+    const streamResponse = await postStream({ hostId: 'host-a', endpoint: 'session/follow', args: {} })
+    assert.equal(streamResponse.status, 200)
+    assert.equal(streamResponse.headers.get('content-type'), 'application/x-ndjson; charset=utf-8')
+    assert.equal(hub.calls.openStream.length, 1)
+    await streamResponse.body.cancel()
+    const eventsResponse = await postStream({ hostId: 'host-a', endpoint: '$events', args: {}, connectionId: 'ev-1' })
+    assert.equal(eventsResponse.status, 200)
+    assert.equal(hub.calls.openEvents.length, 1)
+    await eventsResponse.body.cancel()
+
+    const uploadResponse = await requestUrl(
+      routes,
+      '/api/multi-host-hub/transport/upload?hostId=host-a&sessionId=s1&name=a.txt&mediaType=image%2Fpng',
+      { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'upload-body' },
+    )
+    assert.equal(uploadResponse.status, 200)
+    assert.equal((await uploadResponse.json()).ok, true)
+    assert.equal(hub.calls.upload.length, 1)
+    assert.equal(hub.calls.upload[0].sessionId, 's1')
+    assert.deepEqual(hub.calls.upload[0].query, { name: 'a.txt', mediaType: 'image/png' })
+    assert.equal(await hub.calls.upload[0].body.text(), 'upload-body', 'the upload body reaches the service as a Request')
+    assert.equal((await requestUrl(routes, '/api/multi-host-hub/transport/upload?hostId=host-a&sessionId=s1', { method: 'GET' })).status, 405)
+    assert.equal((await requestUrl(routes, '/api/multi-host-hub/transport/upload?hostId=host-a&sessionId=s1&name=bad%0Aname', { method: 'POST', body: 'x' })).status, 400)
+    assert.equal((await requestUrl(routes, '/api/multi-host-hub/transport/upload?hostId=host-missing&sessionId=s1', { method: 'POST', body: 'x' })).status, 404)
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+  }
+})
+
+await test('Transport row applies the configured session timeout without blocking other hosts', async () => {
+  const hub = createFakeHubService({
+    hosts: [{ id: 'host-fast', name: 'Fast host' }, { id: 'host-slow', name: 'Slow host' }],
+    rows: { 'host-fast': [{ sessionId: 'fast-1' }] },
+    remotes: {
+      'host-slow': {
+        listSessions: signal => new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+        }),
+      },
+    },
+  })
+  const context = await createTransportOnlyContext(hub.service, { transportSessionsTimeoutMs: 40 })
+  const { routes, disposers } = context
+  try {
+    const started = Date.now()
+    const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    const elapsed = Date.now() - started
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    const fastView = data.hosts.find(host => host.id === 'host-fast')
+    const slowView = data.hosts.find(host => host.id === 'host-slow')
+    assert.deepEqual(fastView.items.map(item => item.sessionId), ['fast-1'], 'fast host results survive a slow host')
+    assert.equal(fastView.error, null)
+    assert.equal(slowView.error.code, 'timeout', 'the slow host reports a timeout')
+    assert.ok(elapsed < 500, `the configured timeout bounds the response (${elapsed}ms)`)
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+  }
+})
+
+await test('Transport row caches sessions, clears the cache, and cancels relay streams on dispose', async () => {
+  const hub = createFakeHubService({
+    hosts: [{ id: 'host-a', name: 'Host A' }],
+    rows: { 'host-a': [{ sessionId: 'a1' }] },
+  })
+  const context = await createTransportOnlyContext(hub.service)
+  const { routes, disposers } = context
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    return { status: response.status, data }
+  }
+  const postStream = body => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const sessions = () => request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+  try {
+    await sessions()
+    assert.equal(hub.calls.listSessions.length, 1)
+    await sessions()
+    assert.equal(hub.calls.listSessions.length, 1, 'a second sessions request is served from cache')
+
+    hub.invalidate()
+    await sessions()
+    assert.equal(hub.calls.listSessions.length, 2, 'invalidation clears the sessions cache')
+
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: 'workspace/list', args: {} })).status, 200)
+    await sessions()
+    assert.equal(hub.calls.listSessions.length, 2, 'read-only calls keep the cache')
+
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: 'session/prompt', args: {} })).status, 200)
+    await sessions()
+    assert.equal(hub.calls.listSessions.length, 3, 'mutating calls clear the sessions cache')
+
+    const streamResponse = await postStream({ hostId: 'host-a', endpoint: 'terminal/attach', args: {}, connectionId: 'c1' })
+    assert.equal(streamResponse.status, 200)
+    const relayStream = hub.streams.at(-1)
+    assert.equal(relayStream.cancelled, false)
+    const item = await postJson('/api/multi-host-hub/transport/stream/item', { hostId: 'host-a', connectionId: 'c1', value: { type: 'write', data: 'x' } })
+    assert.equal(item.status, 200)
+    assert.deepEqual(relayStream.sentItems, [{ type: 'write', data: 'x' }], 'stream items reach the relayed stream')
+    const end = await postJson('/api/multi-host-hub/transport/stream/end', { hostId: 'host-a', connectionId: 'c1' })
+    assert.equal(end.status, 200)
+    assert.equal(relayStream.sentEnds, 1, 'stream ends reach the relayed stream')
+
+    const eventsResponse = await postStream({ hostId: 'host-a', endpoint: '$events', args: {}, connectionId: 'e1' })
+    assert.equal(eventsResponse.status, 200)
+    const eventsStream = hub.streams.at(-1)
+    const eventsItem = await postJson('/api/multi-host-hub/transport/stream/item', { hostId: 'host-a', connectionId: 'e1', value: { type: 'ready' } })
+    assert.equal(eventsItem.status, 200, '$events streams are tracked in the relay connection map')
+    assert.deepEqual(eventsStream.sentItems, [{ type: 'ready' }])
+
+    const duplicate = await postStream({ hostId: 'host-a', endpoint: 'terminal/attach', args: {}, connectionId: 'c1' })
+    assert.equal(duplicate.status, 200)
+    assert.equal(relayStream.cancelled, true, 'opening the same connection id cancels the previous stream')
+    const duplicateStream = hub.streams.at(-1)
+
+    const cancelled = await postStream({ hostId: 'host-a', endpoint: 'terminal/attach', args: {}, connectionId: 'c2' })
+    assert.equal(cancelled.status, 200)
+    await cancelled.body.cancel()
+    await waitFor(async () => (await postJson('/api/multi-host-hub/transport/stream/item', {
+      hostId: 'host-a',
+      connectionId: 'c2',
+      value: {},
+    })).status === 404, 'cancelled relay streams leave the connection map')
+
+    for (const dispose of disposers.reverse()) await dispose()
+    assert.equal(eventsStream.cancelled, true, '$events streams are cancelled on dispose')
+    assert.equal(duplicateStream.cancelled, true, 'open relay streams are cancelled on dispose')
+    assert.equal(routes.size, 0, 'dispose unregisters relay routes')
+    assert.equal(hub.listeners.size, 0, 'dispose unsubscribes from hub invalidation')
+    hub.invalidate()
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+  }
+})
+
+await test('Transport row cancels an in-flight stream open after dispose', async () => {
+  let resolveOpen
+  const opened = createFakeStatusStream()
+  const hub = createFakeHubService({
+    hosts: [{ id: 'host-a', name: 'Host A' }],
+    remotes: {
+      'host-a': {
+        openStream: () => new Promise((resolve) => { resolveOpen = resolve }),
+      },
+    },
+  })
+  const context = await createTransportOnlyContext(hub.service)
+  const { routes, disposers } = context
+  try {
+    const pending = request(routes, '/api/multi-host-hub/transport/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hostId: 'host-a', endpoint: 'terminal/attach', args: {}, connectionId: 'late' }),
+    })
+    await waitFor(() => typeof resolveOpen === 'function', 'stream open is pending')
+    for (const dispose of disposers.reverse()) await dispose()
+    resolveOpen(opened)
+    const response = await pending
+    assert.equal(response.status, 404)
+    assert.equal(opened.cancelled, true, 'a stream opened after dispose is cancelled')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
   }
 })
 
@@ -5979,6 +6621,179 @@ await test('Client uses the built-in sidebar when the transport router is instal
   }
 })
 
+await test('Client probes the transport relay when the marker is present and prompts a reload on 404', async () => {
+  const plugin = loadedClientPlugin
+  assert.ok(plugin, 'client plugin is loaded')
+  const savedFetch = globalThis.fetch
+  const savedMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
+  const makeCtx = (registrations, dicts) => ({
+    effect(fn) {
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    locale: {
+      register(ns, value) {
+        dicts.push(value)
+        return () => {}
+      },
+      bind() {
+        return (key, params) => makeT(dicts[0].en)(key, params)
+      },
+    },
+    slots: {
+      inject(slot, callback) {
+        return callback()
+      },
+      register(options, component) {
+        registrations.push({ options, component })
+        return () => {}
+      },
+      entries() {
+        return []
+      },
+      subscribe() {
+        return () => {}
+      },
+    },
+    layout: {
+      panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
+      selectPanel() {},
+    },
+    uiWorkspace: {},
+    workspaces: {},
+    sessions: {},
+  })
+  try {
+    const calls = []
+    globalThis.fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      calls.push(url)
+      if (url.endsWith('/api/multi-host-hub/transport/sessions')) {
+        return new Response(JSON.stringify({ error: { code: 'not-found' } }), { status: 404, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
+    const registrations = []
+    const dicts = []
+    plugin.apply(makeCtx(registrations, dicts))
+    await waitFor(() => calls.some(url => url.endsWith('/api/multi-host-hub/transport/sessions')), 'the marker triggers a transport probe')
+    assert.equal(calls.filter(url => url.endsWith('/api/multi-host-hub/transport/sessions')).length, 1, 'the transport relay is probed once at startup')
+    const main = registrations.find(entry => entry.options.name === 'main' && entry.options.key === 'multi-host-hub')
+    assert.ok(main, 'the hub main panel is registered')
+    const injected = main.options.inject()
+    await waitFor(() => injected.hubStore.getSnapshot().transportStale === true, 'a 404 marks the transport stale')
+    assert.ok(!registrations.some(entry => entry.options.name === 'sidebar.workspaces'), 'a stale transport does not switch to the fallback sidebar')
+    const tree = main.component({ t: makeT(dicts[0].en), ...injected })
+    assert.ok(treeText(expandTree(tree)).includes(dicts[0].en['transport.stale']), 'the hub page shows the reload prompt')
+
+    delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    calls.length = 0
+    const fallbackRegistrations = []
+    const fallbackDicts = []
+    plugin.apply(makeCtx(fallbackRegistrations, fallbackDicts))
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(calls.length, 0, 'without the marker the transport relay is not probed')
+    assert.ok(fallbackRegistrations.some(entry => entry.options.name === 'sidebar.workspaces'), 'without the marker the fallback sidebar is registered')
+
+    globalThis.fetch = async () => { throw new Error('offline') }
+    globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
+    const failingRegistrations = []
+    const failingDicts = []
+    plugin.apply(makeCtx(failingRegistrations, failingDicts))
+    const failingMain = failingRegistrations.find(entry => entry.options.name === 'main' && entry.options.key === 'multi-host-hub')
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(failingMain.options.inject().hubStore.getSnapshot().transportStale, false, 'a non-404 failure does not mark the transport stale')
+  } finally {
+    globalThis.fetch = savedFetch
+    if (savedMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedMarker
+  }
+})
+
+await test('Transport row is required for relay routes and script injection, and the fallback UI stays available', async () => {
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers, listenerOptions, services } = context
+  const savedMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
+  try {
+    assert.equal(routes.size, 5, 'without the transport row only the core routes are registered')
+    assert.ok(services.get('multiHostHub'), 'the core service is still provided')
+    assert.ok(!listenerOptions.some(entry => entry.event === 'webserver/index-inject'), 'no transport script is injected without the transport row')
+    for (const path of [
+      '/api/multi-host-hub/transport/sessions',
+      '/api/multi-host-hub/transport/rpc',
+      '/api/multi-host-hub/transport/stream',
+      '/api/multi-host-hub/transport/stream/item',
+      '/api/multi-host-hub/transport/stream/end',
+      '/api/multi-host-hub/transport/upload',
+    ]) {
+      assert.ok(!routes.has(path), `relay route ${path} is absent while the transport row is disabled`)
+    }
+
+    const plugin = loadedClientPlugin
+    const applyClient = (registrations) => {
+      const ctx = {
+        effect(fn) {
+          const disposer = fn()
+          return typeof disposer === 'function' ? disposer : () => {}
+        },
+        locale: {
+          register() {
+            return () => {}
+          },
+          bind() {
+            return () => ''
+          },
+        },
+        slots: {
+          inject(slot, callback) {
+            return callback()
+          },
+          register(options, component) {
+            registrations.push({ options, component })
+            return () => {}
+          },
+          entries() {
+            return []
+          },
+          subscribe() {
+            return () => {}
+          },
+        },
+        layout: {
+          panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
+          selectPanel() {},
+        },
+        uiWorkspace: {},
+        workspaces: {},
+        sessions: {},
+      }
+      plugin.apply(ctx)
+    }
+
+    delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    const fallbackRegistrations = []
+    applyClient(fallbackRegistrations)
+    assert.ok(fallbackRegistrations.some(entry => entry.options.name === 'sidebar.workspaces'), 'without the marker the fallback sidebar is registered')
+    assert.ok(fallbackRegistrations.some(entry => entry.options.name === 'main' && entry.options.key === 'multi-host-hub-session'), 'the fallback remote session panel is registered')
+
+    globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
+    const markerRegistrations = []
+    applyClient(markerRegistrations)
+    assert.ok(!markerRegistrations.some(entry => entry.options.name === 'sidebar.workspaces'), 'an existing page with the marker keeps the built-in sidebar')
+    assert.ok(markerRegistrations.some(entry => entry.options.name === 'main' && entry.options.key === 'multi-host-hub'), 'the hub main panel remains registered')
+    assert.ok(!routes.has('/api/multi-host-hub/transport/sessions'), 'the sessions probe route stays absent without the transport row')
+    assert.equal(routes.size, 5)
+  } finally {
+    if (savedMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedMarker
+    for (const dispose of disposers.reverse()) await dispose()
+  }
+})
+
 await test('Client marks remote sessions read when opened or shown unread', async () => {
   const savedFetch = globalThis.fetch
   const savedTransportMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
@@ -6475,6 +7290,164 @@ await test('styles use host theme tokens only for colors', async () => {
   assert.ok(sessionCss.includes('.mhsr-composer'))
   assert.ok(/@media \(pointer: coarse\)\s*\{\s*\.mhsr-input\s*\{[^}]*font-size:\s*16px/.test(sessionCss), 'coarse pointers use a 16px composer font')
   assert.ok(!source.includes('@deepseek-ai/dsh-client-ui-primitives'), 'client bundle imports no Harness client package')
+})
+
+await test('Host provides the multiHostHub service with secret-free views and invalidation', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokSvc',
+    sessions: [
+      { sessionId: 'svc-1', updatedAt: 1000, running: false, blank: false, cwd: '/work/svc', projections: { values: { title: 'Service one' } } },
+    ],
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers, services, listeners } = context
+  try {
+    const service = services.get('multiHostHub')
+    assert.ok(service, 'multiHostHub service is provided')
+    for (const name of ['hosts', 'refreshHosts', 'invalidateAggregate', 'onInvalidate', 'remote', 'hasEventConnection']) {
+      assert.equal(typeof service[name], 'function', `service exposes ${name}`)
+    }
+    assert.deepEqual(service.hosts(), [], 'no hosts are visible before saving')
+
+    const saved = await postHosts(routes, { action: 'save', name: 'Service host', url: dsh.url, dshToken: 'tokSvc' })
+    assert.equal(saved.status, 200)
+    const hostId = saved.data.host.id
+    await service.refreshHosts()
+    const views = service.hosts()
+    assert.equal(views.length, 1)
+    assert.equal(views[0].id, hostId)
+    assert.equal(views[0].name, 'Service host')
+    assert.equal(views[0].url, dsh.url)
+    const serialized = JSON.stringify(views)
+    assert.ok(!serialized.includes('tokSvc'), 'host views do not expose the DSH token')
+    for (const secretKey of ['dshToken', 'token', 'oauth', 'oauthPending', 'cookie', 'accessToken', 'refreshToken']) {
+      assert.ok(!(secretKey in views[0]), `host views do not expose ${secretKey}`)
+    }
+
+    let invalidations = 0
+    const unsubscribe = service.onInvalidate(() => { invalidations += 1 })
+    const savedSecond = await postHosts(routes, { action: 'save', name: 'Second host', url: dsh.url, dshToken: 'tokSvc' })
+    assert.equal(savedSecond.status, 200)
+    assert.ok(invalidations >= 1, 'saving a host notifies invalidation listeners')
+    const beforeInvalidate = invalidations
+    service.invalidateAggregate()
+    assert.equal(invalidations, beforeInvalidate + 1, 'invalidateAggregate notifies listeners')
+    const beforeCredentials = invalidations
+    for (const handler of listeners.get('credentials/record-updated') ?? []) handler('multi-host-hub/host-external')
+    assert.ok(invalidations > beforeCredentials, 'credentials record updates notify listeners')
+    const beforeDelete = invalidations
+    const deleted = await postHosts(routes, { action: 'delete', id: savedSecond.data.host.id })
+    assert.equal(deleted.status, 200)
+    assert.ok(invalidations > beforeDelete, 'deleting a host notifies listeners')
+
+    const remote = service.remote(hostId)
+    assert.ok(remote, 'remote access is available for a known host')
+    assert.equal(service.remote('host-missing'), null, 'unknown hosts have no remote access')
+    assert.equal(service.hasEventConnection(hostId, 'missing'), false, 'unknown event connections are reported as absent')
+    const beforeCall = invalidations
+    const result = await remote.call('session/cancel', { request: { sessionId: 'svc-1' } })
+    assert.equal(result.ok, true, 'an allowed unary call succeeds')
+    assert.ok(invalidations > beforeCall, 'successful mutating calls notify listeners')
+    await assert.rejects(() => remote.call('notallowed/run', {}), error => error?.code === 'bad-request', 'call rejects disallowed endpoints')
+    await assert.rejects(() => remote.call('$events/result', {}), error => error?.code === 'bad-request', 'call rejects the event result endpoint')
+    await assert.rejects(() => remote.openStream('notallowed/run', {}), error => error?.code === 'bad-request', 'openStream rejects disallowed endpoints')
+    await assert.rejects(() => remote.openStream('$events', {}), error => error?.code === 'bad-request', 'openStream rejects the event stream endpoint')
+    await assert.rejects(() => remote.openEvents(''), error => error?.code === 'bad-request', 'openEvents rejects an empty connection id')
+    await assert.rejects(() => remote.eventsResult('', {}), error => error?.code === 'bad-request', 'eventsResult rejects an empty connection id')
+    await assert.rejects(
+      () => remote.upload('svc-1', { name: 'a'.repeat(513), mediaType: null }, new Request('http://local.test/upload', { method: 'POST' })),
+      error => error?.code === 'bad-request',
+      'upload rejects an overlong name',
+    )
+    await assert.rejects(
+      () => remote.upload('svc-1', { name: null, mediaType: 'a'.repeat(129) }, new Request('http://local.test/upload', { method: 'POST' })),
+      error => error?.code === 'bad-request',
+      'upload rejects an overlong media type',
+    )
+    unsubscribe()
+    const afterUnsubscribe = invalidations
+    service.invalidateAggregate()
+    assert.equal(invalidations, afterUnsubscribe, 'unsubscribing stops invalidation notifications')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('multiHostHub host views follow monitor notifications while aggregate follows session fetches', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokViews',
+    statusError: true,
+    sessions: [{ sessionId: 'v1', updatedAt: 1000, running: false, blank: false, cwd: '/work/v' }],
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers, services } = context
+  try {
+    const service = services.get('multiHostHub')
+    const saved = await postHosts(routes, { action: 'save', name: 'Views host', url: dsh.url, dshToken: 'tokViews' })
+    const hostId = saved.data.host.id
+    await waitFor(() => service.hosts().find(host => host.id === hostId)?.notifications === 'error', 'status monitor reports an error')
+    const serviceView = service.hosts().find(host => host.id === hostId)
+    assert.equal(serviceView.status, 'error')
+    assert.ok(serviceView.error !== null)
+    assert.equal(serviceView.error.code, serviceView.notificationsError.code)
+
+    const aggregate = await getAggregate(routes)
+    assert.equal(aggregate.status, 200)
+    const aggregateView = aggregate.data.hosts.find(host => host.id === hostId)
+    assert.equal(aggregateView.status, 'ok')
+    assert.equal(aggregateView.error, null)
+    assert.equal(aggregateView.notifications, 'error')
+    assert.ok(aggregateView.notificationsError !== null)
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('multiHostHub listSessions composes the caller signal and monitor.abort', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokAbort',
+    sessions: [{ sessionId: 'slow-1', updatedAt: 1000, running: false, blank: false, cwd: '/slow' }],
+    sessionListDelayMs: 1200,
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers, services } = context
+  try {
+    const service = services.get('multiHostHub')
+    const saved = await postHosts(routes, { action: 'save', name: 'Slow host', url: dsh.url, dshToken: 'tokAbort' })
+    const hostId = saved.data.host.id
+    const remote = service.remote(hostId)
+    assert.ok(remote)
+
+    const controller = new AbortController()
+    const started = Date.now()
+    const byCaller = remote.listSessions(controller.signal)
+    await new Promise(resolve => setTimeout(resolve, 40))
+    controller.abort()
+    await assert.rejects(() => byCaller, error => error?.code === 'timeout', 'the caller signal aborts listSessions')
+    assert.ok(Date.now() - started < 800, 'the caller abort interrupts the session list')
+
+    const monitorStarted = Date.now()
+    const byMonitor = remote.listSessions()
+    await new Promise(resolve => setTimeout(resolve, 40))
+    const deleted = await postHosts(routes, { action: 'delete', id: hostId })
+    assert.equal(deleted.status, 200)
+    await assert.rejects(() => byMonitor, error => error?.code === 'timeout' || error?.code === 'not-found', 'removing the host aborts listSessions')
+    assert.ok(Date.now() - monitorStarted < 800, 'the monitor abort interrupts the session list')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
 })
 
 if (fakeA) await fakeA.close()

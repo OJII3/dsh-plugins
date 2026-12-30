@@ -1,6 +1,6 @@
 # マルチホストハブ コンポーネント分割設計
 
-現行の `plugins/multi-host-hub` は 1 パッケージ・1 Loader 行に、ホスト登録・認証・リモートアクセス・集約・トランスポート中継・ブラウザルーター・UI をすべて抱えている。責務ごとに複数コンポーネントへ分割し、共有プロトコルを介して疎結合にする。
+`plugins/multi-host-hub` は 1 パッケージ内の複数コンポーネントと 2 つの Loader 行に分割され、ホスト登録・認証・リモートアクセス・集約・トランスポート中継・ブラウザルーター・UI を共有プロトコルを介して疎結合にしている。
 
 対象は DSH `^0.4.0-rc.1`。
 
@@ -62,23 +62,26 @@ DSH のサービスを持たない純粋な TypeScript モジュール群。各�
 | `routes` | `/api/multi-host-hub` 配下のパス定数、OAuth コールバックパス、transport marker 名 |
 | `contracts` | HTTP リクエスト/レスポンス型、エラーコード、`HostView` / `AggregateBody` / transport ペイロード型、RPC/ストリームの endpoint 許可リスト |
 | `wire` | DSH 公式のワイヤ定数（`$events`、`/api/remote.mux`、`FILE_UPLOAD_PATH` など）の型付きリテラルと型再輸出 |
+| `errors` | `HubError` / `HostError` / `toHostError` / `sessionFailureStatus` と `RemoteRpcResult` 型。エラーコードから HTTP ステータスへの対応を集約する |
+| `http` | `isRecord`、`normalizeHostId` / `normalizeSessionId` / `normalizeConnectionId`、`jsonResponse` / `errorResponse` |
+| `service` | `MultiHostHub` / `MultiHostRemote` / `StatusStream` インターフェース（core と transport のサービス境界） |
 
-ルート文字列は `index.ts` / `hub.ts` / `transport.ts` / `client.ts` の 4 ファイルに重複している。`mhh:` は `virtual-session.ts` の仮想セッション接頭辞と `transport.ts` の合成イベント ID で共有され、marker 名は `transport.ts` / `client.ts` の 2 ファイルにある。endpoint 許可リストは現在 `hub.ts` のみにある。protocol に集約し、各コンポーネントは定数を import する。実行時の依存は持たない。
+ルート文字列・marker 名・endpoint 許可リスト・エラー整形・HTTP ヘルパー・サービス境界の型は protocol に集約し、core / transport / ui の各コンポーネントはここから import する。`mhh:` の仮想セッション接頭辞と合成イベント ID も protocol の `ids` で共有する。実行時の依存は持たない（DSH の型パッケージへの type-only import のみ）。
 
 ### 3.2 core（ハブコア）
 
-現在の `index.ts` + `hub.ts` + `remote.ts` + `oauth.ts` + `ws.ts` が担う Host 側の責務をまとめる。単一の `createHub` クロージャを分割し、内部モジュールとサービス実装に分ける。
+Host 側の責務は `src/core/*` の内部モジュールと `multiHostHub` サービス実装に分かれ、`src/index.ts` がルートを登録し、`src/hub.ts` は `createHub` の互換ファサードを提供する。
 
 | 内部モジュール | 現在の対応箇所 | 責務 |
 | --- | --- | --- |
-| registry | `hub.ts` の `loadHosts` / `saveHost` / `deleteHost` / `applyHosts` / `refreshHosts` | credentials 上のホストレコード CRUD、検証、旧レコード移行、変更通知 |
-| auth | `oauth.ts`、`hub.ts` の OAuth フロー・トークン更新 | DSH token の正規化、Cloudflare Access の検出・登録・PKCE・コールバック・refresh・pending 永続化 |
-| remote | `remote.ts`、`ws.ts`、`hub.ts` の `authFor` / `cookieFor` / `callRemote*` / `openRemote*` | リモート DSH への接続、API cookie キャッシュ、RPC、ストリーム、アップロード、Access リトライ |
-| monitor | `hub.ts` の `startMonitor` / `runStatusMonitor` / `applyStatusItem` | ホストごとの状態・通知ストリームと再接続 |
-| aggregate | `hub.ts` の `computeAggregate` / `aggregate` / `invalidateAggregate` | セッション正規化、集約キャッシュ、通知一覧 |
-| session-follow | `hub.ts` の `handleSession` / `handleSessionFollow` | フォールバック UI 用のセッション操作と follow |
-| routes | `index.ts` のルート登録と `hub.ts` のハンドラ | 管理 API の HTTP 境界 |
-| service | 新設 | `multiHostHub` サービスの実装 |
+| registry | `src/core/registry.ts` | credentials 上のホストレコード CRUD、検証、旧レコード移行、変更通知 |
+| auth | `src/core/auth.ts`、`src/oauth.ts` | DSH token の正規化、Cloudflare Access の検出・登録・PKCE・コールバック・refresh・pending 永続化 |
+| remote | `src/core/remote.ts`、`src/remote.ts`、`src/ws.ts` | リモート DSH への接続、API cookie キャッシュ、RPC、ストリーム、アップロード、Access リトライ |
+| monitor | `src/core/monitor.ts` | ホストごとの状態・通知ストリームと再接続 |
+| aggregate | `src/core/aggregate.ts` | セッション正規化、集約キャッシュ、通知一覧 |
+| session-follow | `src/core/session-follow.ts` | フォールバック UI 用のセッション操作と follow |
+| routes | `src/index.ts`、`src/core/routes.ts` | 管理 API の HTTP 境界 |
+| service | `src/core/service.ts` | `multiHostHub` サービスの実装 |
 
 ホストレコード、モニター、OAuth 状態、cookie キャッシュは相互参照が強い（`cookieFor` がモニターの cookie を読み、CRUD がモニターと集約を更新する）。このため core は 1 サービスに保ち、内部モジュール間は明示的な依存注入でつなぐ。OAuth や remote を別行に切り出すと、共有状態をサービス越しに持つことになり分割の利点より結合コストが大きい。
 
@@ -94,6 +97,7 @@ interface MultiHostHub {
 
   // リモートアクセス面（transport 行向け）
   remote(hostId: string): MultiHostRemote | null
+  hasEventConnection(hostId: string, connectionId: string): boolean
 }
 
 interface MultiHostRemote {
@@ -107,11 +111,13 @@ interface MultiHostRemote {
 ```
 
 - `openEvents` / `eventsResult` が使うイベント接続の状態（cookie 再利用を含む）は core の remote モジュールが所有する。接続が開いていない場合の `events/unavailable` 判定も core が行う。ストリームが close/cancel されたら core は対応するイベント接続を片付ける。
+- `hasEventConnection(hostId, connectionId)` は、transport が `$events/result` を中継するときにホストが既に削除済みかどうかを区別するために公開する。`remote(hostId)` が null のとき、core 側にその接続が残っていれば（削除直後の未完了イベント）transport は 404 `not-found` を返し、接続自体が存在しなければ 200 の `events/unavailable` エラーを返す。この判定を transport が core の内部 Map を覗かずに行えるようにする。
 - `call` は `session/prompt` / `session/cancel` / `sessionStatus/mark` の成功時に core 側で集約を無効化し、`onInvalidate` を通知する。ホストの追加・削除、credentials 更新、OAuth 完了も同じ通知経路を通る。transport はこの通知でセッション一覧キャッシュをクリアし、変更系 `call` の成功後にも自分のキャッシュをクリアする。
 - `upload` は `remote(hostId)` でホストが暗黙に決まり、URL クエリの検証は transport、認証リトライと cookie は core が担う。
 - `listSessions(signal)` は core 側でモニターの `monitor.abort` と呼び出し元の `signal` を合成する。ホスト削除や URL/token 変更でモニターが止まったときに一覧取得も中断される。
 - `call` / `openStream` / `openEvents` / `eventsResult` / `upload` は protocol の endpoint 許可リストと入力検証を core サービス側でも適用する。transport relay の検証は HTTP ステータスを返すためだけに使い、サービス経由で許可リストを迂回できないようにする。
-- セッション一覧のキャッシュ、2.5 秒のタイムアウト、`transportSessionsMaxPerHost` の上限（既定 10000）、ホスト別エラー整形は transport 側の責務とし、core は `hosts()` / `refreshHosts()` / `remote(hostId).listSessions(signal)` を提供する。現在 `createHub` の引数になっている `transportSessionsTimeoutMs` / `transportSessionsMaxPerHost` は transport 行の設定へ移す。
+- セッション一覧のキャッシュ、タイムアウト、`transportSessionsMaxPerHost` の上限、ホスト別エラー整形は transport 側の責務とし、core は `hosts()` / `refreshHosts()` / `remote(hostId).listSessions(signal)` を提供する。`transportSessionsTimeoutMs`（既定 2500ms）と `transportSessionsMaxPerHost`（既定 10000）は transport 行の `Config` スキーマで定義し、`createHub` は受け取らない。
+- ホストの状態導出は 2 系統ある。`/aggregate` の `HostView.status` はセッション一覧取得（`sessionsFor`）の成否で決まり、`service.hosts()` の `status` はモニターの通知ストリーム（`sessionStatus/follow`）の状態で決まる。モニターがエラーでもセッション取得が成功すれば `/aggregate` は `status: 'ok'` を返し、逆もあり得る。`notifications` / `notificationsError` は両方ともモニター状態を表す。
 - 管理操作（`saveHost` / `deleteHost` / OAuth 開始・完了）は core の HTTP ルートから内部関数を呼び、Cordis サービスには公開しない。
 
 core が登録するルート:
@@ -130,19 +136,22 @@ core が登録するルート:
 
 | 内部モジュール | 現在の対応箇所 | 責務 |
 | --- | --- | --- |
-| relay | `hub.ts` の `handleTransportSessions` / `Rpc` / `Stream` / `StreamItem` / `StreamEnd` / `Upload`、`index.ts` の該当ルート登録 | 6 本の中継ルート。`multiHostHub` サービスに委譲する |
-| script-host | `index.ts` の `transport.js` 読み込みと `webserver/index-inject` | `lib/transport.js` を検証して owner にのみ注入する |
-| browser/ids | `transport.ts` の ID 仮想化・リライト | リクエスト・レスポンス・ストリームフレーム・エラー詳細の ID 仮想化 |
-| browser/fetch | `transport.ts` の `fetch` / `uploadFetch` / `handleSessionList` ほか | fetch とアップロードの横取り、core `/hosts` と transport ルートへの転送 |
-| browser/mux | `transport.ts` の `createMuxSocket` 以下 | `$events`、生ストリーム、合成ストリーム、uplink の中継 |
+| host（`src/transport/host.ts`） | `lib/transport-host.js` | 6 本の中継ルート（`multiHostHub` サービスに委譲）と `lib/transport.js` の検証・owner 限定注入、`Config` スキーマ |
+| browser/ids | `src/transport/browser/ids.ts` | リクエスト・レスポンス・ストリームフレーム・エラー詳細の ID 仮想化 |
+| browser/fetch | `src/transport/browser/fetch.ts` | fetch とアップロードの横取り、core `/hosts` と transport ルートへの転送 |
+| browser/mux | `src/transport/browser/mux.ts` | `$events`、生ストリーム、合成ストリーム、uplink の中継 |
+| browser/context | 新設 | ルーター共有の状態（イベント Map、ワークスペースパス所有権、各タイムアウト設定）とリクエスト補助（endpoint 抽出、RPC envelope 解析、レスポンス再構築、`fetch` とタイムアウトの合成） |
 | browser/install | `installTransport` と自動 install | 既存 transport を上書きしない形での導入と marker 設定 |
 
 `browser/*` は 1 つの IIFE `lib/transport.js` にビルドし、script-host が注入する。transport 行は `connection` と `multiHostHub` を `inject` し、サービスが揃わない間は待機する（失敗しない）。transport 行を無効化すると中継ルートが消え、新規ページでは script も注入されないため marker が存在しない状態になる。
 
+transport 行の `Config` は `@deepseek-ai/schemastery` で定義し、`transportSessionsMaxPerHost`（既定 10000）と `transportSessionsTimeoutMs`（既定 2500ms）を `z.natural().min(1).default(...)` で検証する。`apply(ctx, config)` は直接呼び出しのテスト向けに `resolveConfig` のフォールバックも維持し、スキーマを通らない生の設定値も有限な正数に clamp する。`lib/transport-host.js` は unbundle 出力なので `@deepseek-ai/schemastery` の実行時 import が残り、パッケージの `dependencies` に置く必要がある。
+
 transport が管理する状態:
 
 - 中継ストリーム接続の Map（`${hostId}:${connectionId}`）。`$events` と非イベントストリームの両方を入れる。行の dispose で開いているストリームをすべて cancel し、core 側のイベント接続もストリームの close/cancel で片付く。
-- セッション一覧のキャッシュ、タイムアウト、ホスト別上限。設定は transport 行の Config に置く。キャッシュは `multiHostHub.onInvalidate` と変更系 `call` の成功後にクリアする。
+- セッション一覧のキャッシュ、タイムアウト、ホスト別上限。設定は transport 行の `Config` に置く。キャッシュは `multiHostHub.onInvalidate` と変更系 `call` の成功後にクリアする。
+- `$events/result` の中継では、ホストが解決できない場合に `hasEventConnection(hostId, connectionId)` を見て、接続が残っていれば 404 `not-found`、残っていなければ 200 の `events/unavailable` を返す。
 - endpoint 許可リストは protocol の `contracts` を使い、core サービスの検証と重ねて使う。
 
 transport 行が登録するルート:
@@ -166,12 +175,12 @@ root 行の Client 半身。Host 側の `apply` は core が担う。
 
 | 内部モジュール | 現在の対応箇所 | 責務 |
 | --- | --- | --- |
-| api | `client.ts` の `requestJson` / `postSessionAction` / OAuth リダイレクト URI | 管理 API とセッション API の呼び出し |
-| store | `createHubStore` / `useHubData` | ホスト一覧・集約の取得とポーリング、選択中セッション |
-| management | `HubPage` / `HostsTab` / `HostForm` / OAuth ポップアップ | ハブ管理ページとサイドバー項目 |
-| fallback/sidebar | `WorkspaceSidebar` と行コンポーネント | transport 未導入時のワークスペース一覧 |
-| fallback/session | `RemoteSessionPanel` と transcript 処理 | transport 未導入時のリモートセッションパネル |
-| locale / style | ロケール辞書、CSS 定数 | 表示文言とスタイル |
+| api | `src/ui/api.ts` | 管理 API とセッション API の呼び出し |
+| store | `src/ui/store.ts` | ホスト一覧・集約の取得とポーリング、選択中セッション |
+| management | `src/ui/management.ts` | ハブ管理ページとサイドバー項目 |
+| fallback/sidebar | `src/ui/fallback/sidebar.ts` | transport 未導入時のワークスペース一覧 |
+| fallback/session | `src/ui/fallback/session.ts` | transport 未導入時のリモートセッションパネル |
+| locale / style | `src/ui/locale.ts`、`src/ui/style.ts` | 表示文言とスタイル |
 
 transport の有無は現在 marker で判定している。marker は注入 script と UI の間の内部ハンドシェイクであり、UI から直接読む判定を 1 か所（`transportAvailable()`）に閉じ込める。marker がある場合の起動時 probe も同じモジュールに置く。UI を複数の Client パッケージへ分ける場合は、marker を読む小さな Client プラグインが `multiHostTransport` サービスを `ctx.provide` し、他の Client コンポーネントが `inject` する形にする（別パッケージのルート行が必要）。
 
@@ -199,11 +208,13 @@ transport の有無は現在 marker で判定している。marker は注入 scr
 {
   ".": "./lib/index.js",
   "./client": "./lib/client.js",
-  "./transport": "./lib/transport-host.js"
+  "./transport": "./lib/transport-host.js",
+  "./transport/locale/*.json": "./locale/transport/*.json",
+  "./transport/icon": "./icon.svg"
 }
 ```
 
-transport 行は Host 専用のサブパス行。Plugin Manager に表示する場合は行ごとの `./transport/locale/*.json` / `./transport/icon` のようなメタデータ export を用意する（サブパス名での解決は実装前に確認する）。
+transport 行は Host 専用のサブパス行。Plugin Manager の `readPluginMeta` は `${specifier}/locale/en.json` と `${specifier}/icon` を解決するため、行ごとの `./transport/locale/*.json` / `./transport/icon` export と `locale/transport/{en,ja,zh}.json`（`meta.title` / `meta.description`）、`files` の `locale/transport/*.json` を用意する。`./transport/icon` は既存の `icon.svg` を指す。DSH のソースでこの解決を確認済み。
 
 ビルド:
 
@@ -260,12 +271,12 @@ core を停止すると transport も停止するのは意図した挙動。停�
 
 ## 7. 移行手順
 
-各段階で `bun run build && bun run typecheck && bun run test` を通し、既存の挙動を変えない。テストは `lib/*.js` を実行して検証するほか、`package.json`・`cordis.patch.yml`・`icon.svg`・`locale/*.json`・`docs/DETAIL.md` のメタデータも検証する。さらに `lib/index.js` の `apply` が全ルートと script 注入を登録すること、patch が単一 id/name であること、`lib/hub.js` / `lib/remote.js` / `lib/oauth.js` / `lib/transportCore.js` / `lib/client.js` を直接 import すること、CSS 変数名や locale キーに依存することを前提に更新する。
+1〜4 は実装済みで、`bun run build && bun run typecheck && bun run test:multi-host-hub && bun test` が通る。テストは `lib/*.js` を実行して検証するほか、`package.json`・`cordis.patch.yml`・`icon.svg`・`locale/*.json`・`locale/transport/*.json`・`docs/DETAIL.md` のメタデータも検証する。さらに `lib/index.js` の `apply` が全ルートと script 注入を登録すること、patch が root と transport の 2 行であること、`lib/hub.js` / `lib/remote.js` / `lib/oauth.js` / `lib/transport-host.js` / `lib/transportCore.js` / `lib/client.js` を直接 import すること、CSS 変数名や locale キーに依存することを前提に更新する。
 
 1. **protocol の抽出**: `virtual-session.ts`、ルート文字列、許可リスト、ワイヤ定数を `src/protocol` へ移し、重複を置き換える。protocol の単体テストを追加する。
 2. **core のモジュール化**: `hub.ts` のクロージャを内部モジュールへ分割し、`multiHostHub` サービスを新設する。root 行とルートは現状のまま。テストの fake Cordis に `ctx.provide` と `inject` の模擬を足し、`lib/hub.js` などの既存輸出はテスト移行まで維持する。
-3. **transport の分離**: `transport.ts` を `src/transport/browser` へ分割し、中継ルート、接続 Map、セッション一覧キャッシュ、script 注入を `src/transport/host.ts` のサブパス行へ移す。transport 行に `transportSessionsMaxPerHost` / `transportSessionsTimeoutMs` の `Config` スキーマを追加する。patch に `multi-host-hub-transport` 行を追加し、exports に `./transport` を追加する。テストの行適用ヘルパーを「root + transport」の 2 行対応にし、patch 検証を更新する。`lib/hub.js` の `createHub` と `handleTransportSessions` を直接呼ぶセッション上限・タイムアウトのテストは、transport モジュールと Config を対象に書き換える。transport 無効時のフォールバック、marker あり・中継ルートなしの既存ページ相当、キャッシュの無効化、接続 Map の dispose をテストする。script 注入のパスが `lib/transport.js` を指すことを確認する。
-4. **UI の分離**: `client.ts` を `src/ui` へ分割する。root 行の Host 半身は core のまま、Client 半身だけを ui にする。UI の `apply` とスロット登録、`applyTranscriptFrame` などの既存輸出はテスト移行まで維持する。marker ありの場合の起動時 probe と reload 案内を追加してテストする。`package.json`・`cordis.patch.yml`・`locale/*.json`・`docs/DETAIL.md`・README のメタデータと説明を 2 行構成に合わせて更新する。
+3. **transport の分離**: `transport.ts` を `src/transport/browser` へ分割し、中継ルート、接続 Map、セッション一覧キャッシュ、script 注入を `src/transport/host.ts` のサブパス行へ移した。transport 行に `transportSessionsMaxPerHost` / `transportSessionsTimeoutMs` の `Config` スキーマを追加した。patch に `multi-host-hub-transport` 行を追加し、exports に `./transport` とサブパス行メタデータ（`./transport/locale/*.json` / `./transport/icon`）を追加した。テストの行適用ヘルパーを「root + transport」の 2 行対応にし、patch 検証を更新した。セッション上限・タイムアウトのテストは transport モジュールと Config を対象にした。transport 無効時のフォールバック、marker あり・中継ルートなしの既存ページ相当、キャッシュの無効化、接続 Map の dispose をテストする。script 注入のパスが `lib/transport.js` を指すことを確認する。
+4. **UI の分離**: `client.ts` を `src/ui` へ分割した。root 行の Host 半身は core のまま、Client 半身だけを ui にした。UI の `apply` とスロット登録、`applyTranscriptFrame` などの既存輸出はテスト移行まで維持する。marker ありの場合の起動時 probe と reload 案内を追加してテストする。`package.json`・`cordis.patch.yml`・`locale/*.json`・`locale/transport/*.json`・`docs/DETAIL.md`・README のメタデータと説明を 2 行構成に合わせて更新した。
 5. **任意**: 独立リリースが必要ならパッケージを分割し、index とビルドを更新する。
 
 ## 8. テスト方針
@@ -273,15 +284,15 @@ core を停止すると transport も停止するのは意図した挙動。停�
 - **protocol**: ID の encode/decode、ルート定数、許可リスト、marker とルート定数の一致。
 - **core**: ホスト CRUD、旧レコード移行、OAuth（fake OAuth）、集約、モニター、session follow、サービス API。fake DSH は継続利用する。
 - **core サービス**: サービス経由の `call` / `openStream` / `upload` でも endpoint 許可リストと入力検証が効くこと、`listSessions` が `monitor.abort` と caller signal を合成すること、`onInvalidate` の通知。
-- **transport host**: 6 本の中継ルート、endpoint 許可、アップロードのストリーミング、owner 限定の script 注入、無効時の未登録、接続 Map の dispose、セッション一覧キャッシュの無効化、`$events` 接続の dispose。
+- **transport host**: 6 本の中継ルート、endpoint 許可、アップロードのストリーミング、owner 限定の script 注入、無効時の未登録、接続 Map の dispose、セッション一覧キャッシュの無効化、`$events` 接続の dispose、`Config` スキーマの既定値と不正値の拒否、unbundle 出力に残る `@deepseek-ai/schemastery` の実行時 import。
 - **transport browser**: ID 仮想化、fetch/WS ルーティング、`$events`、合成ストリーム。VM 実行の既存テストを維持する。
 - **ui**: client bundle の登録、ロケールキーの完全性、CSS のテーマトークン、スロット登録、transport 有無の分岐、marker あり・中継ルート 404 の probe と reload 案内、markRead。
-- **契約テスト**: 各コンポーネントが登録するルートが protocol の定数と一致し、重複しないこと。core と transport のサービス境界を fake サービスで検証すること。root と transport の 2 行を同時に有効化した結合テストを残すこと。
+- **契約テスト**: 各コンポーネントが登録するルートが protocol の定数と一致し、重複しないこと。core と transport のサービス境界を fake サービスで検証すること。root と transport の 2 行を同時に有効化した結合テストを残すこと。ルート行とサブパス行の locale メタデータと export が存在すること。
 
 ## 9. リスクと未確認事項
 
 - transport script は Host 行を無効化しても開いているページに残る。無効化・有効化後の完全な切替は reload 前提とし、UI は marker と中継ルートの不整合をエラー表示で知らせる。
-- サブパス行のメタデータ表示は、行ごとの locale/icon export に依存する。未提供時の Plugin Manager 表示を実装前に確認する。
+- サブパス行のメタデータ表示は、行ごとの locale/icon export に依存する。`./transport/locale/*.json` と `./transport/icon` を export し、`locale/transport/{en,ja,zh}.json` を用意してある。Plugin Manager の `readPluginMeta` が `${specifier}/locale/en.json` と `${specifier}/icon` を解決することを DSH のソースで確認済み。
 - core のコード差し替え時は、サービスを `inject` する transport 行も再起動し得る。状態を transport 側に持たせすぎない。
 - 複数パッケージに分ける場合の git インストールと兄弟依存の解決は未検証。分けるときは同梱を基本とする。
 - 設定を `!!js` で渡す方式は activation 時の評価なので、動的に変わる設定はサービス経由で読む。transport の設定を core から渡す必要はなく、transport 行が自分の Config を持つ。

@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-multi-host-hub",
   "version": "0.8.0",
-  "description": "Registers multiple DSH hosts and integrates their remote workspaces and sessions into the built-in DSH Web UI through a transport router, with a Multi-host hub page for managing hosts.",
+  "description": "Registers multiple DSH hosts and integrates their remote workspaces and sessions into the built-in DSH Web UI through a transport router, with a Multi-host hub page for managing hosts. Installs as a root Loader row for the hub core and UI plus a ./transport subpath row for the transport relay and script injection; the transport row's Config sets transportSessionsMaxPerHost (default 10000) and transportSessionsTimeoutMs (default 2500).",
   "keywords": [
     "multi-host",
     "hub",
@@ -16,9 +16,12 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./transport": "./lib/transport-host.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
+    "./transport/locale/*.json": "./locale/transport/*.json",
+    "./transport/icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "icon": "./icon.svg",
@@ -29,6 +32,7 @@
     "lib",
     "cordis.patch.yml",
     "locale/*.json",
+    "locale/transport/*.json",
     "docs",
     "icon.svg",
     "README.md"
@@ -53,5 +57,8 @@
   },
   "engines": {
     "dsh": "^0.4.0-rc.1"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.21.0"
   }
 }

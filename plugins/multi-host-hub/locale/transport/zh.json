@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "多主机中心 transport",
+    "description": "为多主机中心提供 transport 中继路由，并面向 owner 向页面注入 transport 脚本。安装 transport 行后，内置 DSH Web UI 的侧边栏和会话界面可处理远程主机的工作区和会话；停用后新页面回退到备用侧边栏和远程会话面板。其 Config 可设置 transportSessionsMaxPerHost（默认 10000）和 transportSessionsTimeoutMs（默认 2500ms）。"
+  }
+}
