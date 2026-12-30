@@ -413,6 +413,29 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 				}));
 			} catch {}
 			socket.close();
+		},
+		sendItem(value) {
+			if (socket.closed) throw new HostError("not-connected", "stream socket is closed");
+			try {
+				socket.sendText(JSON.stringify({
+					type: "item",
+					streamId,
+					value
+				}));
+			} catch (error) {
+				throw toHostError(error);
+			}
+		},
+		sendEnd() {
+			if (socket.closed) throw new HostError("not-connected", "stream socket is closed");
+			try {
+				socket.sendText(JSON.stringify({
+					type: "end",
+					streamId
+				}));
+			} catch (error) {
+				throw toHostError(error);
+			}
 		}
 	};
 }
@@ -430,4 +453,4 @@ async function followSession(base, auth, cookie, sessionId, signal) {
 	} }, signal);
 }
 
-export { HostError, apiCall, authorizationHeaders, connectApi, followSession, followSessionStatus, followStream, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, rpcCall, sessionDeepLink, toHostError };
+export { HostError, apiCall, authorizationHeaders, connectApi, followSession, followSessionStatus, followStream, isAccessChallengeParts, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, rpcCall, sessionDeepLink, toHostError };

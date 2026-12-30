@@ -174,7 +174,6 @@ const en = {
 	"sessionPanel.stopping": "Stopping…",
 	"sessionPanel.sendFailed": "Could not send the message.",
 	"sessionPanel.stopFailed": "Could not stop the session.",
-	"sessionPanel.openOnHost": "Open on host",
 	"sessionPanel.tool": "Tool",
 	"sessionPanel.reasoning": "Reasoning",
 	"sessionPanel.olderHidden": "Older messages are not loaded.",
@@ -281,7 +280,6 @@ const ja = {
 	"sessionPanel.stopping": "停止中…",
 	"sessionPanel.sendFailed": "メッセージを送信できませんでした。",
 	"sessionPanel.stopFailed": "セッションを停止できませんでした。",
-	"sessionPanel.openOnHost": "ホストで開く",
 	"sessionPanel.tool": "ツール",
 	"sessionPanel.reasoning": "推論",
 	"sessionPanel.olderHidden": "古いメッセージは読み込まれていません。",
@@ -388,7 +386,6 @@ const zh = {
 	"sessionPanel.stopping": "正在停止…",
 	"sessionPanel.sendFailed": "无法发送消息。",
 	"sessionPanel.stopFailed": "无法停止会话。",
-	"sessionPanel.openOnHost": "在主机上打开",
 	"sessionPanel.tool": "工具",
 	"sessionPanel.reasoning": "推理",
 	"sessionPanel.olderHidden": "较早的消息未加载。",
@@ -1253,17 +1250,6 @@ const SESSION_CSS = String.raw`
   align-items: center;
   gap: 8px;
 }
-.mhsr-link {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--dsw-radius-sm);
-  color: var(--dsw-alias-state-business-primary);
-  font-size: 12px;
-  line-height: 18px;
-  text-decoration: none;
-}
 .mhsr-transcript {
   flex: 1;
   display: flex;
@@ -1415,14 +1401,12 @@ const SESSION_CSS = String.raw`
   box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-state-error-primary);
   color: var(--dsw-alias-state-error-primary);
 }
-.mhsr-button:focus-visible,
-.mhsr-link:focus-visible {
+.mhsr-button:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  .mhsr-button:hover:not(:disabled),
-  .mhsr-link:hover {
+  .mhsr-button:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover);
   }
   .mhsr-button-primary:hover:not(:disabled) {
@@ -1514,9 +1498,6 @@ async function postSessionAction(hostId, sessionId, action, extra) {
 			...extra ?? {}
 		})
 	});
-}
-function sessionUrl(hostUrl, sessionId) {
-	return `${typeof hostUrl === "string" ? hostUrl.replace(/\/+$/, "") : ""}/#session=${encodeURIComponent(sessionId)}`;
 }
 function projectLabel(cwd, t) {
 	if (typeof cwd !== "string" || cwd === "") return t("project.noProject");
@@ -3009,12 +2990,7 @@ function RemoteSessionPanel(props) {
 	const header = h("header", { className: "mhsr-header" }, h("div", { className: "mhsr-heading" }, h("h1", {
 		className: "mhsr-title",
 		title
-	}, title), host.name !== "" ? h("span", { className: "mhsr-host" }, host.name) : null), h("div", { className: "mhsr-header-actions" }, host.url !== "" && sessionId !== null ? h("a", {
-		className: "mhsr-link",
-		href: sessionUrl(host.url, sessionId),
-		target: "_blank",
-		rel: "noopener noreferrer"
-	}, t("sessionPanel.openOnHost")) : null, h("button", {
+	}, title), host.name !== "" ? h("span", { className: "mhsr-host" }, host.name) : null), h("div", { className: "mhsr-header-actions" }, h("button", {
 		type: "button",
 		className: "mhsr-button",
 		onClick: closePanel
@@ -3706,7 +3682,8 @@ function apply(ctx) {
 		label: () => t("panel"),
 		locale: NS
 	}, HubIcon));
-	ctx.slots.inject("sidebar.workspaces", () => ctx.slots.register({
+	const transportInstalled = () => typeof globalThis !== "undefined" && globalThis.__DSH_MULTI_HOST_TRANSPORT__ === true;
+	if (!transportInstalled()) ctx.slots.inject("sidebar.workspaces", () => ctx.slots.register({
 		name: "sidebar.workspaces",
 		priority: -1,
 		locale: NS,
@@ -3723,8 +3700,7 @@ function apply(ctx) {
 			},
 			openRemoteSession: async (hostId, sessionId) => {
 				const virtualId = virtualSessionId(hostId, sessionId);
-				const transportInstalled = typeof globalThis !== "undefined" && globalThis.__DSH_MULTI_HOST_TRANSPORT__ === true;
-				if (virtualId !== "" && transportInstalled && uiWorkspace && typeof uiWorkspace.openSession === "function") try {
+				if (virtualId !== "" && transportInstalled() && uiWorkspace && typeof uiWorkspace.openSession === "function") try {
 					const list = sessions !== void 0 && sessions !== null && sessions.list !== void 0 && sessions.list !== null && typeof sessions.list.getSnapshot === "function" ? sessions.list.getSnapshot() : null;
 					if (!(list !== null && (Array.isArray(list.ids) && list.ids.includes(virtualId) || isObject(list.byId) && Object.prototype.hasOwnProperty.call(list.byId, virtualId)))) {
 						const pending = refreshSessions();

@@ -79,6 +79,24 @@ async function apply(ctx) {
 		requestBody: "buffered",
 		fetch: (request) => hub.handleTransportStream(request)
 	}), "multi-host-hub: transport stream route");
+	ctx.effect(() => ctx.connection.fetch.register({
+		path: "/api/multi-host-hub/transport/stream/item",
+		methods: ["POST"],
+		requestBody: "buffered",
+		fetch: (request) => hub.handleTransportStreamItem(request)
+	}), "multi-host-hub: transport stream item route");
+	ctx.effect(() => ctx.connection.fetch.register({
+		path: "/api/multi-host-hub/transport/stream/end",
+		methods: ["POST"],
+		requestBody: "buffered",
+		fetch: (request) => hub.handleTransportStreamEnd(request)
+	}), "multi-host-hub: transport stream end route");
+	ctx.effect(() => ctx.connection.fetch.register({
+		path: "/api/multi-host-hub/transport/upload",
+		methods: ["POST"],
+		requestBody: "streaming",
+		fetch: (request) => hub.handleTransportUpload(request)
+	}), "multi-host-hub: transport upload route");
 	ctx.effect(() => () => {
 		hub.dispose();
 	}, "multi-host-hub: monitors");

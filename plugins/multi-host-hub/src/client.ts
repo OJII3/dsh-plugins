@@ -115,7 +115,6 @@ const en = {
   'sessionPanel.stopping': 'Stopping…',
   'sessionPanel.sendFailed': 'Could not send the message.',
   'sessionPanel.stopFailed': 'Could not stop the session.',
-  'sessionPanel.openOnHost': 'Open on host',
   'sessionPanel.tool': 'Tool',
   'sessionPanel.reasoning': 'Reasoning',
   'sessionPanel.olderHidden': 'Older messages are not loaded.',
@@ -233,7 +232,6 @@ const ja: LocaleDictOf<'multi-host-hub'> = {
   'sessionPanel.stopping': '停止中…',
   'sessionPanel.sendFailed': 'メッセージを送信できませんでした。',
   'sessionPanel.stopFailed': 'セッションを停止できませんでした。',
-  'sessionPanel.openOnHost': 'ホストで開く',
   'sessionPanel.tool': 'ツール',
   'sessionPanel.reasoning': '推論',
   'sessionPanel.olderHidden': '古いメッセージは読み込まれていません。',
@@ -341,7 +339,6 @@ const zh: LocaleDictOf<'multi-host-hub'> = {
   'sessionPanel.stopping': '正在停止…',
   'sessionPanel.sendFailed': '无法发送消息。',
   'sessionPanel.stopFailed': '无法停止会话。',
-  'sessionPanel.openOnHost': '在主机上打开',
   'sessionPanel.tool': '工具',
   'sessionPanel.reasoning': '推理',
   'sessionPanel.olderHidden': '较早的消息未加载。',
@@ -1209,17 +1206,6 @@ const SESSION_CSS = String.raw`
   align-items: center;
   gap: 8px;
 }
-.mhsr-link {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--dsw-radius-sm);
-  color: var(--dsw-alias-state-business-primary);
-  font-size: 12px;
-  line-height: 18px;
-  text-decoration: none;
-}
 .mhsr-transcript {
   flex: 1;
   display: flex;
@@ -1371,14 +1357,12 @@ const SESSION_CSS = String.raw`
   box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-state-error-primary);
   color: var(--dsw-alias-state-error-primary);
 }
-.mhsr-button:focus-visible,
-.mhsr-link:focus-visible {
+.mhsr-button:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  .mhsr-button:hover:not(:disabled),
-  .mhsr-link:hover {
+  .mhsr-button:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover);
   }
   .mhsr-button-primary:hover:not(:disabled) {
@@ -1546,11 +1530,6 @@ async function postSessionAction(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ hostId, sessionId, action, ...(extra ?? {}) }),
   })
-}
-
-function sessionUrl(hostUrl: unknown, sessionId: string): string {
-  const base = typeof hostUrl === 'string' ? hostUrl.replace(/\/+$/, '') : ''
-  return `${base}/#session=${encodeURIComponent(sessionId)}`
 }
 
 function projectLabel(cwd: unknown, t: Translate): string {
@@ -3019,14 +2998,6 @@ function RemoteSessionPanel(props: { t: Translate; closePanel: () => void; hubSt
       h('h1', { className: 'mhsr-title', title }, title),
       host.name !== '' ? h('span', { className: 'mhsr-host' }, host.name) : null),
     h('div', { className: 'mhsr-header-actions' },
-      host.url !== '' && sessionId !== null
-        ? h('a', {
-          className: 'mhsr-link',
-          href: sessionUrl(host.url, sessionId),
-          target: '_blank',
-          rel: 'noopener noreferrer',
-        }, t('sessionPanel.openOnHost'))
-        : null,
       h('button', { type: 'button', className: 'mhsr-button', onClick: closePanel }, t('backToConversation'))))
 
   if (remote === null) {
@@ -3708,69 +3679,71 @@ export function apply(ctx: Context): void {
     label: () => t('panel'),
     locale: NS,
   }, HubIcon))
-  ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({
-    name: 'sidebar.workspaces',
-    priority: -1,
-    locale: NS,
-    inject: () => ({
-      hubStore,
-      uiWorkspace,
-      workspaces,
-      refreshSessions,
-      markRemoteRead,
-      openHosts: () => {
-        try {
-          ctx.layout.selectPanel(PANEL_ID as any)
-        } catch {
-          // The layout service may already be disposed during page teardown.
-        }
-      },
-      openRemoteSession: async (hostId: string, sessionId: string) => {
-        const virtualId = virtualSessionId(hostId, sessionId)
-        const transportInstalled = typeof globalThis !== 'undefined'
-          && (globalThis as { __DSH_MULTI_HOST_TRANSPORT__?: unknown }).__DSH_MULTI_HOST_TRANSPORT__ === true
-        if (virtualId !== '' && transportInstalled && uiWorkspace && typeof uiWorkspace.openSession === 'function') {
+  const transportInstalled = (): boolean => typeof globalThis !== 'undefined'
+    && (globalThis as { __DSH_MULTI_HOST_TRANSPORT__?: unknown }).__DSH_MULTI_HOST_TRANSPORT__ === true
+  if (!transportInstalled()) {
+    ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({
+      name: 'sidebar.workspaces',
+      priority: -1,
+      locale: NS,
+      inject: () => ({
+        hubStore,
+        uiWorkspace,
+        workspaces,
+        refreshSessions,
+        markRemoteRead,
+        openHosts: () => {
           try {
-            const list = sessions !== undefined && sessions !== null
-              && sessions.list !== undefined && sessions.list !== null
-              && typeof sessions.list.getSnapshot === 'function'
-              ? sessions.list.getSnapshot()
-              : null
-            const alreadyListed = list !== null && (
-              (Array.isArray(list.ids) && list.ids.includes(virtualId))
-              || (isObject(list.byId) && Object.prototype.hasOwnProperty.call(list.byId, virtualId))
-            )
-            if (!alreadyListed) {
-              const pending = refreshSessions()
-              if (pending !== null && pending !== undefined && typeof pending.then === 'function') {
-                try {
-                  await pending
-                } catch {
-                  // A catalog refresh failure still allows the open attempt.
+            ctx.layout.selectPanel(PANEL_ID as any)
+          } catch {
+            // The layout service may already be disposed during page teardown.
+          }
+        },
+        openRemoteSession: async (hostId: string, sessionId: string) => {
+          const virtualId = virtualSessionId(hostId, sessionId)
+          if (virtualId !== '' && transportInstalled() && uiWorkspace && typeof uiWorkspace.openSession === 'function') {
+            try {
+              const list = sessions !== undefined && sessions !== null
+                && sessions.list !== undefined && sessions.list !== null
+                && typeof sessions.list.getSnapshot === 'function'
+                ? sessions.list.getSnapshot()
+                : null
+              const alreadyListed = list !== null && (
+                (Array.isArray(list.ids) && list.ids.includes(virtualId))
+                || (isObject(list.byId) && Object.prototype.hasOwnProperty.call(list.byId, virtualId))
+              )
+              if (!alreadyListed) {
+                const pending = refreshSessions()
+                if (pending !== null && pending !== undefined && typeof pending.then === 'function') {
+                  try {
+                    await pending
+                  } catch {
+                    // A catalog refresh failure still allows the open attempt.
+                  }
                 }
               }
+              uiWorkspace.openSession(virtualId)
+              const snapshot = typeof hubStore.getSnapshot === 'function' ? hubStore.getSnapshot() : null
+              const fetchedAt = snapshot !== null && snapshot !== undefined && snapshot.aggregate !== null
+                ? snapshot.aggregate.fetchedAt
+                : null
+              markRemoteRead(hostId, sessionId, true, markReadAttemptKey(hostId, sessionId, fetchedAt))
+              return
+            } catch {
+              // Fall back to the custom session panel.
             }
-            uiWorkspace.openSession(virtualId)
-            const snapshot = typeof hubStore.getSnapshot === 'function' ? hubStore.getSnapshot() : null
-            const fetchedAt = snapshot !== null && snapshot !== undefined && snapshot.aggregate !== null
-              ? snapshot.aggregate.fetchedAt
-              : null
-            markRemoteRead(hostId, sessionId, true, markReadAttemptKey(hostId, sessionId, fetchedAt))
-            return
-          } catch {
-            // Fall back to the custom session panel.
           }
-        }
-        hubStore.openRemoteSession(hostId, sessionId)
-        try {
-          ctx.layout.selectPanel(REMOTE_PANEL_ID as any)
-        } catch {
-          // The layout service may already be disposed during page teardown.
-        }
-      },
-      hooks: { directoryFlowAvailable },
-    }),
-  }, WorkspaceSidebar))
+          hubStore.openRemoteSession(hostId, sessionId)
+          try {
+            ctx.layout.selectPanel(REMOTE_PANEL_ID as any)
+          } catch {
+            // The layout service may already be disposed during page teardown.
+          }
+        },
+        hooks: { directoryFlowAvailable },
+      }),
+    }, WorkspaceSidebar))
+  }
   ctx.effect(() => () => {
     try {
       const panel = ctx.layout.panelInfo.getSnapshot()

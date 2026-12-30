@@ -7,10 +7,30 @@ import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from 
 
 export { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId }
 
-export const ID_KEYS = ['sessionId', 'agentId', 'parentSessionId', 'childSessionId', 'parentSession', 'workspaceFileScopeId'] as const
+export const ID_KEYS = [
+  'sessionId',
+  'agentId',
+  'parentSessionId',
+  'childSessionId',
+  'parentSession',
+  'workspaceFileScopeId',
+  'workspaceId',
+  'environmentId',
+  'defaultEnvironmentId',
+  'sessionIds',
+  'archivedSessionIds',
+  'pinnedSessionIds',
+  'newlyArchivedSessionIds',
+  'workspaceIds',
+  'beforeWorkspaceId',
+  'beforeSessionId',
+  'childId',
+  'documentId',
+  'jobId',
+  'runId',
+] as const
 const ID_KEY_SET: ReadonlySet<string> = new Set(ID_KEYS)
 
-const MAX_SESSIONS_PER_HOST = 500
 const API_MARKER = '/api/'
 
 type FetchLike = (input: any, init?: RequestInit) => Promise<Response>
@@ -26,11 +46,14 @@ export interface TransportRouterOptions {
   eventsRetryMaxMs?: number
   eventsHostsTimeoutMs?: number
   sessionsTimeoutMs?: number
+  baselineTimeoutMs?: number
+  streamBaselineTimeoutMs?: number
 }
 
 export interface TransportRouter {
   fetch: (input: any, init?: RequestInit) => Promise<Response>
   createWebSocket: (url: string) => any
+  uploadFetch: (input: any, init?: RequestInit) => Promise<Response>
 }
 
 interface VirtualRef {
@@ -48,6 +71,9 @@ interface RemoteStreamEntry {
   controller: AbortController
   cancelled: boolean
   closed: boolean
+  hostId: string
+  connectionId: string
+  endpoint: string
 }
 
 interface EventMapEntry {
@@ -75,32 +101,71 @@ interface RemoteEventHost {
   stopped: boolean
 }
 
+type ComposedEndpoint = 'session/control' | 'sessionStatus/follow' | 'workspace/follow' | 'session/searchStream' | 'officePreview/events' | 'sessionAutoResume/watch'
+
+interface SearchDoneInfo {
+  hasMore: boolean
+  available: boolean
+  complete: boolean
+  progress?: unknown
+}
+
+interface ComposedHostState {
+  hostId: string
+  controller: AbortController | null
+  connectionId: string | null
+  retryTimer: ReturnType<typeof setTimeout> | null
+  retryDelayMs: number
+  stopped: boolean
+  baselineSettled: boolean
+  token: number
+}
+
+interface WorkspaceSourceState {
+  items: Map<string, Record<string, unknown>>
+  itemOrder: string[]
+  environments: Map<string, Record<string, unknown>>
+  archived: string[]
+  pinned: string[]
+}
+
+interface ComposedStreamState {
+  streamId: string
+  endpoint: ComposedEndpoint
+  args: Record<string, unknown>
+  stopped: boolean
+  hostsKnown: boolean
+  hosts: Map<string, ComposedHostState>
+  refreshTimer: ReturnType<typeof setInterval> | null
+  refreshController: AbortController | null
+  refreshPending: boolean
+  refreshGeneration: number
+  baselineTimer: ReturnType<typeof setTimeout> | null
+  baselineFlushed: boolean
+  baselineFlushRequested: boolean
+  localBaselineSettled: boolean
+  pending: unknown[]
+  localControlBaseline: Record<string, unknown> | null
+  localControlExtra: Record<string, unknown>
+  hostControlBaselines: Map<string, Record<string, unknown>>
+  localStatusItems: unknown[] | null
+  hostStatusItems: Map<string, unknown[]>
+  localWorkspace: WorkspaceSourceState | null
+  hostWorkspace: Map<string, WorkspaceSourceState>
+  workspaceSourceOrder: string[]
+  localSearchDone: SearchDoneInfo | null
+  localSearchEnded: boolean
+  remoteSearchDone: Map<string, SearchDoneInfo>
+  searchDoneEmitted: boolean
+  localAutoResume: Record<string, unknown> | null
+  hostAutoResume: Map<string, Record<string, unknown>>
+}
+
 const MAX_REMOTE_EVENT_PENDING = 1000
+const MAX_COMPOSED_PENDING = 1000
 
 function isRecord(value: unknown): value is Record<string, any> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isSubagentCatalogRecord(value: unknown): boolean {
-  return isRecord(value) && value.type === 'event' && isRecord(value.event) && value.event.type === 'subagent/catalog'
-}
-
-function stripSubagentData(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    const out: unknown[] = []
-    for (const item of value) {
-      if (isSubagentCatalogRecord(item)) continue
-      out.push(stripSubagentData(item))
-    }
-    return out
-  }
-  if (!isRecord(value)) return value
-  const out: Record<string, unknown> = {}
-  for (const [key, raw] of Object.entries(value)) {
-    if (key === 'subagentCatalog') continue
-    out[key] = stripSubagentData(raw)
-  }
-  return out
 }
 
 function combineSignalWithTimeout(signal: AbortSignal | null | undefined, timeoutMs: number): AbortSignal | undefined {
@@ -125,6 +190,14 @@ function randomConnectionId(): string {
     ? globals.crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   return `mhh-events-${uuid}`
+}
+
+function randomStreamConnectionId(): string {
+  const globals = globalThis as { crypto?: { randomUUID?: () => string } }
+  const uuid = typeof globals.crypto?.randomUUID === 'function'
+    ? globals.crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `mhh-stream-${uuid}`
 }
 
 function syntheticEventId(hostId: string, remoteEventId: string): string {
@@ -175,6 +248,35 @@ function parseClientRequest(init: RequestInit | undefined): ClientRequestEnvelop
   return { rpcId: message.rpcId, method: message.method, payload: message.payload }
 }
 
+const CONTENT_KEYS: ReadonlySet<string> = new Set([
+  'content', 'text', 'arguments', 'data', 'meta', 'payload', 'records', 'chunks', 'output',
+  'excerpt', 'message', 'reason', 'title', 'name', 'label', 'path', 'description',
+  'toolResults', 'value', 'snippet', 'highlights', 'query', 'prompt', 'input', 'body',
+  'cwd', 'assistantStream',
+])
+
+function isIdKey(key: string): boolean {
+  return ID_KEY_SET.has(key) || /(?:Id|Ids)$/.test(key) || key === 'parentSession' || key === 'childId'
+}
+
+function isContentKey(key: string): boolean {
+  return CONTENT_KEYS.has(key)
+}
+
+function collectVirtualRefsFromIdValue(value: unknown, out: VirtualRef[]): void {
+  if (typeof value === 'string') {
+    const parsed = parseVirtualSessionId(value)
+    if (parsed !== null) out.push(parsed)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectVirtualRefsFromIdValue(item, out)
+    return
+  }
+  if (!isRecord(value)) return
+  for (const raw of Object.values(value)) collectVirtualRefsFromIdValue(raw, out)
+}
+
 function collectVirtualRefs(value: unknown, out: VirtualRef[]): void {
   if (Array.isArray(value)) {
     for (const item of value) collectVirtualRefs(item, out)
@@ -182,20 +284,24 @@ function collectVirtualRefs(value: unknown, out: VirtualRef[]): void {
   }
   if (!isRecord(value)) return
   for (const [key, raw] of Object.entries(value)) {
-    if (ID_KEY_SET.has(key)) {
-      if (typeof raw === 'string') {
-        const parsed = parseVirtualSessionId(raw)
-        if (parsed !== null) out.push(parsed)
-      } else if (Array.isArray(raw)) {
-        for (const item of raw) {
-          if (typeof item !== 'string') continue
-          const parsed = parseVirtualSessionId(item)
-          if (parsed !== null) out.push(parsed)
-        }
-      }
-    }
-    collectVirtualRefs(raw, out)
+    if (isIdKey(key)) collectVirtualRefsFromIdValue(raw, out)
+    else if (isContentKey(key)) continue
+    else collectVirtualRefs(raw, out)
   }
+}
+
+function rewriteVirtualToRawIdValue(value: unknown, hostId: string): any {
+  if (typeof value === 'string') {
+    const parsed = parseVirtualSessionId(value)
+    return parsed !== null && parsed.hostId === hostId ? parsed.sessionId : value
+  }
+  if (Array.isArray(value)) return value.map(item => rewriteVirtualToRawIdValue(item, hostId))
+  if (!isRecord(value)) return value
+  const out: Record<string, unknown> = {}
+  for (const [key, raw] of Object.entries(value)) {
+    out[key] = rewriteVirtualToRawIdValue(raw, hostId)
+  }
+  return out
 }
 
 function rewriteVirtualToRaw(value: unknown, hostId: string): any {
@@ -203,22 +309,9 @@ function rewriteVirtualToRaw(value: unknown, hostId: string): any {
   if (!isRecord(value)) return value
   const out: Record<string, unknown> = {}
   for (const [key, raw] of Object.entries(value)) {
-    if (ID_KEY_SET.has(key)) {
-      if (typeof raw === 'string') {
-        const parsed = parseVirtualSessionId(raw)
-        out[key] = parsed !== null && parsed.hostId === hostId ? parsed.sessionId : raw
-      } else if (Array.isArray(raw)) {
-        out[key] = raw.map((item) => {
-          if (typeof item !== 'string') return rewriteVirtualToRaw(item, hostId)
-          const parsed = parseVirtualSessionId(item)
-          return parsed !== null && parsed.hostId === hostId ? parsed.sessionId : item
-        })
-      } else {
-        out[key] = rewriteVirtualToRaw(raw, hostId)
-      }
-    } else {
-      out[key] = rewriteVirtualToRaw(raw, hostId)
-    }
+    if (isIdKey(key)) out[key] = rewriteVirtualToRawIdValue(raw, hostId)
+    else if (isContentKey(key)) out[key] = raw
+    else out[key] = rewriteVirtualToRaw(raw, hostId)
   }
   return out
 }
@@ -229,48 +322,115 @@ function toVirtualId(hostId: string, raw: string): string {
   return virtual === '' ? raw : virtual
 }
 
-function virtualizeResponse(value: unknown, hostId: string): unknown {
-  if (Array.isArray(value)) {
-    return value
-      .filter(item => !isSubagentCatalogRecord(item))
-      .map(item => virtualizeResponse(item, hostId))
-  }
+function virtualizeStructured(value: unknown, hostId: string): unknown {
+  if (Array.isArray(value)) return value.map(item => virtualizeStructured(item, hostId))
   if (!isRecord(value)) return value
   const out: Record<string, unknown> = {}
   for (const [key, raw] of Object.entries(value)) {
-    if (key === 'subagentCatalog') continue
-    if (ID_KEY_SET.has(key)) {
-      if (typeof raw === 'string') {
-        out[key] = toVirtualId(hostId, raw)
-      } else if (Array.isArray(raw)) {
-        out[key] = raw.map(item => (typeof item === 'string' ? toVirtualId(hostId, item) : virtualizeResponse(item, hostId)))
-      } else {
-        out[key] = virtualizeResponse(raw, hostId)
-      }
-    } else {
-      out[key] = virtualizeResponse(raw, hostId)
+    if (isContentKey(key)) {
+      out[key] = raw
+      continue
     }
+    if (key === 'subagentCatalog') {
+      if (Array.isArray(raw)) {
+        out[key] = raw.map(entry => (isRecord(entry) && typeof entry.id === 'string'
+          ? { ...entry, id: toVirtualId(hostId, entry.id) }
+          : virtualizeStructured(entry, hostId)))
+      } else {
+        out[key] = virtualizeStructured(raw, hostId)
+      }
+      continue
+    }
+    if (isIdKey(key)) {
+      if (typeof raw === 'string') out[key] = toVirtualId(hostId, raw)
+      else if (Array.isArray(raw)) {
+        out[key] = raw.map(item => (typeof item === 'string' ? toVirtualId(hostId, item) : virtualizeStructured(item, hostId)))
+      } else {
+        out[key] = virtualizeStructured(raw, hostId)
+      }
+      continue
+    }
+    out[key] = virtualizeStructured(raw, hostId)
   }
   return out
 }
 
-function virtualizeStreamValue(value: unknown, hostId: string): unknown {
+function virtualizeSessionWireHeader(value: unknown, hostId: string): unknown {
+  if (!isRecord(value)) return value
+  const out: Record<string, unknown> = { ...value }
+  for (const key of ['id', 'sessionId', 'parentSession', 'parentSessionId', 'childSessionId', 'childId']) {
+    if (typeof out[key] === 'string') out[key] = toVirtualId(hostId, out[key] as string)
+  }
+  return out
+}
+
+function virtualizeSessionEventEntry(value: unknown, hostId: string): unknown {
+  if (!isRecord(value) || value.type !== 'event' || !isRecord(value.event)) return value
+  const event = value.event
+  if (event.type !== 'subagent/catalog' || !isRecord(event.data) || typeof event.data.childId !== 'string') return value
+  return {
+    ...value,
+    event: {
+      ...event,
+      data: { ...event.data, childId: toVirtualId(hostId, event.data.childId) },
+    },
+  }
+}
+
+function virtualizeProjectionBaseline(value: unknown, hostId: string): unknown {
+  if (!isRecord(value)) return value
+  const out: Record<string, unknown> = { ...value }
+  if (isRecord(out.values)) out.values = virtualizeStructured(out.values, hostId)
+  return out
+}
+
+function virtualizeSessionFollowSnapshot(value: unknown, hostId: string): unknown {
+  if (!isRecord(value)) return value
+  const out: Record<string, unknown> = { ...value }
+  if (isRecord(out.header)) out.header = virtualizeSessionWireHeader(out.header, hostId)
+  if (Array.isArray(out.records)) out.records = out.records.map(record => virtualizeSessionEventEntry(record, hostId))
+  if (isRecord(out.projections)) out.projections = virtualizeProjectionBaseline(out.projections, hostId)
+  return out
+}
+
+function virtualizeSessionEventsPage(value: unknown, hostId: string): unknown {
+  if (!isRecord(value)) return value
+  const out: Record<string, unknown> = { ...value }
+  if (Array.isArray(out.records)) out.records = out.records.map(record => virtualizeSessionEventEntry(record, hostId))
+  return out
+}
+
+function virtualizeJobView(value: unknown, hostId: string): unknown {
+  if (!isRecord(value)) return value
+  const out: Record<string, unknown> = { ...value }
+  if (typeof out.id === 'string') out.id = toVirtualId(hostId, out.id)
+  if (typeof out.owner === 'string') out.owner = toVirtualId(hostId, out.owner)
+  return out
+}
+
+function virtualizeJobStreamValue(value: unknown, hostId: string): unknown {
+  if (!isRecord(value)) return value
+  const out: Record<string, unknown> = { ...value }
+  if (Array.isArray(out.jobs)) out.jobs = out.jobs.map(job => virtualizeJobView(job, hostId))
+  if (isRecord(out.job)) out.job = virtualizeJobView(out.job, hostId)
+  return out
+}
+
+function virtualizeStreamValue(value: unknown, hostId: string, endpoint = ''): unknown {
+  if (endpoint.startsWith('job/')) return virtualizeJobStreamValue(value, hostId)
+  if (endpoint.startsWith('officePreview/') || endpoint.startsWith('toolResults/') || endpoint === 'sessionAutoResume/watch') {
+    return virtualizeStructured(value, hostId)
+  }
   if (!isRecord(value) || typeof value.type !== 'string') return value
-  if (value.type === 'snapshot') {
-    if (!isRecord(value.header)) return stripSubagentData(value)
-    const header: Record<string, unknown> = { ...value.header }
-    if (typeof header.id === 'string') header.id = toVirtualId(hostId, header.id)
-    for (const key of ID_KEYS) {
-      if (typeof header[key] === 'string') header[key] = toVirtualId(hostId, header[key] as string)
-    }
-    return stripSubagentData({ ...value, header })
-  }
-  if (value.type === 'event') {
-    if (!isRecord(value.event)) return value
-    if (value.event.type === 'subagent/catalog') return undefined
-    return stripSubagentData({ ...value, event: virtualizeResponse(value.event, hostId) })
-  }
+  if (value.type === 'snapshot') return virtualizeSessionFollowSnapshot(value, hostId)
+  if (value.type === 'event') return virtualizeSessionEventEntry(value, hostId)
   return value
+}
+
+function virtualizeRpcValue(endpoint: string, value: unknown, hostId: string): unknown {
+  if (endpoint === 'session/events') return virtualizeSessionEventsPage(value, hostId)
+  if (endpoint.startsWith('job/')) return virtualizeJobStreamValue(value, hostId)
+  return virtualizeStructured(value, hostId)
 }
 
 function normalizeRpcError(raw: unknown, fallbackCode: string, fallbackMessage: string): { code: string; message: string; details: Record<string, unknown> } {
@@ -293,7 +453,7 @@ function virtualizeRpcError(
   error: { code: string; message: string; details: Record<string, unknown> },
   hostId: string,
 ): { code: string; message: string; details: Record<string, unknown> } {
-  return { ...error, details: virtualizeResponse(error.details, hostId) as Record<string, unknown> }
+  return { ...error, details: virtualizeStructured(error.details, hostId) as Record<string, unknown> }
 }
 
 function responseHeaders(source: Headers): Headers {
@@ -318,23 +478,14 @@ function collectRemoteSessionItems(hosts: unknown[]): unknown[] {
     const hostItems: Record<string, unknown>[] = []
     for (const raw of host.items) {
       if (!isRecord(raw) || typeof raw.sessionId !== 'string' || raw.sessionId === '') continue
-      if (raw.blank === true) continue
-      if (raw.origin === 'subagent' || raw.origin === 'side') continue
-      const sessionId = virtualSessionId(host.id, raw.sessionId)
-      if (sessionId === '') continue
-      const item = stripSubagentData({ ...raw, sessionId }) as Record<string, unknown>
-      if (typeof raw.parentSessionId === 'string' && raw.parentSessionId !== '') {
-        const parent = virtualSessionId(host.id, raw.parentSessionId)
-        if (parent !== '') item.parentSessionId = parent
-      }
-      hostItems.push(item)
+      hostItems.push(virtualizeStructured(raw, host.id) as Record<string, unknown>)
     }
     hostItems.sort((left, right) => {
       const l = typeof left.updatedAt === 'number' && Number.isFinite(left.updatedAt) ? left.updatedAt : 0
       const r = typeof right.updatedAt === 'number' && Number.isFinite(right.updatedAt) ? right.updatedAt : 0
       return r - l
     })
-    items.push(...hostItems.slice(0, MAX_SESSIONS_PER_HOST))
+    items.push(...hostItems)
   }
   items.sort((left, right) => {
     const l = isRecord(left) && typeof left.updatedAt === 'number' && Number.isFinite(left.updatedAt) ? left.updatedAt : 0
@@ -381,7 +532,123 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
   const eventsHostsTimeoutMs = typeof options.eventsHostsTimeoutMs === 'number' && Number.isFinite(options.eventsHostsTimeoutMs)
     ? Math.max(1, options.eventsHostsTimeoutMs)
     : 5000
+  const baselineTimeoutOption = options.baselineTimeoutMs ?? options.streamBaselineTimeoutMs
+  const baselineTimeoutMs = typeof baselineTimeoutOption === 'number' && Number.isFinite(baselineTimeoutOption)
+    ? Math.max(1, baselineTimeoutOption)
+    : 2000
   const eventMap = new Map<string, EventMapEntry>()
+  const workspacePathOwners = new Map<object, Map<string, Map<string, Set<string>>>>()
+  const localWorkspacePathOwners = new Map<object, Set<string>>()
+
+  const ownerHostEntries = (owner: object, hostId: string): Map<string, Set<string>> => {
+    let hosts = workspacePathOwners.get(owner)
+    if (hosts === undefined) {
+      hosts = new Map()
+      workspacePathOwners.set(owner, hosts)
+    }
+    let entries = hosts.get(hostId)
+    if (entries === undefined) {
+      entries = new Map()
+      hosts.set(hostId, entries)
+    }
+    return entries
+  }
+  const setOwnerHostWorkspacePath = (owner: object, hostId: string, key: string, paths: string[]): void => {
+    const entries = ownerHostEntries(owner, hostId)
+    const set = new Set<string>()
+    for (const path of paths) if (path !== '') set.add(path)
+    if (set.size === 0) entries.delete(key)
+    else entries.set(key, set)
+  }
+  const removeOwnerHostWorkspacePath = (owner: object, hostId: string, key: string): void => {
+    const hosts = workspacePathOwners.get(owner)
+    const entries = hosts?.get(hostId)
+    if (hosts === undefined || entries === undefined) return
+    entries.delete(key)
+    if (entries.size === 0) {
+      hosts.delete(hostId)
+      if (hosts.size === 0) workspacePathOwners.delete(owner)
+    }
+  }
+  const clearOwnerHostWorkspacePaths = (owner: object, hostId: string): void => {
+    const hosts = workspacePathOwners.get(owner)
+    if (hosts === undefined) return
+    hosts.delete(hostId)
+    if (hosts.size === 0) workspacePathOwners.delete(owner)
+  }
+  const releaseOwnerWorkspacePaths = (owner: object): void => {
+    workspacePathOwners.delete(owner)
+    localWorkspacePathOwners.delete(owner)
+  }
+  const hostForResourcePath = (path: string): string | null => {
+    for (const hosts of workspacePathOwners.values()) {
+      for (const [hostId, entries] of hosts) {
+        for (const paths of entries.values()) {
+          if (paths.has(path)) return hostId
+        }
+      }
+    }
+    return null
+  }
+  const isLocalWorkspaceResourcePath = (path: string): boolean => {
+    for (const paths of localWorkspacePathOwners.values()) {
+      if (paths.has(path)) return true
+    }
+    return false
+  }
+  const workspacePathKey = (workspaceId: unknown): string => `w:${typeof workspaceId === 'string' ? workspaceId : ''}`
+  const environmentPathKey = (environmentId: unknown): string => `e:${typeof environmentId === 'string' ? environmentId : ''}`
+  const workspaceResourcePaths = (workspace: unknown): string[] => {
+    if (!isRecord(workspace) || typeof workspace.path !== 'string' || workspace.path === '') return []
+    return [workspace.path]
+  }
+  const environmentResourcePaths = (environment: unknown): string[] => {
+    if (!isRecord(environment) || !Array.isArray(environment.resources)) return []
+    const paths: string[] = []
+    for (const resource of environment.resources) {
+      if (isRecord(resource) && typeof resource.path === 'string' && resource.path !== '') paths.push(resource.path)
+    }
+    return paths
+  }
+  const replaceOwnerHostWorkspacePaths = (owner: object, hostId: string, workspaces: unknown[], environments: unknown[]): void => {
+    clearOwnerHostWorkspacePaths(owner, hostId)
+    for (const workspace of workspaces) {
+      if (!isRecord(workspace)) continue
+      setOwnerHostWorkspacePath(owner, hostId, workspacePathKey(workspace.workspaceId), workspaceResourcePaths(workspace))
+    }
+    for (const environment of environments) {
+      if (!isRecord(environment)) continue
+      setOwnerHostWorkspacePath(owner, hostId, environmentPathKey(environment.environmentId), environmentResourcePaths(environment))
+    }
+  }
+  const upsertOwnerHostWorkspacePath = (owner: object, hostId: string, workspace: unknown): void => {
+    if (!isRecord(workspace)) return
+    setOwnerHostWorkspacePath(owner, hostId, workspacePathKey(workspace.workspaceId), workspaceResourcePaths(workspace))
+  }
+  const removeOwnerHostWorkspacePathById = (owner: object, hostId: string, workspaceId: unknown): void => {
+    removeOwnerHostWorkspacePath(owner, hostId, workspacePathKey(workspaceId))
+  }
+  const upsertOwnerHostEnvironmentPath = (owner: object, hostId: string, environment: unknown): void => {
+    if (!isRecord(environment)) return
+    setOwnerHostWorkspacePath(owner, hostId, environmentPathKey(environment.environmentId), environmentResourcePaths(environment))
+  }
+  const removeOwnerHostEnvironmentPath = (owner: object, hostId: string, environmentId: unknown): void => {
+    removeOwnerHostWorkspacePath(owner, hostId, environmentPathKey(environmentId))
+  }
+  const setLocalWorkspacePaths = (owner: object, workspaces: unknown[], environments: unknown[]): void => {
+    const paths = new Set<string>()
+    for (const workspace of workspaces) {
+      for (const path of workspaceResourcePaths(workspace)) paths.add(path)
+    }
+    for (const environment of environments) {
+      for (const path of environmentResourcePaths(environment)) paths.add(path)
+    }
+    if (paths.size === 0) localWorkspacePathOwners.delete(owner)
+    else localWorkspacePathOwners.set(owner, paths)
+  }
+  const setLocalWorkspacePathsFromSource = (owner: object, source: WorkspaceSourceState): void => {
+    setLocalWorkspacePaths(owner, [...source.items.values()], [...source.environments.values()])
+  }
 
   const handleSessionList = async (input: any, init: RequestInit | undefined, request: ClientRequestEnvelope): Promise<Response> => {
     const hubSignal = combineSignalWithTimeout(init?.signal, sessionsTimeoutMs)
@@ -490,7 +757,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       return jsonServerResponse(request.rpcId, failureResult('mhh/carrier', 'invalid hub response'))
     }
     if (data.ok === true) {
-      return jsonServerResponse(request.rpcId, { ok: true, value: virtualizeResponse(data.value, hostId) })
+      return jsonServerResponse(request.rpcId, { ok: true, value: virtualizeRpcValue(request.method, data.value, hostId) })
     }
     return jsonServerResponse(request.rpcId, {
       ok: false,
@@ -521,6 +788,184 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     return callHubRpc(request, entry.hostId, rewritten, init?.signal, entry.connectionId)
   }
 
+  const handleOfficePreviewAvailability = async (
+    input: any,
+    init: RequestInit | undefined,
+    request: ClientRequestEnvelope,
+  ): Promise<Response> => {
+    const readLocal = async (): Promise<boolean> => {
+      try {
+        const response = await originalFetch(input, init)
+        if (!response.ok) return false
+        const text = await response.text()
+        let envelope: unknown
+        try {
+          envelope = JSON.parse(text)
+        } catch {
+          return false
+        }
+        if (!isRecord(envelope) || envelope.type !== 'server-response' || envelope.rpcId !== request.rpcId) return false
+        const result = envelope.result
+        if (!isRecord(result) || result.ok !== true) return false
+        return isRecord(result.value) && result.value.local === true
+      } catch {
+        return false
+      }
+    }
+    const readRemotes = async (): Promise<boolean[]> => {
+      const hostIds: string[] = []
+      try {
+        const hostsSignal = combineSignalWithTimeout(init?.signal, eventsHostsTimeoutMs)
+        const hostsInit: RequestInit = {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          cache: 'no-store',
+        }
+        if (hostsSignal !== undefined) hostsInit.signal = hostsSignal
+        const response = await originalFetch(hubUrl('/hosts'), hostsInit)
+        if (response.ok) {
+          const data: unknown = await response.json()
+          if (isRecord(data) && Array.isArray(data.hosts)) {
+            const seen = new Set<string>()
+            for (const host of data.hosts) {
+              if (!isRecord(host) || typeof host.id !== 'string' || host.id === '') continue
+              if (seen.has(host.id)) continue
+              seen.add(host.id)
+              hostIds.push(host.id)
+            }
+          }
+        }
+      } catch {
+        // A failed host list falls back to the local answer.
+      }
+      return Promise.all(hostIds.map(async (hostId) => {
+        try {
+          const rpcSignal = combineSignalWithTimeout(init?.signal, sessionsTimeoutMs)
+          const rpcInit: RequestInit = {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ hostId, endpoint: 'officePreview/availability', args: {} }),
+          }
+          if (rpcSignal !== undefined) rpcInit.signal = rpcSignal
+          const response = await originalFetch(hubUrl('/transport/rpc'), rpcInit)
+          if (!response.ok) return false
+          const data: unknown = await response.json()
+          return isRecord(data) && data.ok === true && isRecord(data.value) && data.value.local === true
+        } catch {
+          return false
+        }
+      }))
+    }
+    const [local, remotes] = await Promise.all([readLocal(), readRemotes()])
+    return jsonServerResponse(request.rpcId, { ok: true, value: { local: local || remotes.some(Boolean) } })
+  }
+
+  const handleAutoResumeDecide = async (
+    input: any,
+    init: RequestInit | undefined,
+    request: ClientRequestEnvelope,
+    args: Record<string, unknown>,
+  ): Promise<Response> => {
+    const wrapped = isRecord(args.decision)
+    const decision = wrapped ? args.decision as Record<string, unknown> : args
+    const fields = ['resume', 'dismiss', 'acknowledge'] as const
+    const local: Record<string, unknown[]> = {}
+    const byHost = new Map<string, Record<string, unknown[]>>()
+    let hasLocal = false
+    let hasRemote = false
+    for (const field of fields) {
+      const raw = decision[field]
+      if (!Array.isArray(raw)) continue
+      const localItems: unknown[] = []
+      for (const item of raw) {
+        if (typeof item !== 'string') continue
+        const parsed = parseVirtualSessionId(item)
+        if (parsed === null) {
+          localItems.push(item)
+          hasLocal = true
+          continue
+        }
+        hasRemote = true
+        let group = byHost.get(parsed.hostId)
+        if (group === undefined) {
+          group = {}
+          byHost.set(parsed.hostId, group)
+        }
+        const list = Array.isArray(group[field]) ? group[field] as unknown[] : []
+        list.push(parsed.sessionId)
+        group[field] = list
+      }
+      if (localItems.length > 0) local[field] = localItems
+    }
+    if (!hasLocal && !hasRemote) return originalFetch(input, init)
+    const buildDecision = (source: Record<string, unknown[]>): Record<string, unknown> => {
+      const out: Record<string, unknown> = { ...decision }
+      out.resume = Array.isArray(source.resume) ? source.resume : []
+      out.dismiss = Array.isArray(source.dismiss) ? source.dismiss : []
+      if (Array.isArray(decision.acknowledge)) {
+        out.acknowledge = Array.isArray(source.acknowledge) ? source.acknowledge : []
+      }
+      return out
+    }
+    const buildArgs = (source: Record<string, unknown[]>): Record<string, unknown> => {
+      const built = buildDecision(source)
+      return wrapped ? { ...args, decision: built } : built
+    }
+    type DecideResult = { ok: true } | { ok: false; error: { code: string; message: string; details: Record<string, unknown> } }
+    const readResult = (data: unknown): DecideResult => {
+      if (!isRecord(data) || !isRecord(data.result)) {
+        return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', 'invalid response') }
+      }
+      const result = data.result
+      if (result.ok === true) return { ok: true }
+      return { ok: false, error: normalizeRpcError(result.error, 'remote-error', 'remote call failed') }
+    }
+    const tasks: Promise<DecideResult>[] = []
+    if (hasLocal) {
+      tasks.push((async (): Promise<DecideResult> => {
+        try {
+          const payloadRecord = isRecord(request.payload) ? request.payload : {}
+          const body = JSON.stringify({
+            type: 'client-request',
+            rpcId: request.rpcId,
+            method: request.method,
+            payload: { ...payloadRecord, args: buildArgs(local) },
+          })
+          const response = await originalFetch(input, { ...(init ?? {}), body })
+          if (!response.ok) {
+            return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', `HTTP ${response.status}`) }
+          }
+          let data: unknown
+          try {
+            data = await response.json()
+          } catch {
+            return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', 'invalid local response') }
+          }
+          return readResult(data)
+        } catch (error) {
+          if (init?.signal?.aborted === true) throw error
+          return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', error instanceof Error ? error.message : String(error)) }
+        }
+      })())
+    }
+    for (const [hostId, group] of byHost) {
+      tasks.push((async (): Promise<DecideResult> => {
+        const response = await callHubRpc(request, hostId, buildArgs(group), init?.signal)
+        let data: unknown
+        try {
+          data = await response.json()
+        } catch {
+          return { ok: false, error: normalizeRpcError(null, 'mhh/carrier', 'invalid hub response') }
+        }
+        return readResult(data)
+      })())
+    }
+    const results = await Promise.all(tasks)
+    const failure = results.find((result): result is Extract<DecideResult, { ok: false }> => !result.ok)
+    if (failure !== undefined) return jsonServerResponse(request.rpcId, { ok: false, error: failure.error })
+    return jsonServerResponse(request.rpcId, { ok: true })
+  }
+
   const fetch = async (input: any, init?: RequestInit): Promise<Response> => {
     let endpoint: string | null
     try {
@@ -533,8 +978,28 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     if (request === null) return originalFetch(input, init)
     if (request.method === 'session/list') return handleSessionList(input, init, request)
     if (endpoint === '$events/result' && request.method === '$events/result') return handleEventsResult(input, init, request)
+    if (request.method === 'officePreview/availability') return handleOfficePreviewAvailability(input, init, request)
     const args = isRecord(request.payload) && isRecord(request.payload.args) ? request.payload.args : null
     if (args === null) return originalFetch(input, init)
+    if (request.method === 'sessionAutoResume/decide') return handleAutoResumeDecide(input, init, request, args)
+    if (request.method === 'workspace/checkResources') {
+      const requestRecord = isRecord(args.request) ? args.request : args
+      const resources = Array.isArray(requestRecord.resources) ? requestRecord.resources : []
+      const paths: string[] = []
+      for (const resource of resources) {
+        if (!isRecord(resource) || typeof resource.path !== 'string' || resource.path === '') continue
+        paths.push(resource.path)
+      }
+      let targetHost: string | null = null
+      const localMatch = paths.some(path => isLocalWorkspaceResourcePath(path))
+      if (!localMatch) {
+        for (const path of paths) {
+          targetHost = hostForResourcePath(path)
+          if (targetHost !== null) break
+        }
+      }
+      if (targetHost !== null) return callHubRpc(request, targetHost, rewriteVirtualToRaw(args, targetHost), init?.signal)
+    }
     const refs: VirtualRef[] = []
     collectVirtualRefs(args, refs)
     if (refs.length === 0) return originalFetch(input, init)
@@ -544,6 +1009,33 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     }
     const hostId = [...hostIds][0] as string
     return callHubRpc(request, hostId, rewriteVirtualToRaw(args, hostId), init?.signal)
+  }
+
+  const uploadFetch = async (input: any, init?: RequestInit): Promise<Response> => {
+    let url: URL
+    try {
+      url = resolveUrl(input, currentBaseURI())
+    } catch {
+      return originalFetch(input, init)
+    }
+    if (!url.pathname.endsWith('/api/session/uploadFileBinary')) return originalFetch(input, init)
+    const sessionId = url.searchParams.get('sessionId')
+    if (sessionId === null || sessionId === '') return originalFetch(input, init)
+    const parsed = parseVirtualSessionId(sessionId)
+    if (parsed === null) return originalFetch(input, init)
+    const target = new URL(hubUrl('/transport/upload'))
+    target.searchParams.set('hostId', parsed.hostId)
+    target.searchParams.set('sessionId', parsed.sessionId)
+    const name = url.searchParams.get('name')
+    if (name !== null) target.searchParams.set('name', name)
+    const mediaType = url.searchParams.get('mediaType')
+    if (mediaType !== null) target.searchParams.set('mediaType', mediaType)
+    const forward: RequestInit & { duplex?: 'half' } = { ...(init ?? {}) }
+    forward.method = init?.method ?? 'POST'
+    if (forward.duplex === undefined && typeof ReadableStream !== 'undefined' && init?.body instanceof ReadableStream) {
+      forward.duplex = 'half'
+    }
+    return originalFetch(target.toString(), forward)
   }
 
   const createMuxSocket = (url: string): any => {
@@ -557,6 +1049,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     }
     const remoteStreams = new Map<string, RemoteStreamEntry>()
     const remoteStreamIds = new Set<string>()
+    const uplinkChains = new Map<string, Promise<void>>()
     let socketClosed = false
 
     const removeListener = (type: keyof typeof listeners, handler: (event: any) => void): void => {
@@ -596,6 +1089,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         }
       }
       remoteStreams.clear()
+      uplinkChains.clear()
     }
 
     const remoteEvents = new Map<string, RemoteEventConnection>()
@@ -733,14 +1227,12 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       if (event === 'api-session/added') {
         const summary = args[0]
         if (!isRecord(summary) || typeof summary.sessionId !== 'string' || summary.sessionId === '') return
-        if (summary.blank === true) return
-        if (summary.origin === 'subagent' || summary.origin === 'side') return
-        nextArgs = [virtualizeResponse(summary, entry.hostId), ...args.slice(1)]
+        nextArgs = [virtualizeStructured(summary, entry.hostId), ...args.slice(1)]
       } else {
         const first = args[0]
         nextArgs = typeof first === 'string' ? [toVirtualId(entry.hostId, first), ...args.slice(1)] : args
       }
-      emitEventValue({ type: 'emit', event, args: stripSubagentData(nextArgs) })
+      emitEventValue({ type: 'emit', event, args: nextArgs })
     }
     const processRemoteEventValue = (entry: RemoteEventConnection, value: unknown): void => {
       if (entry.closed || socketClosed) return
@@ -783,7 +1275,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           event: value.event,
           eventId,
           agentId,
-          request: virtualizeResponse(value.request, entry.hostId),
+          request: virtualizeStructured(value.request, entry.hostId),
         })
         return
       }
@@ -997,7 +1489,8 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
 
     const startRemoteStream = (streamId: string, hostId: string, endpoint: string, args: Record<string, unknown>): void => {
       const controller = new AbortController()
-      const entry: RemoteStreamEntry = { controller, cancelled: false, closed: false }
+      const connectionId = randomStreamConnectionId()
+      const entry: RemoteStreamEntry = { controller, cancelled: false, closed: false, hostId, connectionId, endpoint }
       remoteStreams.set(streamId, entry)
       remoteStreamIds.add(streamId)
       const finish = (): void => {
@@ -1017,7 +1510,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           response = await originalFetch(hubUrl('/transport/stream'), {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
-            body: JSON.stringify({ hostId, endpoint, args }),
+            body: JSON.stringify({ hostId, endpoint, args, connectionId }),
             signal: controller.signal,
           })
         } catch (error) {
@@ -1090,7 +1583,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           if (!isRecord(frame) || typeof frame.type !== 'string') return
           if (frame.type === 'item') {
             if (!('value' in frame)) return
-            const value = virtualizeStreamValue(frame.value, hostId)
+            const value = virtualizeStreamValue(frame.value, hostId, endpoint)
             if (value === undefined) return
             sendFrame({ type: 'item', streamId, value })
           } else if (frame.type === 'error') {
@@ -1151,6 +1644,1023 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       })()
     }
 
+    const composedStreams = new Map<string, ComposedStreamState>()
+    const isComposedEndpoint = (endpoint: unknown): endpoint is ComposedEndpoint =>
+      endpoint === 'session/control'
+      || endpoint === 'sessionStatus/follow'
+      || endpoint === 'workspace/follow'
+      || endpoint === 'session/searchStream'
+      || endpoint === 'officePreview/events'
+      || endpoint === 'sessionAutoResume/watch'
+
+    const emptyWorkspaceSource = (): WorkspaceSourceState => ({
+      items: new Map(),
+      itemOrder: [],
+      environments: new Map(),
+      archived: [],
+      pinned: [],
+    })
+    const workspaceSourceFromBaseline = (value: unknown): WorkspaceSourceState => {
+      const source = emptyWorkspaceSource()
+      if (!isRecord(value)) return source
+      if (Array.isArray(value.items)) {
+        for (const item of value.items) {
+          if (!isRecord(item) || typeof item.workspaceId !== 'string') continue
+          source.items.set(item.workspaceId, item)
+          if (!source.itemOrder.includes(item.workspaceId)) source.itemOrder.push(item.workspaceId)
+        }
+      }
+      if (Array.isArray(value.environments)) {
+        for (const environment of value.environments) {
+          if (!isRecord(environment) || typeof environment.environmentId !== 'string') continue
+          source.environments.set(environment.environmentId, environment)
+        }
+      }
+      if (Array.isArray(value.archivedSessionIds)) {
+        source.archived = value.archivedSessionIds.filter((id): id is string => typeof id === 'string')
+      }
+      if (Array.isArray(value.pinnedSessionIds)) {
+        source.pinned = value.pinnedSessionIds.filter((id): id is string => typeof id === 'string')
+      }
+      return source
+    }
+    const copyWorkspaceSource = (target: WorkspaceSourceState, source: WorkspaceSourceState): void => {
+      target.items = source.items
+      target.itemOrder = source.itemOrder
+      target.environments = source.environments
+      target.archived = source.archived
+      target.pinned = source.pinned
+    }
+    const workspaceSourceFor = (stream: ComposedStreamState, key: string): WorkspaceSourceState | null => {
+      if (key === 'local') return stream.localWorkspace
+      return stream.hostWorkspace.get(key) ?? null
+    }
+    const ensureHostWorkspaceSource = (stream: ComposedStreamState, hostId: string): WorkspaceSourceState => {
+      let source = stream.hostWorkspace.get(hostId)
+      if (source === undefined) {
+        source = emptyWorkspaceSource()
+        stream.hostWorkspace.set(hostId, source)
+      }
+      if (!stream.workspaceSourceOrder.includes(hostId)) stream.workspaceSourceOrder.push(hostId)
+      return source
+    }
+    const mergedWorkspaceBaselineValue = (stream: ComposedStreamState): Record<string, unknown> => {
+      const items: unknown[] = []
+      const environments: unknown[] = []
+      const archived: string[] = []
+      const pinned: string[] = []
+      const seenItems = new Set<string>()
+      const seenEnvironments = new Set<string>()
+      for (const key of stream.workspaceSourceOrder) {
+        const source = workspaceSourceFor(stream, key)
+        if (source === null) continue
+        for (const id of source.itemOrder) {
+          const item = source.items.get(id)
+          if (item === undefined || seenItems.has(id)) continue
+          seenItems.add(id)
+          items.push(item)
+        }
+        for (const [id, environment] of source.environments) {
+          if (seenEnvironments.has(id)) continue
+          seenEnvironments.add(id)
+          environments.push(environment)
+        }
+        for (const id of source.archived) if (!archived.includes(id)) archived.push(id)
+        for (const id of source.pinned) if (!pinned.includes(id)) pinned.push(id)
+      }
+      return { items, environments, archivedSessionIds: archived, pinnedSessionIds: pinned }
+    }
+    const mergedWorkspaceOrder = (stream: ComposedStreamState): string[] => {
+      const order: string[] = []
+      for (const key of stream.workspaceSourceOrder) {
+        const source = workspaceSourceFor(stream, key)
+        if (source === null) continue
+        for (const id of source.itemOrder) if (!order.includes(id)) order.push(id)
+      }
+      return order
+    }
+    const mergedArchived = (stream: ComposedStreamState): string[] => {
+      const archived: string[] = []
+      for (const key of stream.workspaceSourceOrder) {
+        const source = workspaceSourceFor(stream, key)
+        if (source === null) continue
+        for (const id of source.archived) if (!archived.includes(id)) archived.push(id)
+      }
+      return archived
+    }
+    const mergedPinned = (stream: ComposedStreamState): string[] => {
+      const pinned: string[] = []
+      for (const key of stream.workspaceSourceOrder) {
+        const source = workspaceSourceFor(stream, key)
+        if (source === null) continue
+        for (const id of source.pinned) if (!pinned.includes(id)) pinned.push(id)
+      }
+      return pinned
+    }
+    const composedAutoResumeView = (stream: ComposedStreamState): Record<string, unknown> => {
+      const local = stream.localAutoResume
+      const remote = [...stream.hostAutoResume.values()]
+      const items: unknown[] = []
+      const earlierRuns: unknown[] = []
+      if (local !== null) {
+        if (Array.isArray(local.items)) items.push(...local.items)
+        if (Array.isArray(local.earlierRuns)) earlierRuns.push(...local.earlierRuns)
+      }
+      for (const view of remote) {
+        if (Array.isArray(view.items)) items.push(...view.items)
+        if (Array.isArray(view.earlierRuns)) earlierRuns.push(...view.earlierRuns)
+      }
+      const meta = local ?? remote[0] ?? {}
+      earlierRuns.sort((left, right) => {
+        const l = isRecord(left) && typeof left.startedAt === 'number' && Number.isFinite(left.startedAt)
+          ? left.startedAt
+          : Number.POSITIVE_INFINITY
+        const r = isRecord(right) && typeof right.startedAt === 'number' && Number.isFinite(right.startedAt)
+          ? right.startedAt
+          : Number.POSITIVE_INFINITY
+        return l - r
+      })
+      return { ...meta, items, earlierRuns }
+    }
+    const applyWorkspaceIncrement = (source: WorkspaceSourceState, frame: Record<string, any>): void => {
+      if (frame.type === 'replace') {
+        copyWorkspaceSource(source, workspaceSourceFromBaseline(frame.value))
+        return
+      }
+      if (frame.type === 'upsert' && isRecord(frame.workspace) && typeof frame.workspace.workspaceId === 'string') {
+        const workspace = frame.workspace
+        const id = workspace.workspaceId
+        if (!source.items.has(id)) source.itemOrder.unshift(id)
+        source.items.set(id, workspace)
+        return
+      }
+      if (frame.type === 'remove' && typeof frame.workspaceId === 'string') {
+        source.items.delete(frame.workspaceId)
+        source.itemOrder = source.itemOrder.filter(id => id !== frame.workspaceId)
+        return
+      }
+      if (frame.type === 'order' && Array.isArray(frame.workspaceIds)) {
+        const order = frame.workspaceIds.filter((id: unknown): id is string => typeof id === 'string')
+        for (const id of source.items.keys()) if (!order.includes(id)) order.push(id)
+        source.itemOrder = order
+        return
+      }
+      if (frame.type === 'archived' && Array.isArray(frame.archivedSessionIds)) {
+        source.archived = frame.archivedSessionIds.filter((id: unknown): id is string => typeof id === 'string')
+        return
+      }
+      if (frame.type === 'pinned' && Array.isArray(frame.pinnedSessionIds)) {
+        source.pinned = frame.pinnedSessionIds.filter((id: unknown): id is string => typeof id === 'string')
+        return
+      }
+      if (frame.type === 'environment' && isRecord(frame.environment) && typeof frame.environment.environmentId === 'string') {
+        source.environments.set(frame.environment.environmentId, frame.environment)
+        return
+      }
+      if (frame.type === 'environmentRemoved' && typeof frame.environmentId === 'string') {
+        source.environments.delete(frame.environmentId)
+      }
+    }
+
+    const clearComposedBaselineTimer = (stream: ComposedStreamState): void => {
+      if (stream.baselineTimer === null) return
+      clearTimeout(stream.baselineTimer)
+      stream.baselineTimer = null
+    }
+    const emitComposedItem = (stream: ComposedStreamState, value: unknown): void => {
+      if (stream.stopped || socketClosed) return
+      emitMessage({ type: 'item', streamId: stream.streamId, value })
+    }
+    const emitComposedEnd = (stream: ComposedStreamState): void => {
+      if (stream.stopped || socketClosed) return
+      emitMessage({ type: 'end', streamId: stream.streamId })
+    }
+    const queueComposedValue = (stream: ComposedStreamState, value: unknown): void => {
+      if (stream.stopped) return
+      if (stream.baselineFlushed) emitComposedItem(stream, value)
+      else if (stream.pending.length < MAX_COMPOSED_PENDING) stream.pending.push(value)
+    }
+    const emitWorkspaceReplace = (stream: ComposedStreamState): void => {
+      emitComposedItem(stream, { type: 'replace', value: mergedWorkspaceBaselineValue(stream) })
+    }
+    const emitControlBaselineProjections = (stream: ComposedStreamState, projections: Record<string, unknown>): void => {
+      for (const [sessionId, rawBaseline] of Object.entries(projections)) {
+        if (!isRecord(rawBaseline)) continue
+        const values = isRecord(rawBaseline.values) ? rawBaseline.values : {}
+        const changes = Object.entries(values).map(([key, val]) => ({ key, val }))
+        emitComposedItem(stream, {
+          type: 'projection',
+          sessionId,
+          seq: typeof rawBaseline.asOfSeq === 'number' ? rawBaseline.asOfSeq : 0,
+          changes,
+        })
+      }
+    }
+    const composedBaselineFrame = (stream: ComposedStreamState): unknown | null => {
+      if (stream.endpoint === 'session/control') {
+        if (stream.localControlBaseline === null && stream.hostControlBaselines.size === 0) return null
+        const projections: Record<string, unknown> = {}
+        if (stream.localControlBaseline !== null && isRecord(stream.localControlBaseline.projections)) {
+          Object.assign(projections, stream.localControlBaseline.projections)
+        }
+        for (const baseline of stream.hostControlBaselines.values()) {
+          if (isRecord(baseline.projections)) Object.assign(projections, baseline.projections)
+        }
+        return { type: 'baseline', value: { ...stream.localControlExtra, projections } }
+      }
+      if (stream.endpoint === 'sessionStatus/follow') {
+        if (stream.localStatusItems === null && stream.hostStatusItems.size === 0) return null
+        const items: unknown[] = []
+        if (stream.localStatusItems !== null) items.push(...stream.localStatusItems)
+        for (const hostItems of stream.hostStatusItems.values()) items.push(...hostItems)
+        return { type: 'baseline', items }
+      }
+      if (stream.endpoint === 'officePreview/events' || stream.endpoint === 'session/searchStream' || stream.endpoint === 'sessionAutoResume/watch') return null
+      if (stream.localWorkspace === null && stream.hostWorkspace.size === 0) return null
+      return { type: 'baseline', value: mergedWorkspaceBaselineValue(stream) }
+    }
+    const flushComposedBaseline = (stream: ComposedStreamState): void => {
+      if (stream.stopped || stream.baselineFlushed) return
+      const frame = composedBaselineFrame(stream)
+      if (frame === null) return
+      stream.baselineFlushed = true
+      clearComposedBaselineTimer(stream)
+      emitComposedItem(stream, frame)
+      const pending = stream.pending
+      stream.pending = []
+      for (const value of pending) emitComposedItem(stream, value)
+    }
+    const maybeFlushComposedBaseline = (stream: ComposedStreamState): void => {
+      if (stream.stopped || stream.baselineFlushed) return
+      if (!stream.baselineFlushRequested) {
+        if (!stream.hostsKnown || !stream.localBaselineSettled) return
+        for (const host of stream.hosts.values()) {
+          if (!host.baselineSettled) return
+        }
+      }
+      flushComposedBaseline(stream)
+    }
+
+    const stopComposedHostConnection = (host: ComposedHostState): void => {
+      host.token += 1
+      if (host.retryTimer !== null) {
+        clearTimeout(host.retryTimer)
+        host.retryTimer = null
+      }
+      const controller = host.controller
+      host.controller = null
+      host.connectionId = null
+      if (controller === null) return
+      try {
+        controller.abort()
+      } catch {
+        // Already aborted.
+      }
+    }
+    const removeComposedHost = (stream: ComposedStreamState, hostId: string): void => {
+      const host = stream.hosts.get(hostId)
+      if (host !== undefined) {
+        host.stopped = true
+        stopComposedHostConnection(host)
+        stream.hosts.delete(hostId)
+      }
+      if (stream.endpoint === 'session/control') {
+        stream.hostControlBaselines.delete(hostId)
+        return
+      }
+      if (stream.endpoint === 'sessionStatus/follow') {
+        stream.hostStatusItems.delete(hostId)
+        return
+      }
+      if (stream.endpoint === 'session/searchStream') {
+        stream.remoteSearchDone.delete(hostId)
+        return
+      }
+      if (stream.endpoint === 'sessionAutoResume/watch') {
+        stream.hostAutoResume.delete(hostId)
+        if (stream.baselineFlushed) emitComposedItem(stream, composedAutoResumeView(stream))
+        return
+      }
+      if (stream.endpoint === 'officePreview/events') return
+      const source = stream.hostWorkspace.get(hostId)
+      stream.hostWorkspace.delete(hostId)
+      stream.workspaceSourceOrder = stream.workspaceSourceOrder.filter(key => key !== hostId)
+      clearOwnerHostWorkspacePaths(stream, hostId)
+      if (source === undefined || !stream.baselineFlushed) return
+      emitWorkspaceReplace(stream)
+    }
+
+    const convertControlBaseline = (value: unknown, hostId: string): Record<string, unknown> | null => {
+      if (!isRecord(value) || value.type !== 'baseline' || !isRecord(value.value)) return null
+      const rawProjections = isRecord(value.value.projections) ? value.value.projections : {}
+      const projections: Record<string, unknown> = {}
+      for (const [sessionId, baseline] of Object.entries(rawProjections)) {
+        projections[toVirtualId(hostId, sessionId)] = virtualizeProjectionBaseline(baseline, hostId)
+      }
+      return { ...value.value, projections }
+    }
+    const convertControlProjection = (value: unknown, hostId: string): Record<string, unknown> | null => {
+      if (!isRecord(value) || value.type !== 'projection') return null
+      const sessionId = typeof value.sessionId === 'string' ? toVirtualId(hostId, value.sessionId) : value.sessionId
+      const changes = Array.isArray(value.changes)
+        ? value.changes.map((change) => {
+          if (!isRecord(change)) return change
+          if (change.key === 'subagentCatalog' && Array.isArray(change.val)) {
+            return {
+              ...change,
+              val: change.val.map((entry: unknown) => {
+                if (!isRecord(entry) || typeof entry.id !== 'string') return entry
+                return { ...entry, id: toVirtualId(hostId, entry.id) }
+              }),
+            }
+          }
+          return change
+        })
+        : value.changes
+      return { ...value, sessionId, changes }
+    }
+    const convertStatusBaseline = (value: unknown, hostId: string): unknown[] | null => {
+      if (!isRecord(value) || value.type !== 'baseline' || !Array.isArray(value.items)) return null
+      return value.items.map(item => virtualizeStructured(item, hostId))
+    }
+    const convertStatusChanged = (value: unknown, hostId: string): Record<string, unknown> | null => {
+      if (!isRecord(value) || value.type !== 'changed') return null
+      return { ...value, state: virtualizeStructured(value.state, hostId) }
+    }
+    const convertWorkspaceBaseline = (value: unknown, hostId: string): Record<string, unknown> | null => {
+      if (!isRecord(value) || value.type !== 'baseline' || !isRecord(value.value)) return null
+      return virtualizeStructured(value.value, hostId) as Record<string, unknown>
+    }
+    const remoteWorkspaceIncrementFrame = (
+      stream: ComposedStreamState,
+      hostId: string,
+      converted: Record<string, any>,
+    ): unknown => {
+      const source = ensureHostWorkspaceSource(stream, hostId)
+      applyWorkspaceIncrement(source, converted)
+      if (converted.type === 'replace') {
+        const value = isRecord(converted.value) ? converted.value : {}
+        replaceOwnerHostWorkspacePaths(
+          stream,
+          hostId,
+          Array.isArray(value.items) ? value.items : [],
+          Array.isArray(value.environments) ? value.environments : [],
+        )
+        return { type: 'replace', value: mergedWorkspaceBaselineValue(stream) }
+      }
+      if (converted.type === 'upsert') {
+        upsertOwnerHostWorkspacePath(stream, hostId, converted.workspace)
+        return { type: 'upsert', workspace: converted.workspace }
+      }
+      if (converted.type === 'remove') {
+        removeOwnerHostWorkspacePathById(stream, hostId, converted.workspaceId)
+        return { type: 'remove', workspaceId: converted.workspaceId }
+      }
+      if (converted.type === 'order') {
+        return { type: 'order', workspaceIds: mergedWorkspaceOrder(stream) }
+      }
+      if (converted.type === 'archived') {
+        return { type: 'archived', archivedSessionIds: mergedArchived(stream) }
+      }
+      if (converted.type === 'pinned') {
+        return { type: 'pinned', pinnedSessionIds: mergedPinned(stream) }
+      }
+      if (converted.type === 'environment') {
+        upsertOwnerHostEnvironmentPath(stream, hostId, converted.environment)
+        return { type: 'environment', environment: converted.environment }
+      }
+      if (converted.type === 'environmentRemoved') {
+        removeOwnerHostEnvironmentPath(stream, hostId, converted.environmentId)
+        return { type: 'environmentRemoved', environmentId: converted.environmentId }
+      }
+      return converted
+    }
+
+    const buildSearchArgs = (args: Record<string, unknown>, hostId: string): Record<string, unknown> => {
+      const request = isRecord(args.request) ? args.request : null
+      if (request === null || !Array.isArray(request.seen)) return args
+      const seen: string[] = []
+      for (const id of request.seen) {
+        if (typeof id !== 'string') continue
+        const parsed = parseVirtualSessionId(id)
+        if (parsed === null || parsed.hostId !== hostId) continue
+        seen.push(parsed.sessionId)
+      }
+      return { ...args, request: { ...request, seen } }
+    }
+    const searchDoneInfo = (value: unknown): SearchDoneInfo => {
+      if (!isRecord(value)) return { hasMore: false, available: false, complete: false }
+      const info: SearchDoneInfo = {
+        hasMore: value.hasMore === true,
+        available: value.available === true,
+        complete: value.complete !== false,
+      }
+      if (value.progress !== undefined) info.progress = value.progress
+      return info
+    }
+    const maybeFinishSearch = (stream: ComposedStreamState): void => {
+      if (stream.stopped || stream.searchDoneEmitted || !stream.hostsKnown) return
+      if (stream.localSearchDone === null && !stream.localSearchEnded) return
+      for (const hostId of stream.hosts.keys()) {
+        if (!stream.remoteSearchDone.has(hostId)) return
+      }
+      const sources: Array<{ info: SearchDoneInfo; local: boolean }> = []
+      if (stream.localSearchDone !== null) sources.push({ info: stream.localSearchDone, local: true })
+      else if (stream.localSearchEnded) sources.push({ info: { hasMore: false, available: true, complete: true }, local: true })
+      for (const done of stream.remoteSearchDone.values()) sources.push({ info: done, local: false })
+      const hasMore = sources.some(source => source.info.hasMore)
+      const available = sources.some(source => source.info.available)
+      const complete = sources.every(source => !source.info.available || source.info.complete)
+      const localProgress = sources.find(source => source.local && source.info.available && source.info.progress !== undefined)
+      const anyProgress = sources.find(source => source.info.available && source.info.progress !== undefined)
+      const progress = localProgress?.info.progress ?? anyProgress?.info.progress
+      stream.searchDoneEmitted = true
+      const done: Record<string, unknown> = { type: 'done', hasMore, available, complete }
+      if (progress !== undefined) done.progress = progress
+      emitComposedItem(stream, done)
+      emitComposedEnd(stream)
+      for (const host of stream.hosts.values()) stopComposedHostConnection(host)
+      if (stream.localSearchEnded) composedStreams.delete(stream.streamId)
+    }
+
+    const processRemoteComposedValue = (stream: ComposedStreamState, host: ComposedHostState, value: unknown): void => {
+      if (stream.stopped || socketClosed || host.stopped) return
+      if (stream.endpoint === 'session/searchStream' && stream.searchDoneEmitted) return
+      const hostId = host.hostId
+      if (stream.endpoint === 'session/control') {
+        if (!isRecord(value)) return
+        if (value.type === 'baseline') {
+          const converted = convertControlBaseline(value, hostId)
+          if (converted === null) return
+          stream.hostControlBaselines.set(hostId, converted)
+          host.baselineSettled = true
+          host.retryDelayMs = eventsRetryMs
+          if (!stream.baselineFlushed) maybeFlushComposedBaseline(stream)
+          else if (isRecord(converted.projections)) emitControlBaselineProjections(stream, converted.projections)
+          return
+        }
+        if (value.type === 'projection') {
+          const converted = convertControlProjection(value, hostId)
+          if (converted !== null) queueComposedValue(stream, converted)
+        }
+        return
+      }
+      if (stream.endpoint === 'sessionStatus/follow') {
+        if (!isRecord(value)) return
+        if (value.type === 'baseline') {
+          const items = convertStatusBaseline(value, hostId)
+          if (items === null) return
+          stream.hostStatusItems.set(hostId, items)
+          host.baselineSettled = true
+          host.retryDelayMs = eventsRetryMs
+          if (!stream.baselineFlushed) maybeFlushComposedBaseline(stream)
+          else {
+            for (const item of items) emitComposedItem(stream, { type: 'changed', state: item })
+          }
+          return
+        }
+        if (value.type === 'changed') {
+          const converted = convertStatusChanged(value, hostId)
+          if (converted !== null) queueComposedValue(stream, converted)
+        }
+        return
+      }
+      if (stream.endpoint === 'workspace/follow') {
+        if (!isRecord(value)) return
+        if (value.type === 'baseline') {
+          const converted = convertWorkspaceBaseline(value, hostId)
+          if (converted === null) return
+          const source = workspaceSourceFromBaseline(converted)
+          stream.hostWorkspace.set(hostId, source)
+          if (!stream.workspaceSourceOrder.includes(hostId)) stream.workspaceSourceOrder.push(hostId)
+          replaceOwnerHostWorkspacePaths(
+            stream,
+            hostId,
+            Array.isArray(converted.items) ? converted.items : [],
+            Array.isArray(converted.environments) ? converted.environments : [],
+          )
+          host.baselineSettled = true
+          host.retryDelayMs = eventsRetryMs
+          if (!stream.baselineFlushed) maybeFlushComposedBaseline(stream)
+          else emitWorkspaceReplace(stream)
+          return
+        }
+        const converted = virtualizeStructured(value, hostId)
+        if (!isRecord(converted)) return
+        const frame = remoteWorkspaceIncrementFrame(stream, hostId, converted)
+        queueComposedValue(stream, frame)
+        return
+      }
+      if (stream.endpoint === 'officePreview/events') {
+        if (!isRecord(value)) return
+        emitComposedItem(stream, virtualizeStructured(value, hostId))
+        return
+      }
+      if (stream.endpoint === 'sessionAutoResume/watch') {
+        if (!isRecord(value)) return
+        stream.hostAutoResume.set(hostId, virtualizeStructured(value, hostId) as Record<string, unknown>)
+        host.baselineSettled = true
+        host.retryDelayMs = eventsRetryMs
+        if (!stream.baselineFlushed) maybeFlushComposedBaseline(stream)
+        else emitComposedItem(stream, composedAutoResumeView(stream))
+        return
+      }
+      if (!isRecord(value)) return
+      if (stream.remoteSearchDone.has(hostId)) return
+      if (value.type === 'matches') {
+        const items = Array.isArray(value.items)
+          ? value.items.map(item => virtualizeStructured(item, hostId))
+          : []
+        emitComposedItem(stream, { type: 'matches', items })
+        return
+      }
+      if (value.type === 'done') {
+        stream.remoteSearchDone.set(hostId, searchDoneInfo(value))
+        maybeFinishSearch(stream)
+      }
+    }
+
+    const processLocalComposedValue = (stream: ComposedStreamState, value: unknown): void => {
+      if (stream.stopped || socketClosed) return
+      if (stream.endpoint === 'session/searchStream' && (stream.searchDoneEmitted || stream.localSearchDone !== null)) return
+      if (stream.endpoint === 'session/control') {
+        if (!isRecord(value)) return
+        if (value.type === 'baseline') {
+          if (stream.baselineFlushed) {
+            const projections = isRecord(value.value) && isRecord(value.value.projections) ? value.value.projections : {}
+            emitControlBaselineProjections(stream, projections)
+            return
+          }
+          const baselineValue = isRecord(value.value) ? value.value : {}
+          const projections = isRecord(baselineValue.projections) ? baselineValue.projections : {}
+          const extra: Record<string, unknown> = {}
+          for (const [key, entry] of Object.entries(baselineValue)) {
+            if (key !== 'projections') extra[key] = entry
+          }
+          stream.localControlExtra = extra
+          stream.localControlBaseline = { projections }
+          stream.localBaselineSettled = true
+          maybeFlushComposedBaseline(stream)
+          return
+        }
+        queueComposedValue(stream, value)
+        return
+      }
+      if (stream.endpoint === 'sessionStatus/follow') {
+        if (!isRecord(value)) return
+        if (value.type === 'baseline') {
+          const items = Array.isArray(value.items) ? value.items : []
+          if (stream.baselineFlushed) {
+            for (const item of items) emitComposedItem(stream, { type: 'changed', state: item })
+            return
+          }
+          stream.localStatusItems = items
+          stream.localBaselineSettled = true
+          maybeFlushComposedBaseline(stream)
+          return
+        }
+        queueComposedValue(stream, value)
+        return
+      }
+      if (stream.endpoint === 'workspace/follow') {
+        if (!isRecord(value)) return
+        if (value.type === 'baseline') {
+          const source = workspaceSourceFromBaseline(isRecord(value.value) ? value.value : {})
+          stream.localWorkspace = source
+          setLocalWorkspacePathsFromSource(stream, source)
+          if (!stream.workspaceSourceOrder.includes('local')) stream.workspaceSourceOrder.unshift('local')
+          if (stream.baselineFlushed) {
+            emitWorkspaceReplace(stream)
+            return
+          }
+          stream.localBaselineSettled = true
+          maybeFlushComposedBaseline(stream)
+          return
+        }
+        if (stream.localWorkspace !== null) {
+          applyWorkspaceIncrement(stream.localWorkspace, value)
+          setLocalWorkspacePathsFromSource(stream, stream.localWorkspace)
+        }
+        queueComposedValue(stream, value)
+        return
+      }
+      if (stream.endpoint === 'officePreview/events') {
+        emitComposedItem(stream, value)
+        return
+      }
+      if (stream.endpoint === 'sessionAutoResume/watch') {
+        if (!isRecord(value)) return
+        stream.localAutoResume = value
+        if (!stream.baselineFlushed) {
+          stream.localBaselineSettled = true
+          maybeFlushComposedBaseline(stream)
+        } else {
+          emitComposedItem(stream, composedAutoResumeView(stream))
+        }
+        return
+      }
+      if (!isRecord(value)) return
+      if (value.type === 'matches') {
+        emitComposedItem(stream, value)
+        return
+      }
+      if (value.type === 'done') {
+        stream.localSearchDone = searchDoneInfo(value)
+        maybeFinishSearch(stream)
+      }
+    }
+
+    const stopComposedStream = (stream: ComposedStreamState): void => {
+      if (stream.stopped) return
+      stream.stopped = true
+      clearComposedBaselineTimer(stream)
+      if (stream.refreshTimer !== null) {
+        clearInterval(stream.refreshTimer)
+        stream.refreshTimer = null
+      }
+      stream.refreshGeneration += 1
+      const refreshController = stream.refreshController
+      stream.refreshController = null
+      if (refreshController !== null) {
+        try {
+          refreshController.abort()
+        } catch {
+          // Already aborted.
+        }
+      }
+      for (const host of stream.hosts.values()) {
+        host.stopped = true
+        stopComposedHostConnection(host)
+      }
+      stream.hosts.clear()
+      stream.pending = []
+      releaseOwnerWorkspacePaths(stream)
+      composedStreams.delete(stream.streamId)
+      uplinkChains.delete(stream.streamId)
+    }
+
+    const scheduleComposedHostReconnect = (stream: ComposedStreamState, host: ComposedHostState): void => {
+      if (host.stopped || stream.stopped || socketClosed) return
+      if (stream.endpoint === 'session/searchStream') return
+      if (host.retryTimer !== null) return
+      const delay = host.retryDelayMs
+      host.retryDelayMs = Math.min(eventsRetryMaxMs, host.retryDelayMs * 2)
+      host.retryTimer = setTimeout(() => {
+        host.retryTimer = null
+        if (host.stopped || stream.stopped || socketClosed) return
+        if (stream.hosts.get(host.hostId) !== host) return
+        connectComposedHost(stream, host)
+      }, delay)
+    }
+
+    const finishComposedHostConnection = (
+      stream: ComposedStreamState,
+      host: ComposedHostState,
+      reconnect: boolean,
+    ): void => {
+      if (host.stopped || stream.stopped || socketClosed) return
+      host.baselineSettled = true
+      if (stream.endpoint === 'session/searchStream') {
+        if (!stream.remoteSearchDone.has(host.hostId)) {
+          stream.remoteSearchDone.set(host.hostId, { hasMore: false, available: false, complete: true })
+        }
+        maybeFinishSearch(stream)
+        return
+      }
+      maybeFlushComposedBaseline(stream)
+      if (reconnect) scheduleComposedHostReconnect(stream, host)
+    }
+
+    const connectComposedHost = (stream: ComposedStreamState, host: ComposedHostState): void => {
+      if (host.stopped || stream.stopped || socketClosed) return
+      const previous = host.controller
+      if (previous !== null) {
+        try {
+          previous.abort()
+        } catch {
+          // Already aborted.
+        }
+      }
+      const token = ++host.token
+      const controller = new AbortController()
+      const connectionId = randomStreamConnectionId()
+      host.controller = controller
+      host.connectionId = connectionId
+      const hostId = host.hostId
+      const args = stream.endpoint === 'session/searchStream' ? buildSearchArgs(stream.args, hostId) : stream.args
+      const inactive = (): boolean => host.stopped || stream.stopped || socketClosed || host.token !== token || host.controller !== controller
+      void (async () => {
+        let response: Response
+        try {
+          response = await originalFetch(hubUrl('/transport/stream'), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
+            body: JSON.stringify({ hostId, endpoint: stream.endpoint, args, connectionId }),
+            signal: controller.signal,
+          })
+        } catch {
+          if (!inactive()) {
+            if (host.controller === controller) {
+              host.controller = null
+              if (host.connectionId === connectionId) host.connectionId = null
+            }
+            finishComposedHostConnection(stream, host, true)
+          }
+          return
+        }
+        if (inactive()) {
+          try {
+            await response.body?.cancel()
+          } catch {
+            // The body is already released.
+          }
+          return
+        }
+        if (!response.ok || response.body === null) {
+          try {
+            await response.body?.cancel()
+          } catch {
+            // The body is already released.
+          }
+          const stillActive = !(host.stopped || stream.stopped || socketClosed || host.token !== token)
+          if (host.controller === controller) {
+            host.controller = null
+            if (host.connectionId === connectionId) host.connectionId = null
+          }
+          if (stillActive) finishComposedHostConnection(stream, host, true)
+          return
+        }
+        host.retryDelayMs = eventsRetryMs
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let stop = false
+        let settled = false
+        const settle = (reconnect: boolean): void => {
+          if (settled) return
+          settled = true
+          const stillActive = !(host.stopped || stream.stopped || socketClosed || host.token !== token)
+          if (host.controller === controller) {
+            host.controller = null
+            if (host.connectionId === connectionId) host.connectionId = null
+          }
+          if (stillActive) finishComposedHostConnection(stream, host, reconnect)
+        }
+        const processLine = (line: string): void => {
+          const trimmed = line.trim()
+          if (trimmed === '') return
+          let frame: unknown
+          try {
+            frame = JSON.parse(trimmed)
+          } catch {
+            return
+          }
+          if (!isRecord(frame) || typeof frame.type !== 'string') return
+          if (frame.type === 'item') {
+            if (!('value' in frame)) return
+            processRemoteComposedValue(stream, host, frame.value)
+          } else if (frame.type === 'error') {
+            stop = true
+            settle(true)
+          } else if (frame.type === 'end') {
+            stop = true
+            settle(true)
+          }
+        }
+        try {
+          while (!stop) {
+            const chunk = await reader.read()
+            if (chunk.done) break
+            if (chunk.value !== undefined) buffer += decoder.decode(chunk.value, { stream: true })
+            let newline = buffer.indexOf('\n')
+            while (newline !== -1) {
+              const line = buffer.slice(0, newline)
+              buffer = buffer.slice(newline + 1)
+              processLine(line)
+              if (stop) break
+              newline = buffer.indexOf('\n')
+            }
+            if (inactive()) break
+          }
+          if (!stop && !inactive()) {
+            buffer += decoder.decode()
+            if (buffer.trim() !== '') processLine(buffer)
+          }
+        } catch {
+          // Aborts and carrier failures settle below.
+        } finally {
+          try {
+            await reader.cancel()
+          } catch {
+            // The reader is already released.
+          }
+        }
+        if (!settled && !inactive()) settle(true)
+      })()
+    }
+
+    const reconcileComposedHosts = (stream: ComposedStreamState, hostIds: string[]): void => {
+      if (stream.stopped || socketClosed) return
+      const desired = new Set(hostIds)
+      for (const hostId of [...stream.hosts.keys()]) {
+        if (desired.has(hostId)) continue
+        removeComposedHost(stream, hostId)
+      }
+      for (const hostId of hostIds) {
+        if (stream.hosts.has(hostId)) continue
+        const host: ComposedHostState = {
+          hostId,
+          controller: null,
+          connectionId: null,
+          retryTimer: null,
+          retryDelayMs: eventsRetryMs,
+          stopped: false,
+          baselineSettled: false,
+          token: 0,
+        }
+        stream.hosts.set(hostId, host)
+        if (stream.endpoint === 'workspace/follow' && !stream.workspaceSourceOrder.includes(hostId)) {
+          stream.workspaceSourceOrder.push(hostId)
+        }
+        connectComposedHost(stream, host)
+      }
+      stream.hostsKnown = true
+      maybeFlushComposedBaseline(stream)
+      maybeFinishSearch(stream)
+    }
+
+    const parseComposedHostIds = (data: unknown): string[] | null => {
+      if (!isRecord(data) || !Array.isArray(data.hosts)) return null
+      const ids: string[] = []
+      const seen = new Set<string>()
+      for (const host of data.hosts) {
+        if (!isRecord(host) || typeof host.id !== 'string' || host.id === '') continue
+        if (seen.has(host.id)) continue
+        seen.add(host.id)
+        ids.push(host.id)
+      }
+      return ids
+    }
+
+    const refreshComposedHosts = (stream: ComposedStreamState): void => {
+      if (stream.stopped || socketClosed || stream.refreshPending) return
+      stream.refreshPending = true
+      const generation = stream.refreshGeneration
+      const controller = new AbortController()
+      stream.refreshController = controller
+      const signal = combineSignalWithTimeout(controller.signal, eventsHostsTimeoutMs)
+      void (async () => {
+        let hostIds: string[] | null = null
+        try {
+          const init: RequestInit = {
+            method: 'GET',
+            headers: { accept: 'application/json' },
+            cache: 'no-store',
+          }
+          if (signal !== undefined) init.signal = signal
+          const response = await originalFetch(hubUrl('/hosts'), init)
+          if (response.ok) {
+            const data: unknown = await response.json()
+            hostIds = parseComposedHostIds(data)
+          }
+        } catch {
+          // The refresh timer retries; the baseline timeout bounds the wait.
+        } finally {
+          if (stream.refreshController === controller) stream.refreshController = null
+          if (generation === stream.refreshGeneration) stream.refreshPending = false
+        }
+        if (stream.stopped || socketClosed || generation !== stream.refreshGeneration) return
+        if (hostIds !== null) reconcileComposedHosts(stream, hostIds)
+        else if (stream.endpoint === 'session/searchStream') {
+          stream.hostsKnown = true
+          maybeFinishSearch(stream)
+        } else {
+          maybeFlushComposedBaseline(stream)
+        }
+      })()
+    }
+
+    const openComposedStream = (streamId: string, endpoint: ComposedEndpoint, args: Record<string, unknown>): void => {
+      const existing = composedStreams.get(streamId)
+      if (existing !== undefined) stopComposedStream(existing)
+      const baselineFree = endpoint === 'session/searchStream' || endpoint === 'officePreview/events' || endpoint === 'sessionAutoResume/watch'
+      const stream: ComposedStreamState = {
+        streamId,
+        endpoint,
+        args,
+        stopped: false,
+        hostsKnown: false,
+        hosts: new Map(),
+        refreshTimer: null,
+        refreshController: null,
+        refreshPending: false,
+        refreshGeneration: 0,
+        baselineTimer: null,
+        baselineFlushed: baselineFree,
+        baselineFlushRequested: false,
+        localBaselineSettled: false,
+        pending: [],
+        localControlBaseline: null,
+        localControlExtra: {},
+        hostControlBaselines: new Map(),
+        localStatusItems: null,
+        hostStatusItems: new Map(),
+        localWorkspace: null,
+        hostWorkspace: new Map(),
+        workspaceSourceOrder: [],
+        localSearchDone: null,
+        localSearchEnded: false,
+        remoteSearchDone: new Map(),
+        searchDoneEmitted: false,
+        localAutoResume: null,
+        hostAutoResume: new Map(),
+      }
+      composedStreams.set(streamId, stream)
+      if (endpoint === 'session/searchStream') {
+        refreshComposedHosts(stream)
+        return
+      }
+      if (endpoint !== 'officePreview/events' && endpoint !== 'sessionAutoResume/watch') {
+        stream.baselineTimer = setTimeout(() => {
+          stream.baselineTimer = null
+          if (stream.stopped || stream.baselineFlushed) return
+          stream.baselineFlushRequested = true
+          maybeFlushComposedBaseline(stream)
+          if (!stream.baselineFlushed) stream.pending = []
+        }, baselineTimeoutMs)
+      }
+      refreshComposedHosts(stream)
+      if (eventsRefreshMs > 0) {
+        stream.refreshTimer = setInterval(() => refreshComposedHosts(stream), eventsRefreshMs)
+      }
+    }
+
+    const handleComposedLocalFrame = (stream: ComposedStreamState, frame: Record<string, any>, rawData: unknown): void => {
+      if (stream.stopped) return
+      if (frame.type === 'item') {
+        processLocalComposedValue(stream, frame.value)
+        return
+      }
+      if (frame.type === 'error') {
+        if (stream.endpoint === 'session/searchStream') {
+          emitMessage(frame)
+          stopComposedStream(stream)
+          return
+        }
+        stopComposedStream(stream)
+        emitMessage(frame)
+        return
+      }
+      if (frame.type === 'end') {
+        if (stream.endpoint === 'session/searchStream') {
+          stream.localSearchEnded = true
+          if (stream.localSearchDone === null) {
+            stream.localSearchDone = { hasMore: false, available: true, complete: true }
+          }
+          maybeFinishSearch(stream)
+          if (stream.searchDoneEmitted && stream.localSearchEnded) composedStreams.delete(stream.streamId)
+          return
+        }
+        stopComposedStream(stream)
+        emitMessage(frame)
+        return
+      }
+      if (typeof rawData === 'string') dispatch('message', { data: rawData })
+    }
+
+    const abortComposedStreams = (): void => {
+      for (const stream of [...composedStreams.values()]) stopComposedStream(stream)
+    }
+
+    const queueRemoteUplink = (
+      streamId: string,
+      target: { hostId: string; connectionId: string; active: () => boolean },
+      message: Record<string, any>,
+    ): void => {
+      const path = message.type === 'end' ? '/transport/stream/end' : '/transport/stream/item'
+      const body = message.type === 'end'
+        ? { hostId: target.hostId, connectionId: target.connectionId }
+        : { hostId: target.hostId, connectionId: target.connectionId, value: message.value }
+      const previous = uplinkChains.get(streamId) ?? Promise.resolve()
+      const next = previous.catch(() => {}).then(async () => {
+        if (socketClosed || !target.active()) return
+        try {
+          const response = await originalFetch(hubUrl(path), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify(body),
+          })
+          try { await response.body?.cancel() } catch { /* nothing to read */ }
+        } catch {
+          // Uplink carrier failures do not tear down the stream.
+        }
+      })
+      uplinkChains.set(streamId, next)
+      void next.finally(() => {
+        if (uplinkChains.get(streamId) === next) uplinkChains.delete(streamId)
+      })
+    }
+
     const send = (data: any): void => {
       if (typeof data !== 'string') {
         real.send(data)
@@ -1175,9 +2685,18 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           return
         }
         if (typeof message.streamId === 'string') {
+          const composed = composedStreams.get(message.streamId)
+          if (composed !== undefined) {
+            stopComposedStream(composed)
+            real.send(data)
+            return
+          }
+        }
+        if (typeof message.streamId === 'string') {
           const entry = remoteStreams.get(message.streamId)
           if (entry !== undefined) {
             entry.cancelled = true
+            uplinkChains.delete(message.streamId)
             remoteStreams.delete(message.streamId)
             remoteStreamIds.delete(message.streamId)
             try {
@@ -1214,6 +2733,18 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
         remoteStreamIds.add(streamId)
         real.send(data)
         startRemoteEvents(streamId)
+        return
+      }
+      if (message.type === 'open' && isComposedEndpoint(message.endpoint)) {
+        const streamId = message.streamId
+        const payload = message.payload
+        const args = isRecord(payload) && isRecord(payload.args) ? payload.args : {}
+        if (typeof streamId !== 'string' || streamId === '') {
+          real.send(data)
+          return
+        }
+        openComposedStream(streamId, message.endpoint, args)
+        real.send(data)
         return
       }
       if (message.type === 'open') {
@@ -1260,13 +2791,60 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           real.send(data)
           return
         }
-        if (remoteStreams.has(message.streamId) || remoteStreamIds.has(message.streamId)) return
+        if (message.type === 'item' && !('value' in message)) return
+        const entry = remoteStreams.get(message.streamId)
+        if (entry !== undefined) {
+          queueRemoteUplink(message.streamId, {
+            hostId: entry.hostId,
+            connectionId: entry.connectionId,
+            active: () => {
+              const current = remoteStreams.get(message.streamId)
+              return current === entry && !entry.cancelled && !entry.closed && !socketClosed
+            },
+          }, message)
+          return
+        }
+        const composed = composedStreams.get(message.streamId)
+        if (composed !== undefined) {
+          if (composed.stopped) return
+          for (const host of composed.hosts.values()) {
+            const connectionId = host.connectionId
+            if (host.stopped || host.controller === null || connectionId === null) continue
+            queueRemoteUplink(message.streamId, {
+              hostId: host.hostId,
+              connectionId,
+              active: () => {
+                const current = composedStreams.get(message.streamId)
+                if (current !== composed || current.stopped || socketClosed) return false
+                const currentHost = current.hosts.get(host.hostId)
+                return currentHost === host && !host.stopped && host.controller !== null && host.connectionId === connectionId
+              },
+            }, message)
+          }
+          return
+        }
+        if (remoteStreamIds.has(message.streamId)) return
       }
       real.send(data)
     }
 
     const handleRealMessage = (event: any): void => {
       const data = event?.data
+      let handled = false
+      if (typeof data === 'string' && composedStreams.size > 0) {
+        try {
+          const frame = JSON.parse(data)
+          if (isRecord(frame) && typeof frame.streamId === 'string') {
+            const stream = composedStreams.get(frame.streamId)
+            if (stream !== undefined) {
+              handleComposedLocalFrame(stream, frame, data)
+              handled = true
+            }
+          }
+        } catch {
+          // Non-JSON frames are forwarded unchanged.
+        }
+      }
       let localReady = false
       if (typeof data === 'string' && eventsStreamId !== null) {
         try {
@@ -1279,7 +2857,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
           // Non-JSON frames are forwarded unchanged.
         }
       }
-      dispatch('message', { data })
+      if (!handled) dispatch('message', { data })
       if (localReady && !localEventsReady && eventsStreamId !== null) {
         localEventsReady = true
         flushEventFrames()
@@ -1293,6 +2871,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       real.addEventListener('close', (event: any) => {
         socketClosed = true
         abortRemoteStreams()
+        abortComposedStreams()
         abortRemoteEvents()
         clearEventState()
         dispatch('close', event ?? {})
@@ -1304,6 +2883,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       real.onclose = (event: any) => {
         socketClosed = true
         abortRemoteStreams()
+        abortComposedStreams()
         abortRemoteEvents()
         clearEventState()
         dispatch('close', event ?? {})
@@ -1318,6 +2898,7 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
       close(code?: number, reason?: string) {
         socketClosed = true
         abortRemoteStreams()
+        abortComposedStreams()
         abortRemoteEvents()
         clearEventState()
         try {
@@ -1348,15 +2929,22 @@ export function createTransportRouter(options: TransportRouterOptions = {}): Tra
     return createMuxSocket(url)
   }
 
-  return { fetch, createWebSocket }
+  return { fetch, createWebSocket, uploadFetch }
 }
 
 /** Install the router into `__DSH_TRANSPORT__` unless a transport already exists. */
 export function installTransport(options: TransportRouterOptions = {}): TransportRouter | null {
-  const globals = globalThis as { __DSH_TRANSPORT__?: unknown; __DSH_MULTI_HOST_TRANSPORT__?: unknown }
+  const globals = globalThis as {
+    __DSH_TRANSPORT__?: unknown
+    __DSH_MULTI_HOST_TRANSPORT__?: unknown
+    __DSH_FILE_UPLOAD__?: { fetch?: unknown }
+  }
   if (globals.__DSH_TRANSPORT__ !== undefined) return null
   const router = createTransportRouter(options)
   globals.__DSH_TRANSPORT__ = { fetch: router.fetch, createWebSocket: router.createWebSocket }
+  if (globals.__DSH_FILE_UPLOAD__ === undefined) {
+    globals.__DSH_FILE_UPLOAD__ = { fetch: router.uploadFetch }
+  }
   globals.__DSH_MULTI_HOST_TRANSPORT__ = true
   return router
 }

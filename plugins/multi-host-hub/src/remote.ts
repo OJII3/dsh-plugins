@@ -19,6 +19,8 @@ export interface ApiCookie {
 export interface StatusStream {
   on(event: 'item' | 'error' | 'end' | 'close', handler: (value?: unknown) => void): void
   cancel(): void
+  sendItem?(value: unknown): void
+  sendEnd?(): void
 }
 
 /** Structured failure returned by a remote unary RPC result. */
@@ -178,7 +180,7 @@ function deadline(parent: AbortSignal | undefined, ms: number): AbortSignal {
   return parent === undefined ? timeout : AbortSignal.any([parent, timeout])
 }
 
-function isAccessChallengeParts(status: number, header: (name: string) => string | undefined): boolean {
+export function isAccessChallengeParts(status: number, header: (name: string) => string | undefined): boolean {
   if (status === 403 && header('cf-mitigated') === 'challenge') return true
   if (status >= 300 && status < 400) {
     const location = header('location') ?? ''
@@ -488,6 +490,22 @@ export async function followStream(
       removeAbort()
       try { socket.sendText(JSON.stringify({ type: 'cancel', streamId })) } catch { /* socket already closing */ }
       socket.close()
+    },
+    sendItem(value) {
+      if (socket.closed) throw new HostError('not-connected', 'stream socket is closed')
+      try {
+        socket.sendText(JSON.stringify({ type: 'item', streamId, value }))
+      } catch (error) {
+        throw toHostError(error)
+      }
+    },
+    sendEnd() {
+      if (socket.closed) throw new HostError('not-connected', 'stream socket is closed')
+      try {
+        socket.sendText(JSON.stringify({ type: 'end', streamId }))
+      } catch (error) {
+        throw toHostError(error)
+      }
     },
   }
 }
