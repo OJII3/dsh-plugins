@@ -740,6 +740,307 @@ await test('Host save accepts a DSH sign-in URL as the token source', async () =
   }
 })
 
+await test('legacy stored sign-in URLs load as bare DSH tokens with derived host URLs', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokLegacy',
+    sessions: [
+      { sessionId: 'l1', updatedAt: 100, running: false, blank: false, cwd: '/legacy', projections: { values: { title: 'Legacy task' } } },
+    ],
+    readStates: [],
+  })
+  const dsh2 = await startFakeDsh({
+    token: 'tokDerived',
+    sessions: [
+      { sessionId: 'l2', updatedAt: 200, running: false, blank: false, cwd: '/derived', projections: { values: { title: 'Derived task' } } },
+    ],
+    readStates: [],
+  })
+  const dsh3 = await startFakeDsh({ token: 'abc:def', sessions: [] })
+  const records = new Map()
+  records.set('multi-host-hub/host-legacy', {
+    kind: 'grant',
+    payload: { name: 'Legacy URL', url: dsh.url, dshToken: `${dsh.url}/?token=tokLegacy` },
+  })
+  records.set('multi-host-hub/host-missing-url', {
+    kind: 'grant',
+    payload: { name: 'Missing URL', dshToken: `${dsh2.url}/?token=tokDerived` },
+  })
+  records.set('multi-host-hub/host-invalid-url', {
+    kind: 'grant',
+    payload: { name: 'Invalid URL', url: 'not a url', dshToken: `${dsh2.url}/connect?token=tokDerived` },
+  })
+  records.set('multi-host-hub/host-signin-url', {
+    kind: 'grant',
+    payload: { name: 'Sign-in URL field', url: `${dsh.url}/?token=tokLegacy`, dshToken: 'tokLegacy' },
+  })
+  records.set('multi-host-hub/host-mismatch', {
+    kind: 'grant',
+    payload: { name: 'Mismatched URL', url: 'https://stale.example', dshToken: `${dsh2.url}/?token=tokDerived` },
+  })
+  records.set('multi-host-hub/host-colon-token', {
+    kind: 'grant',
+    payload: { name: 'Colon token', url: dsh3.url, dshToken: 'abc:def' },
+  })
+  records.set('multi-host-hub/host-combined-token', {
+    kind: 'grant',
+    payload: { name: 'Combined token URL', token: `${dsh.url}/?token=tokLegacy` },
+  })
+  const credentials = createCredentials(records)
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const hosts = await getHosts(context.routes)
+    assert.equal(hosts.status, 200)
+    assert.equal(hosts.data.hosts.length, 7)
+    const byId = new Map(hosts.data.hosts.map(host => [host.id, host]))
+    assert.equal(byId.get('host-legacy').url, dsh.url)
+    assert.equal(byId.get('host-missing-url').url, dsh2.url, 'missing stored URL falls back to the sign-in URL')
+    assert.equal(byId.get('host-invalid-url').url, dsh2.url, 'invalid stored URL falls back to the sign-in URL')
+    assert.equal(byId.get('host-signin-url').url, dsh.url, 'a sign-in URL in the stored URL field yields its base URL')
+    assert.equal(byId.get('host-mismatch').url, dsh2.url, 'the sign-in URL base URL wins over a mismatched stored URL')
+    assert.equal(byId.get('host-colon-token').url, dsh3.url, 'a legacy bare token containing a colon still loads')
+    assert.equal(byId.get('host-combined-token').url, dsh.url, 'a sign-in URL in the legacy combined token field yields its base URL')
+    const hostsText = JSON.stringify(hosts.data)
+    for (const secret of ['tokLegacy', 'tokDerived', 'abc:def', '?token=']) assert.ok(!hostsText.includes(secret), `GET /hosts hides ${secret}`)
+
+    const aggregate = await waitFor(async () => {
+      const { data } = await getAggregate(context.routes)
+      if (data.hosts.length !== 7) return null
+      for (const id of ['host-legacy', 'host-missing-url', 'host-invalid-url', 'host-signin-url', 'host-mismatch', 'host-colon-token', 'host-combined-token']) {
+        if (data.hosts.find(host => host.id === id)?.status !== 'ok') return null
+      }
+      if (!data.sessions.some(session => session.hostId === 'host-legacy' && session.sessionId === 'l1')) return null
+      if (!data.sessions.some(session => session.hostId === 'host-missing-url' && session.sessionId === 'l2')) return null
+      return data
+    }, 'legacy sign-in URL hosts aggregate')
+    const aggregateText = JSON.stringify(aggregate)
+    for (const secret of ['tokLegacy', 'tokDerived', 'abc:def', '?token=']) assert.ok(!aggregateText.includes(secret), `aggregate hides ${secret}`)
+    assert.ok(aggregate.sessions.some(session => session.hostId === 'host-signin-url' && session.sessionId === 'l1'))
+
+    const resaved = await postHosts(context.routes, { action: 'save', id: 'host-legacy', name: 'Legacy URL', url: dsh.url })
+    assert.equal(resaved.status, 200)
+    const stored = credentials.records.get('multi-host-hub/host-legacy')
+    assert.equal(stored.payload.dshToken, 'tokLegacy', 're-saving without a token stores the bare token')
+    assert.equal(stored.payload.url, dsh.url)
+    assert.ok(!JSON.stringify(stored).includes('?token='), 're-saved record does not store the sign-in URL')
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    await dsh.close()
+    await dsh2.close()
+    await dsh3.close()
+  }
+})
+
+await test('re-saving a connected legacy record keeps its OAuth connection', async () => {
+  const dsh = await startFakeDsh({ token: 'tokKeep', sessions: [] })
+  const oauthRecord = {
+    clientId: 'client-keep',
+    tokenEndpoint: 'https://team.example/oauth/token',
+    resource: dsh.url,
+    redirectUri: 'https://hub.example/api/multi-host-hub/oauth/callback',
+    accessToken: 'oauth:access-keep',
+    refreshToken: 'oauth:refresh-keep',
+    expiresAt: Date.now() + 3600_000,
+  }
+  const records = new Map()
+  records.set('multi-host-hub/host-signin-url', {
+    kind: 'grant',
+    payload: { name: 'Sign-in URL field', url: `${dsh.url}/?token=tokKeep`, dshToken: 'tokKeep', oauth: { ...oauthRecord } },
+  })
+  records.set('multi-host-hub/host-invalid-url', {
+    kind: 'grant',
+    payload: { name: 'Invalid URL field', url: 'not a url', dshToken: `${dsh.url}/?token=tokKeep`, oauth: { ...oauthRecord } },
+  })
+  const credentials = createCredentials(records)
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const before = await getHosts(context.routes)
+    for (const id of ['host-signin-url', 'host-invalid-url']) {
+      const host = before.data.hosts.find(entry => entry.id === id)
+      assert.equal(host.url, dsh.url, `${id} resolves the base URL`)
+      assert.equal(host.oauth.connected, true, `${id} starts connected`)
+    }
+    for (const id of ['host-signin-url', 'host-invalid-url']) {
+      const resaved = await postHosts(context.routes, { action: 'save', id, name: `Renamed ${id}`, url: dsh.url })
+      assert.equal(resaved.status, 200)
+      assert.equal(resaved.data.ok, true)
+      const stored = credentials.records.get(`multi-host-hub/${id}`)
+      assert.equal(stored.payload.url, dsh.url)
+      assert.equal(stored.payload.dshToken, 'tokKeep', 'the bare DSH token is preserved')
+      assert.equal(stored.payload.oauth?.accessToken, 'oauth:access-keep', 'a benign re-save keeps the OAuth connection')
+      assert.ok(!JSON.stringify(stored).includes('?token='), 'the sign-in URL is not stored')
+    }
+    const after = await getHosts(context.routes)
+    for (const id of ['host-signin-url', 'host-invalid-url']) {
+      assert.equal(after.data.hosts.find(entry => entry.id === id).oauth.connected, true, `${id} stays connected`)
+    }
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('pending OAuth sign-in survives a plugin reload', async () => {
+  const oauth = await startFakeOAuth()
+  const host = await startFakeDsh({
+    token: 'tokReload',
+    oauth: { url: oauth.url, verify: token => oauth.isAccessTokenValid(token) },
+    sessions: [
+      { sessionId: 'r1', updatedAt: 400, running: false, blank: false, cwd: '/reload', projections: { values: { title: 'Reloaded task' } } },
+    ],
+    readStates: [],
+  })
+  const credentials = createCredentials(new Map())
+  const first = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(first.ctx)
+  let second
+  try {
+    const saved = await postHosts(first.routes, { action: 'save', name: 'Reload', url: host.url, dshToken: 'tokReload' })
+    assert.equal(saved.status, 200)
+    const hostId = saved.data.host.id
+    const started = await postHosts(first.routes, { action: 'oauth-start', id: hostId, origin: 'https://hub.example', locale: 'ja' })
+    assert.equal(started.status, 200)
+    const authorizeUrl = started.data.authorizeUrl
+    const state = new URL(authorizeUrl).searchParams.get('state')
+    assert.ok(typeof state === 'string' && state.length > 0)
+    const pending = credentials.records.get(`multi-host-hub/${hostId}`).payload.oauthPending
+    assert.equal(pending.state, state)
+    assert.equal(typeof pending.verifier, 'string')
+    const verifier = pending.verifier
+    assert.ok(!JSON.stringify(started.data).includes(verifier), 'oauth-start response hides the PKCE verifier')
+    const hostsBeforeReload = await getHosts(first.routes)
+    assert.ok(!JSON.stringify(hostsBeforeReload.data).includes(verifier), 'GET /hosts hides the PKCE verifier')
+
+    for (const dispose of first.disposers.reverse()) await dispose()
+    assert.equal(first.routes.size, 0, 'first plugin context is disposed')
+
+    second = createHostContext(credentials)
+    await index.apply(second.ctx)
+    const restoredHosts = await getHosts(second.routes)
+    assert.ok(!JSON.stringify(restoredHosts.data).includes(verifier), 'restored hosts hide the PKCE verifier')
+
+    const callback = await getCallback(second.routes, oauth.approve(authorizeUrl))
+    assert.equal(callback.status, 200)
+    assert.match(callback.contentType, /^text\/html/)
+    assert.ok(callback.body.includes('Cloudflare Access に接続しました'), 'callback page keeps the stored locale across reloads')
+    assert.ok(callback.body.includes('multi-host-hub:oauth'))
+
+    const record = credentials.records.get(`multi-host-hub/${hostId}`)
+    assert.ok(record.payload.oauth.accessToken.startsWith('oauth:access-'), 'access token is stored after reload')
+    assert.equal(typeof record.payload.oauth.refreshToken, 'string')
+    assert.ok(record.payload.oauth.refreshToken !== '')
+    assert.equal(record.payload.oauthPending, undefined, 'pending flow is cleared from the record')
+
+    const hostsAfter = await getHosts(second.routes)
+    assert.equal(hostsAfter.data.hosts.find(host => host.id === hostId).oauth.connected, true)
+    const aggregate = await waitFor(async () => {
+      const { data } = await getAggregate(second.routes)
+      const view = data.hosts.find(entry => entry.id === hostId)
+      if (view?.status !== 'ok') return null
+      if (!data.sessions.some(session => session.hostId === hostId && session.sessionId === 'r1')) return null
+      return data
+    }, 'aggregate after OAuth callback following reload')
+    assert.ok(!JSON.stringify(aggregate).includes('oauth:access-'), 'aggregate hides Access tokens')
+  } finally {
+    if (second !== undefined) {
+      for (const dispose of second.disposers.reverse()) await dispose()
+    }
+    if (first.routes.size > 0) {
+      for (const dispose of first.disposers.reverse()) await dispose()
+    }
+    await host.close()
+    await oauth.close()
+  }
+})
+
+await test('concurrent OAuth callbacks exchange the authorization code only once', async () => {
+  const oauth = await startFakeOAuth()
+  const host = await startFakeDsh({
+    token: 'tokOnce',
+    oauth: { url: oauth.url, verify: token => oauth.isAccessTokenValid(token) },
+    sessions: [],
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const saved = await postHosts(context.routes, { action: 'save', name: 'Once', url: host.url, dshToken: 'tokOnce' })
+    const hostId = saved.data.host.id
+    const started = await postHosts(context.routes, { action: 'oauth-start', id: hostId, origin: 'https://hub.example' })
+    assert.equal(started.status, 200)
+    const callbackUrl = oauth.approve(started.data.authorizeUrl)
+    const results = await Promise.all([
+      getCallback(context.routes, callbackUrl),
+      getCallback(context.routes, callbackUrl),
+    ])
+    const ok = results.filter(result => result.status === 200)
+    const failed = results.filter(result => result.status === 400)
+    assert.equal(ok.length, 1, 'one callback succeeds')
+    assert.equal(failed.length, 1, 'the duplicate callback is rejected')
+    assert.ok(failed[0].body.includes('Cloudflare Access sign-in failed'))
+    assert.ok(failed[0].body.includes('oauth-expired'), 'the duplicate callback reports an expired flow')
+    const codeRequests = oauth.state.tokenRequests.filter(entry => entry.grant_type === 'authorization_code')
+    assert.equal(codeRequests.length, 1, 'only one authorization_code exchange reaches the OAuth server')
+    const record = credentials.records.get(`multi-host-hub/${hostId}`)
+    assert.equal(record.payload.oauthPending, undefined, 'the pending flow is cleared')
+    assert.ok(record.payload.oauth.accessToken.startsWith('oauth:access-'), 'the tokens are stored')
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    await host.close()
+    await oauth.close()
+  }
+})
+
+await test('stale and malformed pending OAuth state is cleared when hosts load', async () => {
+  const dsh = await startFakeDsh({ token: 'tokExpired', sessions: [] })
+  const records = new Map()
+  records.set('multi-host-hub/host-expired', {
+    kind: 'grant',
+    payload: {
+      name: 'Expired',
+      url: dsh.url,
+      dshToken: 'tokExpired',
+      oauthPending: {
+        state: 'state-expired',
+        verifier: 'verifier-expired',
+        clientId: 'client-expired',
+        tokenEndpoint: 'https://team.example/oauth/token',
+        resource: dsh.url,
+        redirectUri: 'https://hub.example/api/multi-host-hub/oauth/callback',
+        locale: 'en',
+        createdAt: Date.now() - 20 * 60 * 1000,
+      },
+    },
+  })
+  records.set('multi-host-hub/host-malformed', {
+    kind: 'grant',
+    payload: {
+      name: 'Malformed',
+      url: dsh.url,
+      dshToken: 'tokExpired',
+      oauthPending: { state: 'state-malformed' },
+    },
+  })
+  const credentials = createCredentials(records)
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  try {
+    const hosts = await getHosts(context.routes)
+    assert.equal(hosts.data.hosts.length, 2)
+    assert.equal(credentials.records.get('multi-host-hub/host-expired').payload.oauthPending, undefined, 'expired pending state is cleared')
+    assert.equal(credentials.records.get('multi-host-hub/host-malformed').payload.oauthPending, undefined, 'malformed pending state is cleared')
+  } finally {
+    for (const dispose of context.disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
 await test('removing and re-adding a host restores the sidebar configuration only through persisted records', async () => {
   // A second apply uses the same credentials store; deleting a host record removes it from the next load.
   const credentials = createCredentials(new Map())
