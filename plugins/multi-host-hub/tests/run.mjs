@@ -5,6 +5,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node
 import http from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import vm from 'node:vm'
 import { startFakeDsh } from './fake-dsh.mjs'
 import { startFakeOAuth } from './fake-oauth.mjs'
 
@@ -129,6 +130,7 @@ function createHostContext(credentials) {
   const routes = new Map()
   const disposers = []
   const listeners = new Map()
+  const listenerOptions = []
   const warnings = []
   const ctx = {
     credentials,
@@ -147,15 +149,16 @@ function createHostContext(credentials) {
       if (typeof disposer === 'function') disposers.push(disposer)
       return () => {}
     },
-    on(event, handler) {
+    on(event, handler, options) {
       if (!listeners.has(event)) listeners.set(event, new Set())
       listeners.get(event).add(handler)
+      listenerOptions.push({ event, handler, options })
       const off = () => { listeners.get(event).delete(handler) }
       disposers.push(off)
       return off
     },
   }
-  return { ctx, routes, disposers, listeners, warnings }
+  return { ctx, routes, disposers, listeners, listenerOptions, warnings }
 }
 
 async function waitFor(check, label, timeout = 6000) {
@@ -218,6 +221,7 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
   assert.ok(packageJson.version.length > 0)
   assert.equal(packageJson.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(packageJson.dsh.client.platform, 'web')
+  assert.ok(packageJson.dsh.client.inject.includes('@deepseek-ai/dsh-api-session-controller'), 'client declares the sessions controller dependency')
   assert.equal(packageJson.icon, './icon.svg')
   const patch = readFileSync(join(pkgDir, 'cordis.patch.yml'), 'utf8')
   assert.match(patch, /^- insert:/m)
@@ -330,6 +334,19 @@ await test('remote helpers validate URLs and tokens', async () => {
   assert.deepEqual(remote.authorizationHeaders({ accessToken: 'oauth:abc' }), { authorization: 'Bearer oauth:abc' })
   assert.equal(remote.sessionDeepLink('https://host.example', 'a/b'), 'https://host.example/#session=a%2Fb')
   assert.equal(remote.muxUrl('https://host.example/base'), 'wss://host.example/base/api/remote.mux')
+  const malformedErrorFetch = async (url, init) => {
+    const request = JSON.parse(init.body)
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: request.rpcId,
+      result: { ok: false, error: 'broken' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  assert.deepEqual(
+    await remote.rpcCall('https://host.example', { dshToken: 'tok' }, 'cookie', 'session/cancel', {}, undefined, malformedErrorFetch),
+    { ok: false, error: { code: '', message: '', details: {} } },
+    'a non-object remote error does not throw',
+  )
 
   const pkce = oauth.generatePkce()
   assert.equal(createHash('sha256').update(pkce.verifier).digest('base64url'), pkce.challenge)
@@ -975,6 +992,3581 @@ await test('Host session routes proxy remote follow streams and session actions'
   }
 })
 
+await test('Host transport routes expose sessions, unary RPC, and structured streams', async () => {
+  const dshA = await startFakeDsh({
+    token: 'tokA',
+    sessions: [
+      { sessionId: 's1', updatedAt: 3000, running: false, blank: false, cwd: '/work/a', projections: { values: { title: 'Alpha' } } },
+      { sessionId: 's2', updatedAt: 2000, running: false, blank: true, cwd: '/work/a' },
+      { sessionId: 's3', updatedAt: 1000, running: false, blank: false, origin: 'subagent', parentSessionId: 's1' },
+      { sessionId: 's4', updatedAt: 900, running: false, blank: false, origin: 'side' },
+    ],
+  })
+  const dshB = await startFakeDsh({
+    token: 'tokB',
+    sessions: [
+      { sessionId: 'b1', updatedAt: 1500, running: false, blank: false, cwd: '/work/b' },
+    ],
+  })
+  const wrong = await startFakeDsh({ token: 'tokW', sessions: [] })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers, listenerOptions } = context
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    return { status: response.status, data }
+  }
+  const postStream = async (body, init = {}) => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    ...init,
+  })
+  const linesOf = async (response) => (await response.text()).trim().split('\n').filter(line => line !== '').map(line => JSON.parse(line))
+  try {
+    assert.ok(routes.has('/api/multi-host-hub/transport/sessions'), 'transport sessions route exists')
+    assert.ok(routes.has('/api/multi-host-hub/transport/rpc'), 'transport rpc route exists')
+    assert.ok(routes.has('/api/multi-host-hub/transport/stream'), 'transport stream route exists')
+    assert.ok(existsSync(join(pkgDir, 'lib', 'transport.js')), 'transport browser script is built')
+    assert.ok(!readFileSync(join(pkgDir, 'lib', 'transport.js'), 'utf8').includes('</script'), 'transport script has no closing script tag')
+
+    const injectRegistration = listenerOptions.find(entry => entry.event === 'webserver/index-inject')
+    assert.ok(injectRegistration, 'webserver index injection is registered')
+    assert.equal(injectRegistration.options?.prepend, true, 'transport injection prepends to the head table')
+    const injectTable = []
+    injectRegistration.handler(injectTable, { principal: { kind: 'owner' } })
+    assert.equal(injectTable.length, 1, 'owner receives the transport script')
+    assert.equal(injectTable[0].kind, 'script')
+    assert.equal(injectTable[0].placement, 'head')
+    assert.ok(injectTable[0].text.includes('__DSH_TRANSPORT__'), 'injected script installs the transport hook')
+    const guestTable = []
+    injectRegistration.handler(guestTable, { principal: { kind: 'guest' } })
+    assert.equal(guestTable.length, 0, 'non-owner peers receive no transport script')
+    const anonymousTable = []
+    injectRegistration.handler(anonymousTable, {})
+    assert.equal(anonymousTable.length, 0, 'anonymous peers receive no transport script')
+
+    const saveA = await postHosts(routes, { action: 'save', name: 'Host A', url: dshA.url, dshToken: 'tokA' })
+    const saveB = await postHosts(routes, { action: 'save', name: 'Host B', url: dshB.url, dshToken: 'tokB' })
+    const saveWrong = await postHosts(routes, { action: 'save', name: 'Wrong host', url: wrong.url, dshToken: 'wrong' })
+    const hostA = saveA.data.host.id
+    const hostB = saveB.data.host.id
+    const wrongHost = saveWrong.data.host.id
+
+    assert.equal((await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'POST' })).status, 405)
+    const sessionsResponse = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    assert.equal(sessionsResponse.status, 200)
+    assert.equal(sessionsResponse.headers.get('cache-control'), 'no-store')
+    const sessionsData = await sessionsResponse.json()
+    assert.equal(Array.isArray(sessionsData.hosts), true)
+    const hostAView = sessionsData.hosts.find(host => host.id === hostA)
+    const hostBView = sessionsData.hosts.find(host => host.id === hostB)
+    const wrongView = sessionsData.hosts.find(host => host.id === wrongHost)
+    assert.ok(hostAView && hostBView && wrongView, 'every registered host is reported')
+    assert.equal(hostAView.items.length, 4, 'blank, subagent, and side sessions are included at the hub')
+    assert.deepEqual(hostAView.items.map(item => item.sessionId), ['s1', 's2', 's3', 's4'])
+    assert.equal(hostAView.error, null)
+    assert.deepEqual(hostBView.items.map(item => item.sessionId), ['b1'])
+    assert.equal(wrongView.items.length, 0)
+    assert.equal(wrongView.error.code, 'auth-failed')
+
+    assert.equal((await request(routes, '/api/multi-host-hub/transport/rpc', { method: 'GET' })).status, 405)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', 'not json')).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', [])).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-missing', endpoint: 'session/prompt', args: {} })).status, 404)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint: 'workspace/list', args: {} })).status, 200, 'workspace/ unary endpoints are allowed')
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint: 'notallowed/run', args: {} })).status, 400, 'unlisted endpoints are not allowed')
+    for (const endpoint of [
+      'workspaceFiles/read',
+      'officePreview/open',
+      'agentPresets/list',
+      'goals/list',
+      'actionCards/list',
+      'worktreeUi/list',
+      'sessionReferenceResolver/resolve',
+      'fileUploads/upload',
+      'workspace/checkResources',
+      'workspace/rename',
+      'terminal/list',
+      'subagents/prompt',
+      'subagents/interruptByUser',
+      'subagents/selectModelByUser',
+      'job/kill',
+      'sessionAutoResume/decide',
+      'messageFeedback/list',
+      'messageFeedback/put',
+      'sessionFeedback/record',
+      'officePreview/command',
+    ]) {
+      const allowed = await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint, args: {} })
+      assert.equal(allowed.status, 200, `${endpoint} is allowed`)
+    }
+    await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId: hostA,
+      endpoint: 'workspaceFiles/read',
+      args: { workspaceFileScopeId: 's1', path: 'a.txt' },
+    })
+    const workspaceAction = [...dshA.state.sessionActions].reverse().find(entry => entry.endpoint === 'workspaceFiles/read')
+    assert.deepEqual(workspaceAction.args, { workspaceFileScopeId: 's1', path: 'a.txt' }, 'workspaceFileScopeId passes through the hub')
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint: 'session/../prompt', args: {} })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint: 'session/prompt', args: [] })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint: 'session/prompt', args: {}, pad: 'x'.repeat(1024 * 1024) })).status, 413)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: wrongHost, endpoint: 'session/cancel', args: { request: { sessionId: 's1' } } })).status, 401)
+
+    const promptArgs = { request: { requestId: 'req-1', sessionId: 's1', mode: 'queue', content: [{ type: 'text', text: 'hello' }] } }
+    const prompt = await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint: 'session/prompt', args: promptArgs })
+    assert.equal(prompt.status, 200)
+    assert.deepEqual(prompt.data, { ok: true, value: {} })
+    const promptAction = [...dshA.state.sessionActions].reverse().find(entry => entry.endpoint === 'session/prompt')
+    assert.deepEqual(promptAction.args, promptArgs, 'rpc args pass through without an extra envelope')
+    assert.equal(promptAction.rpcId !== undefined, true, 'remote request gets its own rpcId')
+
+    dshA.state.unaryErrors['session/cancel'] = { code: 'denied', message: 'no cancel', details: { reason: 'busy' } }
+    const remoteError = await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint: 'session/cancel', args: { request: { sessionId: 's1' } } })
+    assert.equal(remoteError.status, 200)
+    assert.deepEqual(remoteError.data, { ok: false, error: { code: 'denied', message: 'no cancel', details: { reason: 'busy' } } })
+    delete dshA.state.unaryErrors['session/cancel']
+
+    await getAggregate(routes)
+    dshA.state.sessions.push({ sessionId: 's5', updatedAt: 4000, running: false, blank: false, cwd: '/work/a' })
+    const mark = await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint: 'sessionStatus/mark', args: { sessionId: 's1', action: { type: 'read', throughTurn: 2147483647 } } })
+    assert.equal(mark.status, 200)
+    const refreshed = await getAggregate(routes)
+    assert.ok(refreshed.data.sessions.some(item => item.sessionId === 's5'), 'successful prompt/cancel/mark invalidates the aggregate cache')
+
+    assert.equal((await request(routes, '/api/multi-host-hub/transport/stream', { method: 'GET' })).status, 405)
+    assert.equal((await postStream({ hostId: hostA, endpoint: 'session/follow', args: [] })).status, 400)
+    assert.equal((await postStream({ hostId: hostA, endpoint: 'notallowed/follow', args: {} })).status, 400, 'unlisted streams are not allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'terminal/attach', args: {} })).status, 401, 'terminal streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'job/list', args: {} })).status, 401, 'job streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'toolResults/watch', args: {} })).status, 401, 'toolResults streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'sessionAutoResume/watch', args: {} })).status, 401, 'sessionAutoResume streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'subagents/prompt', args: {} })).status, 401, 'subagents streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'workspace/follow', args: {} })).status, 401, 'workspace/follow streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'workspaceFiles/read', args: {} })).status, 401, 'workspaceFiles streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'officePreview/open', args: {} })).status, 401, 'officePreview streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'worktreeUi/list', args: {} })).status, 401, 'worktreeUi streams are allowed')
+    const wrongStream = await postStream({ hostId: wrongHost, endpoint: 'session/follow', args: { request: {} } })
+    assert.equal(wrongStream.status, 401)
+    assert.equal((await wrongStream.json()).error.code, 'auth-failed')
+
+    dshA.state.unaryValues['workspace/checkResources'] = { unavailable: [{ path: '/work/missing' }] }
+    const checkResources = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId: hostA,
+      endpoint: 'workspace/checkResources',
+      args: { request: { resources: [{ path: '/work/a' }] } },
+    })
+    assert.equal(checkResources.status, 200)
+    assert.deepEqual(checkResources.data, { ok: true, value: { unavailable: [{ path: '/work/missing' }] } }, 'workspace/checkResources passes through the hub')
+    const checkAction = [...dshA.state.sessionActions].reverse().find(entry => entry.endpoint === 'workspace/checkResources')
+    assert.deepEqual(checkAction.args, { request: { resources: [{ path: '/work/a' }] } })
+
+    dshA.state.streamScripts['workspace/follow'] = [
+      {
+        value: {
+          type: 'baseline',
+          value: {
+            items: [{ workspaceId: 'w1', defaultEnvironmentId: 'e1', path: '/work/a', title: 'Alpha', sessionIds: ['s1'] }],
+            environments: [{ environmentId: 'e1', resources: [{ path: '/work/a' }] }],
+            archivedSessionIds: [],
+            pinnedSessionIds: [],
+          },
+        },
+      },
+      { value: { type: 'upsert', workspace: { workspaceId: 'w2', defaultEnvironmentId: 'e2', path: '/work/b', title: 'Beta', sessionIds: [] } } },
+      { end: true },
+    ]
+    const workspaceStreamResponse = await postStream({ hostId: hostA, endpoint: 'workspace/follow', args: {} })
+    assert.equal(workspaceStreamResponse.status, 200, 'workspace/follow stream is allowed')
+    const workspaceLines = await linesOf(workspaceStreamResponse)
+    assert.equal(workspaceLines[0].type, 'item')
+    assert.equal(workspaceLines[0].value.type, 'baseline')
+    assert.equal(workspaceLines[0].value.value.items[0].workspaceId, 'w1', 'hub stream keeps remote ids raw')
+    assert.equal(workspaceLines[1].value.type, 'upsert')
+    assert.equal(workspaceLines[1].value.workspace.workspaceId, 'w2')
+    assert.equal(workspaceLines[workspaceLines.length - 1].type, 'end')
+
+    dshA.state.streamScripts['session/control'] = [
+      { value: { type: 'baseline', value: { projections: { s1: { asOfSeq: 1, values: { title: 'Alpha' } } } } } },
+      { value: { type: 'projection', sessionId: 's1', seq: 2, changes: [{ key: 'title', val: 'Beta' }] } },
+      { end: true },
+    ]
+    const controlResponse = await postStream({ hostId: hostA, endpoint: 'session/control', args: {} })
+    const controlLines = await linesOf(controlResponse)
+    assert.equal(controlLines[0].value.type, 'baseline')
+    assert.equal(controlLines[0].value.value.projections.s1.values.title, 'Alpha')
+    assert.equal(controlLines[1].value.type, 'projection')
+    assert.equal(controlLines[1].value.changes[0].val, 'Beta')
+    assert.equal(controlLines[controlLines.length - 1].type, 'end')
+
+    dshA.state.streamScripts['session/searchStream'] = [
+      { value: { type: 'matches', items: [{ sessionId: 's1', title: 'Alpha', field: 'title', snippet: 'A', highlights: [] }] } },
+      { value: { type: 'done', hasMore: false, available: true, complete: true } },
+      { end: true },
+    ]
+    const searchResponse = await postStream({
+      hostId: hostA,
+      endpoint: 'session/searchStream',
+      args: { request: { query: 'Alpha', seen: [] } },
+    })
+    const searchLines = await linesOf(searchResponse)
+    assert.equal(searchLines[0].value.type, 'matches')
+    assert.equal(searchLines[0].value.items[0].sessionId, 's1')
+    assert.equal(searchLines[1].value.type, 'done')
+    assert.equal(searchLines[searchLines.length - 1].type, 'end')
+    const searchOpen = [...dshA.state.followOpens].reverse().find(entry => entry.endpoint === 'session/searchStream')
+    assert.deepEqual(searchOpen.args, { request: { query: 'Alpha', seen: [] } })
+
+    dshA.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: { id: 's1' }, cursor: 2, hasMore: false, projections: {}, records: [] },
+      events: [{ type: 'turn/end', seq: 3, time: 3, data: { turn: 1 } }],
+      end: true,
+    }
+    const streamResponse = await postStream({
+      hostId: hostA,
+      endpoint: 'session/follow',
+      args: { request: { address: { kind: 'session', sessionId: 's1' }, activate: true, assistantStream: true } },
+    })
+    assert.equal(streamResponse.status, 200)
+    assert.equal(streamResponse.headers.get('content-type'), 'application/x-ndjson; charset=utf-8')
+    assert.equal(streamResponse.headers.get('cache-control'), 'no-store')
+    const streamLines = await linesOf(streamResponse)
+    assert.equal(streamLines[0].type, 'item')
+    assert.equal(streamLines[0].value.type, 'snapshot')
+    assert.equal(streamLines[0].value.header.id, 's1', 'hub stream keeps remote ids raw for the browser router')
+    assert.ok(streamLines.some(line => line.type === 'item' && line.value.type === 'event' && line.value.event.type === 'turn/end'))
+    assert.equal(streamLines[streamLines.length - 1].type, 'end')
+    const followOpen = [...dshA.state.followOpens].reverse().find(entry => entry.endpoint === 'session/follow')
+    assert.deepEqual(followOpen.args, { request: { address: { kind: 'session', sessionId: 's1' }, activate: true, assistantStream: true } })
+
+    dshA.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      error: { code: 'boom', message: 'session failed', details: { reason: 'x' } },
+      end: true,
+    }
+    const errorStream = await postStream({ hostId: hostA, endpoint: 'session/follow', args: { request: {} } })
+    const errorLines = await linesOf(errorStream)
+    const errorLine = errorLines[errorLines.length - 1]
+    assert.equal(errorLine.type, 'error')
+    assert.deepEqual(errorLine.error, { code: 'boom', message: 'session failed', details: { reason: 'x' } })
+
+    dshA.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      end: false,
+    }
+    const socketsBefore = dshA.state.openSockets.size
+    const cancelController = new AbortController()
+    const abortResponse = await postStream({ hostId: hostA, endpoint: 'session/follow', args: { request: {} } }, { signal: cancelController.signal })
+    const abortReader = abortResponse.body.getReader()
+    const firstAbortChunk = await abortReader.read()
+    assert.ok(new TextDecoder().decode(firstAbortChunk.value).includes('"snapshot"'))
+    cancelController.abort()
+    await waitFor(() => dshA.state.openSockets.size === socketsBefore, 'transport stream socket closes after request abort')
+
+    const cancelResponse = await postStream({ hostId: hostA, endpoint: 'session/follow', args: { request: {} } })
+    const cancelReader = cancelResponse.body.getReader()
+    const firstCancelChunk = await cancelReader.read()
+    assert.ok(new TextDecoder().decode(firstCancelChunk.value).includes('"snapshot"'))
+    await cancelReader.cancel()
+    await waitFor(() => dshA.state.openSockets.size === socketsBefore, 'transport stream socket closes after stream cancel')
+
+    const backlogEvents = Array.from({ length: 1010 }, (_, index) => ({
+      type: 'turn/end',
+      seq: 100 + index,
+      time: 100 + index,
+      data: { turn: index },
+    }))
+    dshA.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      events: backlogEvents,
+      end: false,
+    }
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const backlogClosedBefore = dshA.state.followClosed
+    const backlogResponse = await postStream({ hostId: hostA, endpoint: 'session/follow', args: { request: {} } })
+    await waitFor(() => dshA.state.followClosed > backlogClosedBefore, 'transport backlog closes its remote stream')
+    const backlogLines = await linesOf(backlogResponse)
+    const backlogError = backlogLines[backlogLines.length - 1]
+    assert.equal(backlogError.type, 'error')
+    assert.equal(backlogError.error.code, 'too-large')
+    assert.equal(backlogError.error.message, 'stream backlog')
+    assert.deepEqual(backlogError.error.details, {})
+
+    dshA.state.sessions.push(...Array.from({ length: 600 }, (_, index) => ({
+      sessionId: `cap-${index}`,
+      updatedAt: 5000 + index,
+      running: false,
+      blank: false,
+      cwd: '/work/a',
+    })))
+    const capInvalidate = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId: hostA,
+      endpoint: 'sessionStatus/mark',
+      args: { sessionId: 's1', action: { type: 'read', throughTurn: 2147483647 } },
+    })
+    assert.equal(capInvalidate.status, 200)
+    const cappedResponse = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    const cappedData = await cappedResponse.json()
+    const cappedHostA = cappedData.hosts.find(host => host.id === hostA)
+    assert.equal(cappedHostA.items.length, 605, 'the hub returns every session without a cap')
+    assert.ok(cappedHostA.items.some(item => item.sessionId === 'cap-0'), 'oldest sessions are kept')
+    assert.ok(cappedHostA.items.some(item => item.sessionId === 'cap-599'), 'newest sessions are kept')
+    assert.ok(cappedHostA.items.some(item => item.blank === true), 'blank sessions are kept')
+    assert.ok(cappedHostA.items.some(item => item.origin === 'subagent'), 'subagent sessions are kept')
+    assert.ok(cappedHostA.items.some(item => item.origin === 'side'), 'side sessions are kept')
+
+    const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote.js')).href)
+    const connection = await remote.connectApi(dshA.url, { dshToken: 'tokA' }, undefined, fetch, 'answer')
+    assert.equal(dshA.state.connectInteractions.at(-1), 'answer', 'connectApi forwards the interactions choice')
+    const rpcOk = await remote.rpcCall(dshA.url, { dshToken: 'tokA' }, connection.cookie, 'session/list', { _request: {} }, undefined, fetch)
+    assert.equal(rpcOk.ok, true)
+    assert.ok(Array.isArray(rpcOk.value.items), 'rpcCall returns the remote value')
+    dshA.state.unaryErrors['session/cancel'] = { code: 'denied', message: 'no cancel', details: { reason: 'busy' } }
+    const rpcError = await remote.rpcCall(dshA.url, { dshToken: 'tokA' }, connection.cookie, 'session/cancel', { request: { sessionId: 's1' } }, undefined, fetch)
+    assert.deepEqual(rpcError, { ok: false, error: { code: 'denied', message: 'no cancel', details: { reason: 'busy' } } })
+    delete dshA.state.unaryErrors['session/cancel']
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dshA.close()
+    await dshB.close()
+    await wrong.close()
+  }
+})
+
+await test('Host transport routes uplink frames and streams file uploads', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokU',
+    oauth: { url: 'http://127.0.0.1:1', verify: token => token === 'access-token-u' },
+    sessions: [],
+  })
+  const records = new Map()
+  records.set('multi-host-hub/host-upload', {
+    kind: 'grant',
+    payload: {
+      name: 'Upload host',
+      url: dsh.url,
+      dshToken: 'tokU',
+      oauth: {
+        clientId: 'client-u',
+        tokenEndpoint: 'http://127.0.0.1:1/token',
+        resource: dsh.url,
+        redirectUri: 'http://local.test/api/multi-host-hub/oauth/callback',
+        accessToken: 'access-token-u',
+        refreshToken: '',
+        expiresAt: Date.now() + 3600000,
+      },
+    },
+  })
+  const credentials = createCredentials(records)
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers } = context
+  const hostId = 'host-upload'
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    return { status: response.status, data }
+  }
+  const postStream = async (body) => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  try {
+    assert.ok(routes.has('/api/multi-host-hub/transport/stream/item'), 'stream item route exists')
+    assert.ok(routes.has('/api/multi-host-hub/transport/stream/end'), 'stream end route exists')
+    assert.ok(routes.has('/api/multi-host-hub/transport/upload'), 'upload route exists')
+    assert.equal(routes.get('/api/multi-host-hub/transport/upload').requestBody, 'streaming', 'upload route accepts a streaming body')
+
+    dsh.state.streamScripts['terminal/attach'] = [
+      { value: { type: 'snapshot', sequence: 0, screen: '', info: { id: 't1' }, writable: true } },
+    ]
+    const streamResponse = await postStream({
+      hostId,
+      endpoint: 'terminal/attach',
+      args: { agentId: 's1', id: 't1' },
+      connectionId: 'conn-uplink',
+    })
+    assert.equal(streamResponse.status, 200)
+    const reader = streamResponse.body.getReader()
+    const firstChunk = await reader.read()
+    assert.ok(new TextDecoder().decode(firstChunk.value).includes('"snapshot"'), 'remote terminal frame reaches the stream')
+    const remoteOpen = [...dsh.state.followOpens].reverse().find(entry => entry.endpoint === 'terminal/attach')
+    assert.ok(remoteOpen, 'terminal attach stream reaches the remote host')
+    assert.deepEqual(remoteOpen.args, { agentId: 's1', id: 't1' })
+
+    const itemOne = await postJson('/api/multi-host-hub/transport/stream/item', {
+      hostId,
+      connectionId: 'conn-uplink',
+      value: { type: 'write', sequence: 1, data: 'hello' },
+    })
+    assert.equal(itemOne.status, 200)
+    assert.deepEqual(itemOne.data, { ok: true })
+    const itemTwo = await postJson('/api/multi-host-hub/transport/stream/item', {
+      hostId,
+      connectionId: 'conn-uplink',
+      value: { type: 'resize', sequence: 2, cols: 100, rows: 30 },
+    })
+    assert.equal(itemTwo.status, 200)
+    const end = await postJson('/api/multi-host-hub/transport/stream/end', { hostId, connectionId: 'conn-uplink' })
+    assert.equal(end.status, 200)
+    await waitFor(() => dsh.state.uplinkFrames.length >= 3, 'uplink frames reach the remote mux')
+    assert.deepEqual(dsh.state.uplinkFrames.map(frame => frame.type), ['item', 'item', 'end'])
+    assert.deepEqual(dsh.state.uplinkFrames[0], {
+      type: 'item',
+      streamId: remoteOpen.streamId,
+      value: { type: 'write', sequence: 1, data: 'hello' },
+    })
+    assert.deepEqual(dsh.state.uplinkFrames[1].value, { type: 'resize', sequence: 2, cols: 100, rows: 30 })
+    assert.equal(dsh.state.uplinkFrames[2].streamId, remoteOpen.streamId)
+
+    assert.equal((await request(routes, '/api/multi-host-hub/transport/stream/item', { method: 'GET' })).status, 405)
+    assert.equal((await request(routes, '/api/multi-host-hub/transport/stream/end', { method: 'GET' })).status, 405)
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/item', 'not json')).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/item', { connectionId: 'conn-uplink', value: {} })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/item', { hostId, connectionId: 'bad\nid', value: {} })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/item', { hostId, connectionId: 'conn-uplink' })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/item', {
+      hostId,
+      connectionId: 'conn-uplink',
+      value: 'x'.repeat(300 * 1024),
+    })).status, 413)
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/item', {
+      hostId,
+      connectionId: 'conn-uplink',
+      value: 'あ'.repeat(90 * 1024),
+    })).status, 413, 'the uplink item limit is measured in UTF-8 bytes')
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/item', {
+      hostId,
+      connectionId: 'missing',
+      value: {},
+    })).status, 404, 'unregistered stream items fail')
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/end', {
+      hostId,
+      connectionId: 'missing',
+    })).status, 404, 'unregistered stream ends fail')
+    assert.equal((await postJson('/api/multi-host-hub/transport/stream/end', { hostId })).status, 400)
+
+    await reader.cancel()
+    await waitFor(async () => (await postJson('/api/multi-host-hub/transport/stream/item', {
+      hostId,
+      connectionId: 'conn-uplink',
+      value: {},
+    })).status === 404, 'cancelled streams release their uplink')
+
+    assert.equal((await requestUrl(routes, `/api/multi-host-hub/transport/upload?hostId=${hostId}&sessionId=s1`, {
+      method: 'GET',
+    })).status, 405)
+    assert.equal((await requestUrl(routes, `/api/multi-host-hub/transport/upload?hostId=${hostId}`, {
+      method: 'POST',
+      body: 'x',
+    })).status, 400)
+    assert.equal((await requestUrl(routes, `/api/multi-host-hub/transport/upload?hostId=${hostId}&sessionId=`, {
+      method: 'POST',
+      body: 'x',
+    })).status, 400)
+    assert.equal((await requestUrl(routes, `/api/multi-host-hub/transport/upload?hostId=host-missing&sessionId=s1`, {
+      method: 'POST',
+      body: 'x',
+    })).status, 404)
+    assert.equal((await requestUrl(routes, `/api/multi-host-hub/transport/upload?hostId=${hostId}&sessionId=s1&name=bad%0Aname`, {
+      method: 'POST',
+      body: 'x',
+    })).status, 400)
+    assert.equal((await requestUrl(routes, `/api/multi-host-hub/transport/upload?hostId=${hostId}&sessionId=s1&mediaType=bad%0Atype`, {
+      method: 'POST',
+      body: 'x',
+    })).status, 400)
+
+    const uploadResponse = await requestUrl(
+      routes,
+      `/api/multi-host-hub/transport/upload?hostId=${hostId}&sessionId=raw-s1&name=a.txt&mediaType=image%2Fpng`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: 'upload-body',
+      },
+    )
+    assert.equal(uploadResponse.status, 200)
+    assert.equal(uploadResponse.headers.get('content-type'), 'application/json')
+    assert.equal(uploadResponse.headers.get('transfer-encoding'), null, 'transfer-encoding is stripped from upload responses')
+    assert.equal(uploadResponse.headers.get('content-length'), null, 'content-length is stripped from upload responses')
+    assert.equal(uploadResponse.headers.get('content-encoding'), null, 'content-encoding is stripped from upload responses')
+    assert.equal(uploadResponse.headers.get('set-cookie'), null, 'set-cookie is stripped from upload responses')
+    const uploadData = await uploadResponse.json()
+    assert.equal(uploadData.ok, true)
+    assert.equal(uploadData.value.receiptId, 'receipt-1')
+    assert.equal(uploadData.value.image.mediaType, 'image/png')
+    const upload = dsh.state.uploads[0]
+    assert.ok(upload, 'upload reaches the remote host')
+    assert.equal(upload.sessionId, 'raw-s1', 'the hub forwards the raw session id')
+    assert.equal(upload.name, 'a.txt')
+    assert.equal(upload.mediaType, 'image/png')
+    assert.equal(upload.body, 'upload-body', 'the raw body is streamed through')
+    assert.equal(upload.bytes, 11)
+    assert.equal(upload.contentType, 'application/octet-stream', 'the content type is preserved')
+    assert.equal(upload.authorization, 'Bearer access-token-u', 'the upload carries the OAuth access token')
+    assert.ok(typeof upload.cookie === 'string' && upload.cookie !== '', 'the upload carries the API cookie')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Host upload retries a 401 with a fresh cookie and strips unsafe upstream headers', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokRetry',
+    sessions: [],
+    uploadFailures: 1,
+    uploadIncludeContentLength: true,
+    uploadResponseHeaders: {
+      'set-cookie': 'upload-leak=1; Path=/',
+      'content-encoding': 'identity',
+    },
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers } = context
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Retry host', url: dsh.url, dshToken: 'tokRetry' })
+    assert.equal(saved.status, 200)
+    const hostId = saved.data.host.id
+    const response = await requestUrl(routes, `/api/multi-host-hub/transport/upload?hostId=${hostId}&sessionId=s1&name=a.txt`, {
+      method: 'POST',
+    })
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    assert.equal(data.ok, true)
+    assert.equal(dsh.state.uploadRejectedCookies.length, 1, 'the first upload attempt is rejected')
+    assert.equal(dsh.state.uploads.length, 1, 'the upload is retried with a fresh cookie')
+    assert.notEqual(dsh.state.uploads[0].cookie, dsh.state.uploadRejectedCookies[0], 'the retry uses a new API cookie')
+    assert.equal(response.headers.get('set-cookie'), null, 'set-cookie is stripped')
+    assert.equal(response.headers.get('content-encoding'), null, 'content-encoding is stripped')
+    assert.equal(response.headers.get('content-length'), null, 'content-length is stripped')
+    assert.equal(response.headers.get('transfer-encoding'), null, 'transfer-encoding is stripped')
+    assert.equal(response.headers.get('content-type'), 'application/json')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Hub transport sessions apply a configurable per-host cap', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokCap',
+    sessions: [
+      { sessionId: 'cap-1', updatedAt: 3000, running: false, blank: false, cwd: '/cap' },
+      { sessionId: 'cap-2', updatedAt: 2000, running: false, blank: false, cwd: '/cap' },
+      { sessionId: 'cap-3', updatedAt: 1000, running: false, blank: false, cwd: '/cap' },
+    ],
+  })
+  const credentials = createCredentials(new Map())
+  const hubModule = await import(pathToFileURL(join(pkgDir, 'lib', 'hub.js')).href)
+  const hub = hubModule.createHub({ credentials, logger: { warn() {} }, transportSessionsMaxPerHost: 2 })
+  try {
+    await hub.start()
+    const saved = await (await hub.handleHosts(new Request('http://local.test/api/multi-host-hub/hosts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'save', name: 'Cap host', url: dsh.url, dshToken: 'tokCap' }),
+    }))).json()
+    const response = await hub.handleTransportSessions()
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    const hostView = data.hosts.find(host => host.id === saved.host.id)
+    assert.equal(hostView.items.length, 2, 'the configured per-host cap bounds the transport session list')
+    assert.deepEqual(hostView.items.map(item => item.sessionId), ['cap-1', 'cap-2'])
+  } finally {
+    hub.dispose()
+    await dsh.close()
+  }
+})
+
+await test('Hub transport sessions time out slow hosts without blocking others', async () => {
+  const dshFast = await startFakeDsh({
+    token: 'tokFast',
+    sessions: [{ sessionId: 'fast-1', updatedAt: 1000, running: false, blank: false, cwd: '/fast' }],
+  })
+  const dshSlow = await startFakeDsh({
+    token: 'tokSlow',
+    sessions: [{ sessionId: 'slow-1', updatedAt: 1000, running: false, blank: false, cwd: '/slow' }],
+    sessionListDelayMs: 300,
+  })
+  const credentials = createCredentials(new Map())
+  const hubModule = await import(pathToFileURL(join(pkgDir, 'lib', 'hub.js')).href)
+  const hub = hubModule.createHub({ credentials, logger: { warn() {} }, transportSessionsTimeoutMs: 60 })
+  const save = async (body) => {
+    const response = await hub.handleHosts(new Request('http://local.test/api/multi-host-hub/hosts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }))
+    return response.json()
+  }
+  try {
+    await hub.start()
+    const fast = await save({ action: 'save', name: 'Fast host', url: dshFast.url, dshToken: 'tokFast' })
+    const slow = await save({ action: 'save', name: 'Slow host', url: dshSlow.url, dshToken: 'tokSlow' })
+    const started = Date.now()
+    const response = await hub.handleTransportSessions()
+    const elapsed = Date.now() - started
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    const fastView = data.hosts.find(host => host.id === fast.host.id)
+    const slowView = data.hosts.find(host => host.id === slow.host.id)
+    assert.deepEqual(fastView.items.map(item => item.sessionId), ['fast-1'], 'fast host results survive a slow host')
+    assert.equal(fastView.error, null)
+    assert.equal(slowView.error.code, 'timeout', 'the slow host reports a timeout')
+    assert.ok(elapsed < 800, `the slow host timeout bounds the response (${elapsed}ms)`)
+  } finally {
+    hub.dispose()
+    await dshFast.close()
+    await dshSlow.close()
+  }
+})
+
+await test('Host transport keeps one $events connection for concurrent duplicate opens', async () => {
+  const dsh = await startFakeDsh({ token: 'tokRace', sessions: [], connectDelayMs: 80, statusError: true })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers } = context
+  const postStream = (body) => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Race host', url: dsh.url, dshToken: 'tokRace' })
+    const hostId = saved.data.host.id
+    const first = postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'conn-race' })
+    await new Promise(resolve => setTimeout(resolve, 15))
+    const second = postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'conn-race' })
+    const [firstResponse, secondResponse] = await Promise.all([first, second])
+    const statuses = [firstResponse.status, secondResponse.status].sort((left, right) => left - right)
+    assert.deepEqual(statuses, [200, 400], 'the superseded concurrent open is rejected')
+    for (const response of [firstResponse, secondResponse]) {
+      if (response.status === 200) continue
+      try { await response.body?.cancel() } catch { /* already closed */ }
+    }
+    await waitFor(() => dsh.state.eventSockets.size === 1, 'only one remote events socket remains open')
+    assert.equal(dsh.state.eventOpens.length, 2, 'both concurrent opens reached the remote host')
+    const winner = firstResponse.status === 200 ? firstResponse : secondResponse
+    try { await winner.body?.cancel() } catch { /* already closed */ }
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Host transport routes proxy remote $events streams and results', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokEvents',
+    sessions: [],
+    eventsFrames: [
+      { type: 'emit', event: 'api-session/status', args: ['s1', true] },
+      { type: 'waterfall', event: 'approval/request', eventId: 'evt-1', agentId: 's1', request: { toolName: 'bash' } },
+      { type: 'cancel', eventId: 'evt-1' },
+      { type: 'waterfall', event: 'user-questions/request', eventId: 'evt-2', agentId: 's2', request: { question: 'q?' } },
+    ],
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers } = context
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    return { status: response.status, data }
+  }
+  const postStream = async (body, init = {}) => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    ...init,
+  })
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Events host', url: dsh.url, dshToken: 'tokEvents' })
+    const hostId = saved.data.host.id
+    assert.equal((await postStream({ hostId, endpoint: '$events', args: {} })).status, 400, '$events requires a connectionId')
+    assert.equal((await postStream({ hostId, endpoint: '$events', args: {}, connectionId: '' })).status, 400)
+    assert.equal((await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'bad\nid' })).status, 400)
+    assert.equal((await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'x'.repeat(201) })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId, endpoint: '$events/result', args: {} })).status, 400)
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId, endpoint: '$events/result', args: {}, connectionId: 'bad\nid' })).status, 400)
+    const unavailable = await postJson('/api/multi-host-hub/transport/rpc', { hostId, endpoint: '$events/result', args: {}, connectionId: 'missing' })
+    assert.equal(unavailable.status, 200)
+    assert.deepEqual(unavailable.data, {
+      ok: false,
+      error: { code: 'events/unavailable', message: 'events connection is not open', details: {} },
+    })
+
+    const streamResponse = await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'conn-1' })
+    assert.equal(streamResponse.status, 200)
+    assert.equal(streamResponse.headers.get('content-type'), 'application/x-ndjson; charset=utf-8')
+    assert.equal(dsh.state.connectInteractions.at(-1), 'answer', 'events connect requests answer interactions')
+    const reader = streamResponse.body.getReader()
+    const decoder = new TextDecoder()
+    const lines = []
+    let buffer = ''
+    const readMore = async () => {
+      const chunk = await reader.read()
+      if (chunk.done) return false
+      buffer += decoder.decode(chunk.value, { stream: true })
+      let newline = buffer.indexOf('\n')
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline).trim()
+        buffer = buffer.slice(newline + 1)
+        if (line !== '') lines.push(JSON.parse(line))
+        newline = buffer.indexOf('\n')
+      }
+      return true
+    }
+    while (lines.length < 5) {
+      if (!(await readMore())) break
+    }
+    assert.equal(lines[0].type, 'item')
+    assert.equal(lines[0].value.type, 'ready')
+    assert.equal(typeof lines[0].value.clientId, 'string')
+    assert.equal(lines[1].type, 'item')
+    assert.equal(lines[1].value.type, 'emit')
+    assert.deepEqual(lines[1].value.args, ['s1', true])
+    assert.equal(lines[2].value.type, 'waterfall')
+    assert.equal(lines[2].value.eventId, 'evt-1')
+    assert.equal(lines[3].value.type, 'cancel')
+    assert.equal(lines[3].value.eventId, 'evt-1')
+    assert.equal(lines[4].value.type, 'waterfall')
+    assert.equal(lines[4].value.eventId, 'evt-2')
+    const eventOpen = dsh.state.eventOpens.at(-1)
+    assert.equal(eventOpen.endpoint, '$events')
+    assert.deepEqual(eventOpen.args, {})
+    const clientId = eventOpen.clientId
+
+    const acceptedArgs = { clientId, eventId: 'evt-2', outcome: { kind: 'result', value: 'allowed-once' } }
+    const accepted = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: '$events/result',
+      args: acceptedArgs,
+      connectionId: 'conn-1',
+    })
+    assert.equal(accepted.status, 200)
+    assert.equal(accepted.data.ok, true)
+    assert.equal(dsh.state.eventResults.length, 1)
+    assert.deepEqual(dsh.state.eventResults[0].args, acceptedArgs)
+    assert.equal(dsh.state.eventResults[0].peerId, eventOpen.peerId, 'result reuses the events connection cookie peer')
+    const resultAction = [...dsh.state.sessionActions].reverse().find(entry => entry.endpoint === '$events/result')
+    assert.equal(resultAction.cookie, eventOpen.peerId, 'events result travels on the events peer cookie')
+
+    const wrongClient = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: '$events/result',
+      args: { clientId: 'other', eventId: 'evt-2', outcome: { kind: 'next' } },
+      connectionId: 'conn-1',
+    })
+    assert.equal(wrongClient.status, 200)
+    assert.equal(wrongClient.data.ok, false)
+    assert.equal(wrongClient.data.error.code, 'gateway/interactions-forbidden')
+    const unknownEvent = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: '$events/result',
+      args: { clientId, eventId: 'evt-1', outcome: { kind: 'next' } },
+      connectionId: 'conn-1',
+    })
+    assert.equal(unknownEvent.status, 200)
+    assert.equal(unknownEvent.data.ok, false)
+    assert.equal(unknownEvent.data.error.code, 'gateway/internal')
+    const otherConnection = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: '$events/result',
+      args: acceptedArgs,
+      connectionId: 'conn-2',
+    })
+    assert.equal(otherConnection.status, 200)
+    assert.equal(otherConnection.data.error.code, 'events/unavailable')
+
+    await reader.cancel()
+    await waitFor(async () => {
+      const probe = await postJson('/api/multi-host-hub/transport/rpc', {
+        hostId,
+        endpoint: '$events/result',
+        args: acceptedArgs,
+        connectionId: 'conn-1',
+      })
+      return probe.status === 200 && probe.data?.error?.code === 'events/unavailable'
+    }, 'events connection is cleaned up after the stream ends')
+
+    const dupFirst = await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'conn-dup' })
+    const dupFirstReader = dupFirst.body.getReader()
+    const dupFirstChunk = await dupFirstReader.read()
+    assert.ok(!dupFirstChunk.done && new TextDecoder().decode(dupFirstChunk.value).includes('"ready"'))
+    const dupFirstClosed = (async () => {
+      for (;;) {
+        const chunk = await dupFirstReader.read()
+        if (chunk.done) return true
+      }
+    })()
+    const dupSecond = await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'conn-dup' })
+    const dupSecondReader = dupSecond.body.getReader()
+    const dupSecondChunk = await dupSecondReader.read()
+    assert.ok(!dupSecondChunk.done && new TextDecoder().decode(dupSecondChunk.value).includes('"ready"'))
+    const dupClosed = await Promise.race([
+      dupFirstClosed,
+      new Promise(resolve => setTimeout(() => resolve(false), 2000)),
+    ])
+    assert.equal(dupClosed, true, 'opening the same events connection id cancels the previous stream')
+    await dupSecondReader.cancel()
+    await waitFor(async () => {
+      const probe = await postJson('/api/multi-host-hub/transport/rpc', {
+        hostId,
+        endpoint: '$events/result',
+        args: acceptedArgs,
+        connectionId: 'conn-dup',
+      })
+      return probe.status === 200 && probe.data?.error?.code === 'events/unavailable'
+    }, 'replaced events connection is cleaned up')
+
+    dsh.state.eventsEnd = true
+    const endResponse = await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'conn-end' })
+    const endText = await endResponse.text()
+    const endLines = endText.trim().split('\n').filter(line => line !== '').map(line => JSON.parse(line))
+    assert.equal(endLines[endLines.length - 1].type, 'end')
+    const afterEnd = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: '$events/result',
+      args: acceptedArgs,
+      connectionId: 'conn-end',
+    })
+    assert.equal(afterEnd.status, 200)
+    assert.equal(afterEnd.data.error.code, 'events/unavailable')
+    dsh.state.eventsEnd = false
+
+    const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote.js')).href)
+    const noneConnection = await remote.connectApi(dsh.url, { dshToken: 'tokEvents' }, undefined, fetch, 'none')
+    const noneStream = await remote.followStream(dsh.url, { dshToken: 'tokEvents' }, noneConnection.cookie, '$events', {}, undefined)
+    const denied = await new Promise((resolve) => noneStream.on('error', resolve))
+    noneStream.cancel()
+    assert.equal(denied.remote.code, 'gateway/interactions-forbidden', 'a none-interactions peer cannot open $events')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Transport router composes session lists, routes virtual RPCs, and wraps remote mux streams', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  assert.equal(transport.virtualSessionId('host-1', 'session-1'), 'mhh:host-1:session-1')
+  assert.deepEqual(transport.parseVirtualSessionId('mhh:host-1:session-1'), { hostId: 'host-1', sessionId: 'session-1' })
+  assert.equal(transport.parseVirtualSessionId('session-1'), null)
+  assert.equal(transport.parseVirtualSessionId('mhh::session-1'), null)
+  assert.equal(transport.parseVirtualSessionId('mhh:host-1:'), null)
+  assert.equal(transport.parseVirtualSessionId('mhh:host-1:a:b'), null)
+  assert.equal(transport.virtualSessionId('', 'session-1'), '')
+  assert.equal(transport.virtualSessionId('host-1', 'a:b'), '')
+  assert.equal(transport.virtualSessionId('host 1', 'session-1'), '')
+  assert.equal(transport.virtualSessionId('host-1', 'session 1'), '')
+  assert.equal(transport.virtualSessionId('host-1', 'session\n1'), '')
+  assert.equal(transport.virtualSessionId('host-1', 'session\t1'), '')
+  assert.equal(transport.virtualSessionId('h'.repeat(201), 'session-1'), '')
+  assert.equal(transport.virtualSessionId('host-1', 's'.repeat(257)), '')
+  assert.equal(transport.parseVirtualSessionId('mhh:host 1:session-1'), null)
+  assert.equal(transport.parseVirtualSessionId('mhh:host-1:session 1'), null)
+  assert.equal(transport.parseVirtualSessionId('mhh:host-1:session\u00001'), null)
+  assert.equal(transport.parseApiEndpoint('api/session/list'), 'session/list')
+  assert.equal(transport.parseApiEndpoint('https://example.test/base/api/foo/bar'), 'foo/bar')
+  assert.equal(transport.parseApiEndpoint('https://example.test/other'), null)
+
+  const calls = []
+  const encoder = new TextEncoder()
+  let sessionsPayload = {
+    hosts: [
+      {
+        id: 'host-1',
+        name: 'Host one',
+        error: null,
+        items: [
+          {
+            sessionId: 's1',
+            updatedAt: 100,
+            blank: false,
+            parentSessionId: 'p1',
+            projections: { values: { title: 'Alpha', subagentCatalog: [{ id: 'child-1', mode: 'one-shot' }] } },
+          },
+          { sessionId: 's2', updatedAt: 300, blank: true },
+          { sessionId: 's3', updatedAt: 200, origin: 'subagent' },
+          { sessionId: 's4', updatedAt: 250, origin: 'side' },
+          { sessionId: 's5', updatedAt: 50, blank: false },
+        ],
+      },
+      {
+        id: 'host-2',
+        name: 'Host two',
+        error: null,
+        items: [{ sessionId: 't1', updatedAt: 400, blank: false }],
+      },
+    ],
+  }
+  let sessionsFail = false
+  let hubHang = false
+  let localListMode = 'ok'
+  let localHandler = async (url, init) => {
+    let body = null
+    if (typeof init?.body === 'string') {
+      try {
+        body = JSON.parse(init.body)
+      } catch {
+        body = null
+      }
+    }
+    if (body?.method === 'session/list') {
+      if (localListMode === 'reject') throw new Error('local list down')
+      if (localListMode === 'text-error') {
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.error(new Error('local body failed'))
+          },
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({
+        type: 'server-response',
+        rpcId: body.rpcId,
+        result: { ok: true, value: { items: [{ sessionId: 'local-1', updatedAt: 5 }] } },
+      }), { status: 200, headers: { 'content-type': 'application/json', 'x-local': 'kept' } })
+    }
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: { passthrough: true } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  let hubRpcHandler = async (body) => new Response(JSON.stringify({ ok: true, value: {} }), { status: 200, headers: { 'content-type': 'application/json' } })
+  let hubStreamHandler = async (body, init) => new Response('', { status: 200 })
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    calls.push({ url, init })
+    if (url.includes('/transport/sessions')) {
+      if (hubHang) {
+        return await new Promise((resolve, reject) => {
+          const signal = init?.signal
+          const abort = () => reject(new DOMException('aborted', 'AbortError'))
+          if (signal !== undefined && signal !== null) {
+            if (signal.aborted) abort()
+            else signal.addEventListener('abort', abort, { once: true })
+          }
+        })
+      }
+      if (sessionsFail) return new Response('down', { status: 500 })
+      return new Response(JSON.stringify(sessionsPayload), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/rpc')) return hubRpcHandler(JSON.parse(init.body), init)
+    if (url.includes('/transport/stream')) return hubStreamHandler(JSON.parse(init.body), init)
+    return localHandler(url, init)
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({ fetch: fakeFetch, WebSocket: FakeWebSocket, baseURI: 'http://local.test/' })
+
+  const listRequest = (rpcId) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method: 'session/list', payload: { args: { _request: {} } } }),
+  })
+  const listResponse = await router.fetch('api/session/list', listRequest('r1'))
+  assert.equal(listResponse.status, 200)
+  assert.equal(listResponse.headers.get('x-local'), 'kept', 'local response headers survive composition')
+  const listData = await listResponse.json()
+  assert.equal(listData.rpcId, 'r1')
+  const items = listData.result.value.items
+  assert.equal(items[0].sessionId, 'local-1', 'local items come first')
+  assert.equal(items[1].sessionId, 'mhh:host-2:t1', 'remote items sort by updatedAt across hosts')
+  assert.equal(items[2].sessionId, 'mhh:host-1:s2', 'blank sessions are included')
+  assert.equal(items[3].sessionId, 'mhh:host-1:s4', 'side sessions are included')
+  assert.equal(items[4].sessionId, 'mhh:host-1:s3', 'subagent sessions are included')
+  assert.equal(items[5].sessionId, 'mhh:host-1:s1')
+  assert.equal(items[5].parentSessionId, 'mhh:host-1:p1', 'parentSessionId is virtualized')
+  assert.equal(items[6].sessionId, 'mhh:host-1:s5')
+  const alpha = items.find(item => item.sessionId === 'mhh:host-1:s1')
+  assert.equal(alpha.projections.values.subagentCatalog[0].id, 'mhh:host-1:child-1', 'subagentCatalog entry ids are virtualized')
+  assert.equal(alpha.projections.values.title, 'Alpha', 'other projections survive')
+
+  sessionsFail = true
+  const failedList = await router.fetch('api/session/list', listRequest('r2'))
+  const failedData = await failedList.json()
+  assert.equal(failedList.status, 200)
+  assert.equal(failedList.headers.get('x-local'), 'kept')
+  assert.deepEqual(failedData.result.value.items.map(item => item.sessionId), ['local-1'], 'hub failure keeps the local session list')
+  sessionsFail = false
+
+  const expectedRemoteIds = ['mhh:host-2:t1', 'mhh:host-1:s2', 'mhh:host-1:s4', 'mhh:host-1:s3', 'mhh:host-1:s1', 'mhh:host-1:s5']
+  localListMode = 'reject'
+  const remoteOnlyList = await router.fetch('api/session/list', listRequest('r-local-reject'))
+  assert.equal(remoteOnlyList.status, 200)
+  const remoteOnlyData = await remoteOnlyList.json()
+  assert.equal(remoteOnlyData.rpcId, 'r-local-reject')
+  assert.deepEqual(remoteOnlyData.result.value.items.map(item => item.sessionId), expectedRemoteIds, 'a rejected local fetch returns the remote sessions')
+  sessionsFail = true
+  await assert.rejects(router.fetch('api/session/list', listRequest('r-both-fail')), 'both local and hub failures reject')
+  sessionsFail = false
+  localListMode = 'text-error'
+  const textErrorList = await router.fetch('api/session/list', listRequest('r-local-body'))
+  assert.equal(textErrorList.status, 200)
+  const textErrorData = await textErrorList.json()
+  assert.deepEqual(textErrorData.result.value.items.map(item => item.sessionId), expectedRemoteIds, 'a local body failure does not return a broken response')
+  sessionsFail = true
+  await assert.rejects(router.fetch('api/session/list', listRequest('r-both-body-fail')), 'a local body failure and hub failure reject')
+  sessionsFail = false
+  localListMode = 'ok'
+  hubHang = true
+  const timeoutRouter = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    sessionsTimeoutMs: 30,
+  })
+  const timeoutList = await timeoutRouter.fetch('api/session/list', listRequest('r-hub-timeout'))
+  const timeoutData = await timeoutList.json()
+  assert.equal(timeoutList.status, 200)
+  assert.deepEqual(timeoutData.result.value.items.map(item => item.sessionId), ['local-1'], 'a hub timeout keeps the local session list')
+  hubHang = false
+
+  const many = Array.from({ length: 600 }, (_, index) => ({ sessionId: `m${index}`, updatedAt: index, blank: false }))
+  sessionsPayload = { hosts: [{ id: 'host-1', name: 'Host one', error: null, items: many }] }
+  const cappedList = await router.fetch('api/session/list', listRequest('r2b'))
+  const cappedData = await cappedList.json()
+  assert.equal(cappedData.result.value.items.length, 601, 'every remote session is included without a per-host cap')
+
+  calls.length = 0
+  const rpcRequest = (rpcId, method, args, extra = {}) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args }, ...extra }),
+  })
+  let rpcBodies = []
+  hubRpcHandler = async (body) => {
+    rpcBodies.push(body)
+    return new Response(JSON.stringify({
+      ok: true,
+      value: {
+        sessionId: 'new-raw',
+        nested: { agentId: 'a1' },
+        list: [{ childSessionId: 'c1' }],
+        parentSession: 'p-raw',
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const routed = await router.fetch('api/session/fork', rpcRequest('r3', 'session/fork', {
+    request: { sessionId: 'mhh:host-1:s1', parentSessionId: 'mhh:host-1:p1' },
+  }))
+  const routedData = await routed.json()
+  assert.equal(routedData.rpcId, 'r3', 'rpcId is echoed')
+  assert.equal(rpcBodies.length, 1)
+  assert.equal(rpcBodies[0].hostId, 'host-1')
+  assert.equal(rpcBodies[0].endpoint, 'session/fork')
+  assert.deepEqual(rpcBodies[0].args, { request: { sessionId: 's1', parentSessionId: 'p1' } }, 'virtual ids become raw ids before leaving the browser')
+  assert.equal(routedData.result.ok, true)
+  assert.equal(routedData.result.value.sessionId, 'mhh:host-1:new-raw', 'new session ids are virtualized')
+  assert.equal(routedData.result.value.nested.agentId, 'mhh:host-1:a1')
+  assert.equal(routedData.result.value.list[0].childSessionId, 'mhh:host-1:c1')
+  assert.equal(routedData.result.value.parentSession, 'mhh:host-1:p-raw')
+
+  hubRpcHandler = async () => new Response(JSON.stringify({ ok: false, error: { code: 'denied', message: 'no', details: { x: 1 } } }), { status: 200 })
+  const denied = await router.fetch('api/session/cancel', rpcRequest('r4', 'session/cancel', { request: { sessionId: 'mhh:host-1:s1' } }))
+  const deniedData = await denied.json()
+  assert.equal(denied.status, 200)
+  assert.equal(deniedData.rpcId, 'r4')
+  assert.deepEqual(deniedData.result, { ok: false, error: { code: 'denied', message: 'no', details: { x: 1 } } })
+
+  hubRpcHandler = async () => new Response(JSON.stringify({
+    ok: false,
+    error: { code: 'denied', message: 'no', details: { sessionId: 's-raw', nested: { agentId: 'a-raw' } } },
+  }), { status: 200 })
+  const deniedIds = await router.fetch('api/session/fork', rpcRequest('r4b', 'session/fork', { request: { sessionId: 'mhh:host-1:s1' } }))
+  const deniedIdsData = await deniedIds.json()
+  assert.equal(deniedIdsData.result.error.details.sessionId, 'mhh:host-1:s-raw', 'error details session ids are virtualized')
+  assert.equal(deniedIdsData.result.error.details.nested.agentId, 'mhh:host-1:a-raw', 'nested error detail ids are virtualized')
+
+  hubRpcHandler = async () => new Response(JSON.stringify({ ok: false, error: { code: 'storage', detail: 'boom' } }), { status: 500 })
+  const carrier = await router.fetch('api/session/cancel', rpcRequest('r5', 'session/cancel', { request: { sessionId: 'mhh:host-1:s1' } }))
+  const carrierData = await carrier.json()
+  assert.equal(carrierData.rpcId, 'r5')
+  assert.equal(carrierData.result.ok, false)
+  assert.equal(carrierData.result.error.code, 'storage', 'hub error codes are preserved')
+  assert.deepEqual(carrierData.result.error.details, {})
+
+  hubRpcHandler = async () => new Response(JSON.stringify({ ok: false, error: { code: 'auth-failed', detail: 'HTTP 401' } }), { status: 401 })
+  const unauthorized = await router.fetch('api/session/cancel', rpcRequest('r5b', 'session/cancel', { request: { sessionId: 'mhh:host-1:s1' } }))
+  const unauthorizedData = await unauthorized.json()
+  assert.equal(unauthorizedData.result.ok, false)
+  assert.equal(unauthorizedData.result.error.code, 'auth-failed', 'auth-failed is not collapsed to mhh/carrier')
+
+  hubRpcHandler = async () => { throw new Error('network down') }
+  const down = await router.fetch('api/session/cancel', rpcRequest('r6', 'session/cancel', { request: { sessionId: 'mhh:host-1:s1' } }))
+  const downData = await down.json()
+  assert.equal(downData.result.ok, false)
+  assert.equal(downData.result.error.code, 'mhh/carrier')
+  assert.match(downData.result.error.message, /network down/)
+
+  calls.length = 0
+  const mixed = await router.fetch('api/session/events', rpcRequest('r7', 'session/events', {
+    request: { sessionId: 'mhh:host-1:s1', parentSessionId: 'mhh:host-2:p1' },
+  }))
+  const mixedData = await mixed.json()
+  assert.equal(mixedData.result.ok, false)
+  assert.equal(mixedData.result.error.code, 'mhh/mixed-hosts')
+  assert.equal(calls.length, 0, 'mixed-host requests never reach the hub or local host')
+
+  calls.length = 0
+  const localUnary = await router.fetch('api/session/events', rpcRequest('r8', 'session/events', { request: { sessionId: 'local-1' } }))
+  const localUnaryData = await localUnary.json()
+  assert.equal(localUnaryData.result.value.passthrough, true)
+  assert.equal(calls.length, 1, 'local unary calls pass straight through')
+  assert.equal(calls[0].url, 'api/session/events')
+  calls.length = 0
+  const eventsResult = await router.fetch('api/$events/result', rpcRequest('r9', '$events/result', { clientId: 'c', eventId: 'e', outcome: { kind: 'next' } }))
+  const eventsResultData = await eventsResult.json()
+  assert.equal(eventsResultData.result.value.passthrough, true)
+  assert.equal(calls.length, 1, '$events/result stays local')
+  calls.length = 0
+  const notEnvelope = await router.fetch('api/session/prompt', { method: 'POST', body: 'not json' })
+  assert.equal(notEnvelope.status, 200)
+  assert.equal(calls.length, 1, 'non client-request bodies pass straight through')
+
+  hubRpcHandler = async () => new Response(JSON.stringify({ ok: true, value: { sessionId: 'mhh:host-1:already' } }), { status: 200 })
+  const already = await router.fetch('api/session/events', rpcRequest('r10', 'session/events', { request: { sessionId: 'mhh:host-1:s1' } }))
+  const alreadyData = await already.json()
+  assert.equal(alreadyData.result.value.sessionId, 'mhh:host-1:already', 'already virtual ids are not prefixed twice')
+
+  rpcBodies = []
+  hubRpcHandler = async (body) => {
+    rpcBodies.push(body)
+    return new Response(JSON.stringify({
+      ok: true,
+      value: {
+        workspaceFileScopeId: 'raw-scope',
+        projections: { values: { title: 'Alpha', subagentCatalog: [{ id: 'child-1', mode: 'one-shot' }] } },
+        records: [
+          { type: 'event', event: { type: 'subagent/catalog', seq: 1, data: {} } },
+          { type: 'event', event: { type: 'turn/end', seq: 2, data: {} } },
+        ],
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const workspaceRead = await router.fetch('api/workspaceFiles/read', rpcRequest('r11', 'workspaceFiles/read', {
+    workspaceFileScopeId: 'mhh:host-1:s1',
+    path: 'a.txt',
+  }))
+  const workspaceData = await workspaceRead.json()
+  assert.equal(rpcBodies.length, 1)
+  assert.equal(rpcBodies[0].hostId, 'host-1')
+  assert.equal(rpcBodies[0].endpoint, 'workspaceFiles/read')
+  assert.deepEqual(rpcBodies[0].args, { workspaceFileScopeId: 's1', path: 'a.txt' }, 'workspaceFileScopeId is rewritten to the raw session id')
+  assert.equal(workspaceData.result.value.workspaceFileScopeId, 'mhh:host-1:raw-scope', 'workspaceFileScopeId is virtualized in responses')
+  assert.equal(workspaceData.result.value.projections.values.subagentCatalog[0].id, 'mhh:host-1:child-1', 'subagentCatalog entries are virtualized in projection responses')
+  assert.equal(workspaceData.result.value.projections.values.title, 'Alpha')
+  assert.deepEqual(workspaceData.result.value.records.map(record => record.event.type), ['subagent/catalog', 'turn/end'], 'subagent/catalog records are kept')
+
+  hubRpcHandler = async () => new Response(JSON.stringify({
+    ok: true,
+    value: {
+      records: [
+        { type: 'event', event: { type: 'subagent/catalog', seq: 1, time: 1, data: { childId: 'child-1', label: 'mhh:host-2:keep' } } },
+        { type: 'event', event: { type: 'turn/end', seq: 2, time: 2, data: { sessionId: 's1', jobId: 'job-1' } } },
+      ],
+      hasMore: false,
+      cursor: 2,
+    },
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const eventsRead = await router.fetch('api/session/events', rpcRequest('r12', 'session/events', {
+    request: { sessionId: 'mhh:host-1:s1' },
+  }))
+  const eventsReadData = await eventsRead.json()
+  assert.equal(eventsReadData.result.value.records[0].event.data.childId, 'mhh:host-1:child-1', 'subagent/catalog record child ids are virtualized')
+  assert.equal(eventsReadData.result.value.records[0].event.data.label, 'mhh:host-2:keep', 'event content is not rewritten')
+  assert.deepEqual(eventsReadData.result.value.records[1].event.data, { sessionId: 's1', jobId: 'job-1' }, 'other session event data is not rewritten')
+
+  const plainSocket = router.createWebSocket('https://example.test/other')
+  assert.equal(plainSocket, wsInstances[0], 'non-mux sockets are returned directly')
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[1]
+  const messages = []
+  let opens = 0
+  let errors = 0
+  let closes = 0
+  socket.addEventListener('message', event => messages.push(JSON.parse(event.data)))
+  socket.addEventListener('open', () => { opens += 1 })
+  socket.addEventListener('error', () => { errors += 1 })
+  socket.addEventListener('close', () => { closes += 1 })
+  real.emit('open', {})
+  assert.equal(opens, 1, 'real open events are forwarded')
+  real.emit('error', {})
+  assert.equal(errors, 1, 'real error events are forwarded')
+
+  const localOpen = JSON.stringify({ type: 'open', streamId: 'local-1', endpoint: '$events', payload: { args: {} } })
+  const localItem = JSON.stringify({ type: 'item', streamId: 'local-1', value: { type: 'ready' } })
+  const localEnd = JSON.stringify({ type: 'end', streamId: 'local-1' })
+  const localCancel = JSON.stringify({ type: 'cancel', streamId: 'local-1' })
+  for (const frame of [localOpen, localItem, localEnd, localCancel]) socket.send(frame)
+  assert.deepEqual(real.sent, [localOpen, localItem, localEnd, localCancel], 'local mux frames pass through unchanged')
+
+  const streamResponse = (parts) => new Response(new ReadableStream({
+    start(controller) {
+      for (const part of parts) controller.enqueue(encoder.encode(part))
+      controller.close()
+    },
+  }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+  const snapshotLine = `${JSON.stringify({ type: 'item', value: { type: 'snapshot', header: { id: 's1', parentSession: 'p1' }, cursor: 0, records: [], hasMore: false, projections: {} } })}\n`
+  const eventLine = `${JSON.stringify({ type: 'item', value: { type: 'event', event: { type: 'turn/end', seq: 1, time: 1, data: {} } } })}\n`
+  const endLine = `${JSON.stringify({ type: 'end' })}\n`
+  const full = snapshotLine + eventLine + endLine
+  const hubStreamCalls = []
+  hubStreamHandler = async (body, init) => {
+    hubStreamCalls.push({ body, init })
+    return streamResponse([full.slice(0, 17), full.slice(17, 73), full.slice(73, 140), full.slice(140)])
+  }
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-1',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' }, activate: true, assistantStream: true } } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'rem-1' && message.type === 'end'), 'remote stream end frame is synthesized')
+  assert.equal(hubStreamCalls.length, 1)
+  assert.match(hubStreamCalls[0].body.connectionId, /^mhh-stream-/)
+  assert.deepEqual(hubStreamCalls[0].body, {
+    hostId: 'host-1',
+    endpoint: 'session/follow',
+    args: { request: { address: { kind: 'session', sessionId: 's1' }, activate: true, assistantStream: true } },
+    connectionId: hubStreamCalls[0].body.connectionId,
+  })
+  const remoteFrames = messages.filter(message => message.streamId === 'rem-1')
+  assert.equal(remoteFrames[0].type, 'item')
+  assert.equal(remoteFrames[0].value.type, 'snapshot')
+  assert.equal(remoteFrames[0].value.header.id, 'mhh:host-1:s1', 'snapshot header id is virtualized')
+  assert.equal(remoteFrames[0].value.header.parentSession, 'mhh:host-1:p1', 'snapshot parentSession is virtualized')
+  assert.equal(remoteFrames[1].value.type, 'event')
+  assert.equal(remoteFrames[2].type, 'end')
+  assert.ok(!real.sent.some(frame => frame.includes('rem-1')), 'remote open frames never reach the real mux')
+  const sentBeforeFinishedCancel = real.sent.length
+  socket.send(JSON.stringify({ type: 'cancel', streamId: 'rem-1' }))
+  assert.equal(real.sent.length, sentBeforeFinishedCancel + 1, 'finished remote streams release their stream id')
+
+  hubStreamHandler = async (body, init) => {
+    hubStreamCalls.push({ body, init })
+    const catSnapshot = JSON.stringify({
+      type: 'item',
+      value: {
+        type: 'snapshot',
+        header: { id: 's1' },
+        cursor: 0,
+        records: [
+          { type: 'event', event: { type: 'subagent/catalog', seq: 1, data: {} } },
+          { type: 'event', event: { type: 'turn/end', seq: 2, data: {} } },
+        ],
+        hasMore: false,
+        projections: { values: { title: 'Alpha', subagentCatalog: [{ id: 'child-1', mode: 'one-shot' }] } },
+      },
+    })
+    return streamResponse([`${catSnapshot}\n`, endLine])
+  }
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-cat',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' } } } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'rem-cat' && message.type === 'end'), 'snapshot stripping stream ends')
+  const catFrame = messages.find(message => message.streamId === 'rem-cat' && message.type === 'item')
+  assert.equal(catFrame.value.projections.values.subagentCatalog[0].id, 'mhh:host-1:child-1', 'subagentCatalog entries are virtualized in follow snapshots')
+  assert.equal(catFrame.value.projections.values.title, 'Alpha')
+  assert.deepEqual(catFrame.value.records.map(record => record.event.type), ['subagent/catalog', 'turn/end'], 'subagent/catalog records are kept in follow snapshots')
+
+  hubStreamHandler = async (body, init) => {
+    hubStreamCalls.push({ body, init })
+    const catalogEvent = JSON.stringify({
+      type: 'item',
+      value: { type: 'event', event: { type: 'subagent/catalog', seq: 1, time: 1, data: { childId: 'child-1', label: 'mhh:host-2:label' } } },
+    })
+    const turnEvent = JSON.stringify({
+      type: 'item',
+      value: {
+        type: 'event',
+        event: { type: 'turn/end', seq: 2, time: 2, data: { sessionId: 's1', subagentCatalog: [{ id: 'child-2' }] } },
+      },
+    })
+    return streamResponse([`${catalogEvent}\n`, `${turnEvent}\n`, endLine])
+  }
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-event-cat',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' } } } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'rem-event-cat' && message.type === 'end'), 'event stripping stream ends')
+  const eventCatFrames = messages.filter(message => message.streamId === 'rem-event-cat' && message.type === 'item')
+  assert.equal(eventCatFrames.length, 2, 'subagent/catalog follow events are kept')
+  assert.equal(eventCatFrames[0].value.type, 'event')
+  assert.equal(eventCatFrames[0].value.event.type, 'subagent/catalog')
+  assert.equal(eventCatFrames[0].value.event.data.childId, 'mhh:host-1:child-1', 'subagent/catalog childId is virtualized in live follow events')
+  assert.equal(eventCatFrames[0].value.event.data.label, 'mhh:host-2:label', 'event content is not rewritten')
+  assert.equal(eventCatFrames[1].value.event.type, 'turn/end')
+  assert.deepEqual(
+    eventCatFrames[1].value.event.data,
+    { sessionId: 's1', subagentCatalog: [{ id: 'child-2' }] },
+    'other event data is not rewritten',
+  )
+
+  hubStreamHandler = async (body, init) => {
+    hubStreamCalls.push({ body, init })
+    const errorFull = `${snapshotLine}${JSON.stringify({ type: 'error', error: { code: 'boom', message: 'bad stream', details: { reason: 'x', sessionId: 's-raw' } } })}\n`
+    return streamResponse([errorFull.slice(0, 40), errorFull.slice(40)])
+  }
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-2',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' } } } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'rem-2' && message.type === 'error'), 'remote stream error frame is forwarded')
+  const errorFrame = messages.find(message => message.streamId === 'rem-2' && message.type === 'error')
+  assert.deepEqual(errorFrame.error, { code: 'boom', message: 'bad stream', details: { reason: 'x', sessionId: 'mhh:host-1:s-raw' } }, 'stream error details are virtualized')
+  assert.ok(!messages.some(message => message.streamId === 'rem-2' && message.type === 'end'), 'an error frame is terminal')
+
+  const beforeMixed = hubStreamCalls.length
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-3',
+    endpoint: 'session/follow',
+    payload: { args: { request: { sessionId: 'mhh:host-1:s1', parentSessionId: 'mhh:host-2:p1' } } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'rem-3' && message.type === 'error'), 'mixed-host stream open fails')
+  assert.equal(messages.find(message => message.streamId === 'rem-3').error.code, 'mhh/mixed-hosts')
+  assert.equal(hubStreamCalls.length, beforeMixed, 'mixed-host stream opens do not reach the hub')
+
+  const hangingStream = (init) => {
+    let aborted = false
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        const signal = init?.signal
+        if (signal !== undefined && signal !== null) {
+          signal.addEventListener('abort', () => {
+            aborted = true
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+          }, { once: true })
+        }
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    return { response, isAborted: () => aborted }
+  }
+  let hanging = null
+  hubStreamHandler = async (body, init) => {
+    hubStreamCalls.push({ body, init })
+    hanging = hangingStream(init)
+    return hanging.response
+  }
+  const sentBeforeRemoteUplink = real.sent.length
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-4',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' } } } },
+  }))
+  await waitFor(() => hanging !== null, 'hanging remote stream opens')
+  socket.send(JSON.stringify({ type: 'item', streamId: 'rem-4', value: { uplink: true } }))
+  socket.send(JSON.stringify({ type: 'end', streamId: 'rem-4' }))
+  assert.equal(real.sent.length, sentBeforeRemoteUplink, 'remote uplink frames are ignored')
+  socket.send(JSON.stringify({ type: 'cancel', streamId: 'rem-4' }))
+  await waitFor(() => hanging.isAborted(), 'remote stream cancel aborts the hub fetch')
+  assert.equal(real.sent.length, sentBeforeRemoteUplink, 'remote cancel frames are not forwarded')
+
+  hubStreamHandler = async () => new Response('down', { status: 503 })
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-503',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' } } } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'rem-503' && message.type === 'end'), '5xx stream failures end for supervisor retry')
+  assert.ok(!messages.some(message => message.streamId === 'rem-503' && message.type === 'error'), '5xx stream failures do not surface as errors')
+
+  hubStreamHandler = async () => new Response(JSON.stringify({ error: { code: 'not-found', detail: 'no session' } }), {
+    status: 404,
+    headers: { 'content-type': 'application/json' },
+  })
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-404',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' } } } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'rem-404' && message.type === 'error'), '4xx stream failures surface as errors')
+  const notFoundFrame = messages.find(message => message.streamId === 'rem-404' && message.type === 'error')
+  assert.equal(notFoundFrame.error.code, 'not-found')
+  assert.ok(!messages.some(message => message.streamId === 'rem-404' && message.type === 'end'), '4xx stream failures are terminal errors')
+
+  hubStreamHandler = async () => { throw new Error('network down') }
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-net',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' } } } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'rem-net' && message.type === 'end'), 'hub fetch failures end for supervisor retry')
+  assert.ok(!messages.some(message => message.streamId === 'rem-net' && message.type === 'error'), 'hub fetch failures do not surface as errors')
+
+  let hangingClose = null
+  hubStreamHandler = async (body, init) => {
+    hubStreamCalls.push({ body, init })
+    hangingClose = hangingStream(init)
+    return hangingClose.response
+  }
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'rem-5',
+    endpoint: 'session/follow',
+    payload: { args: { request: { address: { kind: 'session', sessionId: 'mhh:host-1:s1' } } } },
+  }))
+  await waitFor(() => hangingClose !== null, 'second hanging remote stream opens')
+  real.emit('close', {})
+  await waitFor(() => hangingClose.isAborted(), 'real socket close aborts remote fetches')
+  assert.equal(closes, 1, 'real close events are forwarded')
+
+  const savedTransport = globalThis.__DSH_TRANSPORT__
+  const savedTransportMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
+  const savedFileUpload = globalThis.__DSH_FILE_UPLOAD__
+  try {
+    delete globalThis.__DSH_TRANSPORT__
+    delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    delete globalThis.__DSH_FILE_UPLOAD__
+    const installed = transport.installTransport({ fetch: fakeFetch, WebSocket: FakeWebSocket, baseURI: 'http://local.test/' })
+    assert.ok(installed !== null)
+    assert.equal(typeof globalThis.__DSH_TRANSPORT__.fetch, 'function')
+    assert.equal(typeof globalThis.__DSH_TRANSPORT__.createWebSocket, 'function')
+    assert.equal(typeof globalThis.__DSH_FILE_UPLOAD__.fetch, 'function', 'installTransport installs the upload hook')
+    assert.equal(globalThis.__DSH_MULTI_HOST_TRANSPORT__, true, 'installTransport marks the transport as installed')
+    const first = globalThis.__DSH_TRANSPORT__
+    const again = transport.installTransport({ fetch: fakeFetch, baseURI: 'http://local.test/' })
+    assert.equal(again, null, 'installTransport is idempotent')
+    assert.equal(globalThis.__DSH_TRANSPORT__, first, 'an existing transport is not replaced')
+    delete globalThis.__DSH_TRANSPORT__
+    delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    const existingUpload = { fetch: () => Promise.resolve(new Response('existing')) }
+    globalThis.__DSH_FILE_UPLOAD__ = existingUpload
+    const withExistingUpload = transport.installTransport({ fetch: fakeFetch, baseURI: 'http://local.test/' })
+    assert.ok(withExistingUpload !== null)
+    assert.equal(globalThis.__DSH_FILE_UPLOAD__, existingUpload, 'an existing upload hook is preserved')
+    globalThis.__DSH_TRANSPORT__ = { marker: true }
+    delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    const preserved = transport.installTransport({ fetch: fakeFetch })
+    assert.equal(preserved, null)
+    assert.deepEqual(globalThis.__DSH_TRANSPORT__, { marker: true }, 'existing transport objects are preserved')
+    assert.equal(globalThis.__DSH_MULTI_HOST_TRANSPORT__, undefined, 'the marker is not set when another transport already exists')
+  } finally {
+    if (savedTransport === undefined) delete globalThis.__DSH_TRANSPORT__
+    else globalThis.__DSH_TRANSPORT__ = savedTransport
+    if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
+    if (savedFileUpload === undefined) delete globalThis.__DSH_FILE_UPLOAD__
+    else globalThis.__DSH_FILE_UPLOAD__ = savedFileUpload
+  }
+
+  const savedDocument = globalThis.document
+  try {
+    const dynamicUrls = []
+    const dynamicFetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      dynamicUrls.push(url)
+      let body = null
+      if (typeof init?.body === 'string') {
+        try { body = JSON.parse(init.body) } catch { body = null }
+      }
+      if (url.includes('/transport/sessions')) {
+        return new Response(JSON.stringify({ hosts: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({
+        type: 'server-response',
+        rpcId: body?.rpcId,
+        result: { ok: true, value: { items: [] } },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    globalThis.document = { baseURI: 'http://first.test/app/' }
+    const dynamicRouter = transport.createTransportRouter({ fetch: dynamicFetch, WebSocket: FakeWebSocket })
+    await dynamicRouter.fetch('api/session/list', listRequest('dyn1'))
+    globalThis.document = { baseURI: 'http://second.test/sub/' }
+    await dynamicRouter.fetch('api/session/list', listRequest('dyn2'))
+    const hubUrls = dynamicUrls.filter(url => url.includes('/transport/sessions'))
+    assert.deepEqual(hubUrls, [
+      'http://first.test/api/multi-host-hub/transport/sessions',
+      'http://second.test/api/multi-host-hub/transport/sessions',
+    ], 'hub URLs follow the current document.baseURI')
+    const plainRelative = dynamicRouter.createWebSocket('remote.mux')
+    assert.equal(plainRelative, wsInstances.at(-1), 'a relative non-mux socket is returned as created')
+    globalThis.document = { baseURI: 'http://second.test/api/' }
+    const muxRelative = dynamicRouter.createWebSocket('remote.mux')
+    assert.notEqual(muxRelative, wsInstances.at(-1), 'a relative mux socket is wrapped using the current document.baseURI')
+    dynamicUrls.length = 0
+    const optionRouter = transport.createTransportRouter({ fetch: dynamicFetch, WebSocket: FakeWebSocket, baseURI: 'http://option.test/' })
+    await optionRouter.fetch('api/session/list', listRequest('dyn3'))
+    assert.ok(dynamicUrls.some(url => url.startsWith('http://option.test/api/multi-host-hub/transport/sessions')), 'the baseURI option takes precedence over document.baseURI')
+  } finally {
+    if (savedDocument === undefined) delete globalThis.document
+    else globalThis.document = savedDocument
+  }
+
+  const script = readFileSync(join(pkgDir, 'lib', 'transport.js'), 'utf8')
+  assert.ok(!script.includes('</script'), 'browser script contains no closing script tag')
+  const sandbox = {
+    window: {},
+    document: { baseURI: 'https://example.test/' },
+    console,
+    URL,
+    TextEncoder,
+    TextDecoder,
+    Response,
+    Headers,
+    Request,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+  }
+  vm.runInNewContext(script, sandbox, { filename: 'transport.js' })
+  assert.ok(sandbox.__DSH_TRANSPORT__, 'browser script installs __DSH_TRANSPORT__')
+  assert.equal(sandbox.__DSH_MULTI_HOST_TRANSPORT__, true, 'browser script sets the installed marker')
+  assert.equal(typeof sandbox.__DSH_TRANSPORT__.fetch, 'function')
+  assert.equal(typeof sandbox.__DSH_TRANSPORT__.createWebSocket, 'function')
+  assert.equal(typeof sandbox.__DSH_FILE_UPLOAD__.fetch, 'function', 'browser script installs the upload hook')
+})
+
+await test('Transport router merges remote $events frames and routes event results', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const encoder = new TextEncoder()
+  const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+  const controllable = (init) => {
+    let controllerRef = null
+    let aborted = false
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        const signal = init?.signal
+        if (signal !== undefined && signal !== null) {
+          const onAbort = () => {
+            aborted = true
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    return {
+      response,
+      isAborted: () => aborted,
+      push(value) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
+      },
+      pushRaw(text) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(text))
+      },
+      close() {
+        if (controllerRef === null) return
+        try { controllerRef.close() } catch { /* already closed */ }
+      },
+    }
+  }
+  let hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+  const streams = new Map()
+  const streamCalls = []
+  const rpcCalls = []
+  const localCalls = []
+  let rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: undefined }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let body = null
+    if (typeof init?.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = null }
+    }
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify(hostsPayload), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/stream')) {
+      streamCalls.push(body)
+      const stream = controllable(init)
+      streams.set(body.hostId, stream)
+      return stream.response
+    }
+    if (url.includes('/transport/rpc')) {
+      rpcCalls.push(body)
+      return rpcResponder(body)
+    }
+    localCalls.push({ url, init, body })
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: { passthrough: true } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 60000,
+    eventsRetryMs: 60000,
+  })
+  const rpcRequest = (rpcId, method, args) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
+  })
+  const resultRequest = async (rpcId, eventId, outcome = { kind: 'next' }) => {
+    const response = await router.fetch('api/$events/result', rpcRequest(rpcId, '$events/result', {
+      clientId: 'local-client',
+      eventId,
+      outcome,
+    }))
+    return response.json()
+  }
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[0]
+  const messages = []
+  socket.addEventListener('message', event => messages.push(JSON.parse(event.data)))
+
+  socket.send(JSON.stringify({ type: 'open', streamId: 'ev-1', endpoint: '$events', payload: { args: {} } }))
+  assert.equal(real.sent.length, 1)
+  assert.deepEqual(JSON.parse(real.sent[0]), {
+    type: 'open',
+    streamId: 'ev-1',
+    endpoint: '$events',
+    payload: { args: {} },
+  }, '$events open is forwarded to the local mux')
+  await waitFor(() => streams.size === 2, 'remote events streams open for every host')
+  assert.equal(streamCalls.length, 2)
+  assert.deepEqual(streamCalls.map(call => call.hostId).sort(), ['host-1', 'host-2'])
+  for (const call of streamCalls) {
+    assert.equal(call.endpoint, '$events')
+    assert.deepEqual(call.args, {})
+    assert.match(call.connectionId, /^mhh-events-/)
+  }
+  assert.notEqual(streamCalls[0].connectionId, streamCalls[1].connectionId)
+  const connectionByHost = new Map(streamCalls.map(call => [call.hostId, call.connectionId]))
+
+  const host1 = streams.get('host-1')
+  const host2 = streams.get('host-2')
+  host1.push({ type: 'item', value: { type: 'emit', event: 'api-session/activity', args: ['s-pre', 123] } })
+  host1.push({ type: 'item', value: { type: 'ready', clientId: 'remote-c1', host: { home: '/home/1' } } })
+  host2.push({ type: 'item', value: { type: 'ready', clientId: 'remote-c2', host: { home: '/home/2' } } })
+  host1.push({ type: 'item', value: { type: 'emit', event: 'api-session/status', args: ['s1', true] } })
+  host1.push({ type: 'item', value: { type: 'emit', event: 'agent-preset/selected', args: ['x'] } })
+  host1.push({ type: 'item', value: { type: 'emit', event: 'api-session/added', args: [{ sessionId: 's-new', parentSessionId: 'p1', blank: false }] } })
+  host1.push({ type: 'item', value: { type: 'emit', event: 'api-session/added', args: [{ sessionId: 's-blank', blank: true }] } })
+  host1.push({ type: 'item', value: { type: 'emit', event: 'api-session/added', args: [{ sessionId: 's-sub', origin: 'subagent' }] } })
+  host1.push({ type: 'item', value: { type: 'emit', event: 'api-session/added', args: [{ sessionId: 's-side', origin: 'side' }] } })
+  host1.push({ type: 'item', value: { type: 'emit', event: 'api-session/removed', args: ['s-old'] } })
+  host1.push({ type: 'item', value: { type: 'waterfall', event: 'approval/request', eventId: 'r1', agentId: 's1', request: { sessionId: 's1', toolName: 'bash' } } })
+  host1.push({ type: 'item', value: { type: 'waterfall', event: 'other/event', eventId: 'r-other', agentId: 's1', request: {} } })
+  host2.push({ type: 'item', value: { type: 'waterfall', event: 'user-questions/request', eventId: 'r2', agentId: 't1', request: { question: 'q?' } } })
+  await delay(60)
+  assert.equal(messages.length, 0, 'remote frames wait for the local $events ready frame')
+
+  const localReady = { type: 'item', streamId: 'ev-1', value: { type: 'ready', clientId: 'local-c', host: { home: '/local' } } }
+  real.emit('message', { data: JSON.stringify(localReady) })
+  assert.deepEqual(messages[0], localReady, 'local ready is delivered first')
+  await waitFor(() => messages.some(message => message.value?.type === 'waterfall' && message.value.eventId === 'mhh:host-2:r2'), 'buffered remote frames flush after local ready')
+  await delay(40)
+  assert.equal(messages.filter(message => message.value?.type === 'ready').length, 1, 'remote ready frames are not forwarded')
+  assert.equal(messages.length, 10)
+  assert.ok(messages.every(message => message.streamId === 'ev-1'))
+  const values = messages.map(message => message.value)
+  const activity = values.find(value => value.type === 'emit' && value.event === 'api-session/activity')
+  assert.deepEqual(activity.args, ['mhh:host-1:s-pre', 123])
+  const status = values.find(value => value.type === 'emit' && value.event === 'api-session/status')
+  assert.deepEqual(status.args, ['mhh:host-1:s1', true])
+  assert.ok(!values.some(value => value.type === 'emit' && value.event === 'agent-preset/selected'), 'unrelated remote emits are dropped')
+  const added = values.filter(value => value.type === 'emit' && value.event === 'api-session/added')
+  assert.equal(added.length, 4)
+  assert.deepEqual(added[0].args, [{ sessionId: 'mhh:host-1:s-new', parentSessionId: 'mhh:host-1:p1', blank: false }])
+  assert.deepEqual(added[1].args, [{ sessionId: 'mhh:host-1:s-blank', blank: true }])
+  assert.deepEqual(added[2].args, [{ sessionId: 'mhh:host-1:s-sub', origin: 'subagent' }])
+  assert.deepEqual(added[3].args, [{ sessionId: 'mhh:host-1:s-side', origin: 'side' }])
+  const removed = values.find(value => value.type === 'emit' && value.event === 'api-session/removed')
+  assert.deepEqual(removed.args, ['mhh:host-1:s-old'])
+  const approval = values.find(value => value.type === 'waterfall' && value.eventId === 'mhh:host-1:r1')
+  assert.deepEqual(approval, {
+    type: 'waterfall',
+    event: 'approval/request',
+    eventId: 'mhh:host-1:r1',
+    agentId: 'mhh:host-1:s1',
+    request: { sessionId: 'mhh:host-1:s1', toolName: 'bash' },
+  })
+  assert.ok(!values.some(value => value.type === 'waterfall' && value.event === 'other/event'), 'other remote waterfalls are dropped')
+  const question = values.find(value => value.type === 'waterfall' && value.eventId === 'mhh:host-2:r2')
+  assert.deepEqual(question, {
+    type: 'waterfall',
+    event: 'user-questions/request',
+    eventId: 'mhh:host-2:r2',
+    agentId: 'mhh:host-2:t1',
+    request: { question: 'q?' },
+  })
+
+  const rpcCountBefore = rpcCalls.length
+  const routed = await resultRequest('er1', 'mhh:host-1:r1', { kind: 'result', value: 'allowed-once' })
+  assert.equal(routed.rpcId, 'er1')
+  assert.equal(routed.result.ok, true)
+  assert.equal(rpcCalls.length, rpcCountBefore + 1)
+  assert.deepEqual(rpcCalls.at(-1), {
+    hostId: 'host-1',
+    endpoint: '$events/result',
+    args: { clientId: 'remote-c1', eventId: 'r1', outcome: { kind: 'result', value: 'allowed-once' } },
+    connectionId: connectionByHost.get('host-1'),
+  })
+  const localCountBefore = localCalls.length
+  const rpcCountBeforeRepeat = rpcCalls.length
+  const repeated = await resultRequest('er2', 'mhh:host-1:r1')
+  assert.equal(repeated.result.value.passthrough, true, 'a handled event result is not routed twice')
+  assert.equal(rpcCalls.length, rpcCountBeforeRepeat)
+  assert.equal(localCalls.length, localCountBefore + 1)
+  const localResult = await resultRequest('er3', 'local-event')
+  assert.equal(localResult.result.value.passthrough, true)
+  assert.equal(rpcCalls.length, rpcCountBeforeRepeat, 'unknown event ids stay local')
+  const routed2 = await resultRequest('er4', 'mhh:host-2:r2')
+  assert.equal(routed2.result.ok, true)
+  assert.deepEqual(rpcCalls.at(-1), {
+    hostId: 'host-2',
+    endpoint: '$events/result',
+    args: { clientId: 'remote-c2', eventId: 'r2', outcome: { kind: 'next' } },
+    connectionId: connectionByHost.get('host-2'),
+  })
+
+  host1.push({ type: 'item', value: { type: 'waterfall', event: 'approval/request', eventId: 'r3', agentId: 's1', request: { toolName: 'edit' } } })
+  await waitFor(() => messages.some(message => message.value?.type === 'waterfall' && message.value.eventId === 'mhh:host-1:r3'), 'third waterfall arrives')
+  rpcResponder = async () => new Response(JSON.stringify({
+    ok: false,
+    error: { code: 'gateway/interactions-forbidden', message: 'not allowed', details: { reason: 'x' } },
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const failed = await resultRequest('er5', 'mhh:host-1:r3')
+  assert.deepEqual(failed.result, {
+    ok: false,
+    error: { code: 'gateway/interactions-forbidden', message: 'not allowed', details: { reason: 'x' } },
+  })
+  rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: undefined }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const afterFailure = await resultRequest('er6', 'mhh:host-1:r3')
+  assert.equal(afterFailure.result.value.passthrough, true, 'failed event results are also removed from the event map')
+
+  host1.push({ type: 'item', value: { type: 'waterfall', event: 'approval/request', eventId: 'r4', agentId: 's1', request: {} } })
+  await waitFor(() => messages.some(message => message.value?.type === 'waterfall' && message.value.eventId === 'mhh:host-1:r4'), 'fourth waterfall arrives')
+  host1.push({ type: 'item', value: { type: 'cancel', eventId: 'r4' } })
+  await waitFor(() => messages.some(message => message.value?.type === 'cancel' && message.value.eventId === 'mhh:host-1:r4'), 'remote cancel is forwarded')
+  const rpcCountBeforeCancelResult = rpcCalls.length
+  const afterCancel = await resultRequest('er7', 'mhh:host-1:r4')
+  assert.equal(afterCancel.result.value.passthrough, true)
+  assert.equal(rpcCalls.length, rpcCountBeforeCancelResult)
+
+  host1.push({ type: 'item', value: { type: 'waterfall', event: 'approval/request', eventId: 'r5', agentId: 's1', request: {} } })
+  await waitFor(() => messages.some(message => message.value?.type === 'waterfall' && message.value.eventId === 'mhh:host-1:r5'), 'fifth waterfall arrives')
+  host1.close()
+  await waitFor(() => messages.some(message => message.value?.type === 'cancel' && message.value.eventId === 'mhh:host-1:r5'), 'remote stream end cancels pending events')
+  host2.push({ type: 'item', value: { type: 'emit', event: 'api-session/status', args: ['t2', false] } })
+  await waitFor(() => messages.some(message => message.value?.type === 'emit' && message.value.event === 'api-session/status' && message.value.args[0] === 'mhh:host-2:t2'), 'other hosts keep streaming after one stream ends')
+  assert.ok(!messages.some(message => message.streamId === 'ev-1' && (message.type === 'end' || message.type === 'error')), 'a remote stream end does not close local $events')
+  host2.push({ type: 'item', value: { type: 'waterfall', event: 'user-questions/request', eventId: 'r6', agentId: 't1', request: {} } })
+  await waitFor(() => messages.some(message => message.value?.type === 'waterfall' && message.value.eventId === 'mhh:host-2:r6'), 'sixth waterfall arrives')
+  host2.push({ type: 'end' })
+  await waitFor(() => messages.some(message => message.value?.type === 'cancel' && message.value.eventId === 'mhh:host-2:r6'), 'remote end frame cancels pending events')
+
+  streams.clear()
+  socket.send(JSON.stringify({ type: 'open', streamId: 'ev-2', endpoint: '$events', payload: { args: {} } }))
+  await waitFor(() => streams.size === 2, 'remote events streams reopen for the next local generation')
+  const host1Next = streams.get('host-1')
+  const host2Next = streams.get('host-2')
+  real.emit('message', { data: JSON.stringify({ type: 'item', streamId: 'ev-2', value: { type: 'ready', clientId: 'local-c2', host: { home: '/local' } } }) })
+  host1Next.push({ type: 'item', value: { type: 'ready', clientId: 'remote-c1b', host: { home: '/home/1' } } })
+  host2Next.push({ type: 'item', value: { type: 'ready', clientId: 'remote-c2b', host: { home: '/home/2' } } })
+  host1Next.push({ type: 'item', value: { type: 'waterfall', event: 'approval/request', eventId: 'r7', agentId: 's1', request: {} } })
+  await waitFor(() => messages.some(message => message.value?.type === 'waterfall' && message.value.eventId === 'mhh:host-1:r7'), 'waterfall for the second generation arrives')
+  assert.equal(messages.filter(message => message.streamId === 'ev-2' && message.value?.type === 'ready').length, 1, 'each local generation receives only its own ready frame')
+  const sentBeforeCancel = real.sent.length
+  socket.send(JSON.stringify({ type: 'cancel', streamId: 'ev-2' }))
+  await waitFor(() => host1Next.isAborted() && host2Next.isAborted(), 'local $events cancel aborts every remote events fetch')
+  assert.equal(real.sent.length, sentBeforeCancel + 1)
+  assert.deepEqual(JSON.parse(real.sent.at(-1)), { type: 'cancel', streamId: 'ev-2' })
+  const rpcCountBeforeAbortResult = rpcCalls.length
+  const afterAbort = await resultRequest('er8', 'mhh:host-1:r7')
+  assert.equal(afterAbort.result.value.passthrough, true, 'event map is cleared when local $events is cancelled')
+  assert.equal(rpcCalls.length, rpcCountBeforeAbortResult)
+
+  streams.clear()
+  socket.send(JSON.stringify({ type: 'open', streamId: 'ev-3', endpoint: '$events', payload: { args: {} } }))
+  await waitFor(() => streams.size === 2, 'remote events streams open for the third generation')
+  const host1Third = streams.get('host-1')
+  const host2Third = streams.get('host-2')
+  real.emit('close', {})
+  await waitFor(() => host1Third.isAborted() && host2Third.isAborted(), 'real socket close aborts remote events fetches')
+})
+
+await test('Transport router follows host changes and reconnects remote $events streams', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const encoder = new TextEncoder()
+  const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+  const controllable = (init) => {
+    let controllerRef = null
+    let aborted = false
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        const signal = init?.signal
+        if (signal !== undefined && signal !== null) {
+          const onAbort = () => {
+            aborted = true
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    return {
+      response,
+      isAborted: () => aborted,
+      push(value) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
+      },
+    }
+  }
+  let hostsPayload = { hosts: [{ id: 'host-1' }] }
+  const streamCalls = []
+  const activeStreams = new Map()
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let body = null
+    if (typeof init?.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = null }
+    }
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify(hostsPayload), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/stream')) {
+      const stream = controllable(init)
+      streamCalls.push({ body, stream })
+      activeStreams.set(body.hostId, stream)
+      return stream.response
+    }
+    if (url.includes('/transport/rpc')) {
+      return new Response(JSON.stringify({ ok: true, value: undefined }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response(JSON.stringify({ type: 'server-response', rpcId: body?.rpcId, result: { ok: true, value: {} } }), { status: 200 })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 25,
+    eventsRetryMs: 25,
+    eventsRetryMaxMs: 80,
+  })
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[0]
+  const callsFor = hostId => streamCalls.filter(call => call.body.hostId === hostId)
+  try {
+    socket.send(JSON.stringify({ type: 'open', streamId: 'ev', endpoint: '$events', payload: { args: {} } }))
+    await waitFor(() => callsFor('host-1').length === 1, 'initial host events stream opens')
+    assert.match(callsFor('host-1')[0].body.connectionId, /^mhh-events-/)
+
+    hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+    await waitFor(() => callsFor('host-2').length === 1, 'added host starts an events stream')
+    assert.equal(callsFor('host-1').length, 1, 'existing hosts are not connected twice')
+
+    const host1Stream = activeStreams.get('host-1')
+    const host2Stream = activeStreams.get('host-2')
+    await delay(70)
+    assert.equal(callsFor('host-2').length, 1, 'refresh cycles do not duplicate a host connection')
+
+    hostsPayload = { hosts: [{ id: 'host-2' }] }
+    await waitFor(() => host1Stream.isAborted(), 'removed host events stream is aborted')
+    await delay(70)
+    assert.equal(callsFor('host-1').length, 1, 'removed hosts are not reconnected')
+    assert.equal(callsFor('host-2').length, 1, 'remaining hosts keep their connection')
+
+    const host2FirstConnection = callsFor('host-2')[0].body.connectionId
+    host2Stream.push({ type: 'end' })
+    await waitFor(() => callsFor('host-2').length === 2, 'ended remote events stream reconnects')
+    assert.notEqual(callsFor('host-2')[1].body.connectionId, host2FirstConnection, 'reconnect uses a new connection id')
+    const host2Second = activeStreams.get('host-2')
+    host2Second.push({ type: 'item', value: { type: 'ready', clientId: 'remote-c2', host: {} } })
+    host2Second.push({ type: 'error', error: { code: 'boom', message: 'failed', details: {} } })
+    await waitFor(() => callsFor('host-2').length === 3, 'failed remote events stream reconnects')
+    assert.notEqual(callsFor('host-2')[2].body.connectionId, callsFor('host-2')[1].body.connectionId, 'each reconnect gets a fresh connection id')
+
+    const callsBeforeClose = streamCalls.length
+    real.emit('close', {})
+    await delay(120)
+    assert.equal(streamCalls.length, callsBeforeClose, 'socket close clears reconnect timers')
+  } finally {
+    real.emit('close', {})
+  }
+})
+
+await test('Transport router bounds and aborts $events host refreshes', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  let hostsMode = 'hang'
+  const hostsCalls = []
+  const streamCalls = []
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      hostsCalls.push(init)
+      if (hostsMode === 'hang') {
+        return await new Promise((resolve, reject) => {
+          const signal = init?.signal
+          const abort = () => reject(new DOMException('aborted', 'AbortError'))
+          if (signal !== undefined && signal !== null) {
+            if (signal.aborted) abort()
+            else signal.addEventListener('abort', abort, { once: true })
+          }
+        })
+      }
+      return new Response(JSON.stringify({ hosts: [{ id: 'host-1' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url.includes('/transport/stream')) {
+      streamCalls.push(JSON.parse(init.body))
+      return new Response(new ReadableStream({
+        start(controller) {
+          const signal = init?.signal
+          if (signal === undefined || signal === null) return
+          const onAbort = () => {
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        },
+      }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    }
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: null,
+      result: { ok: true, value: {} },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 60000,
+    eventsRetryMs: 60000,
+  })
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[0]
+  try {
+    socket.send(JSON.stringify({ type: 'open', streamId: 'ev-hang', endpoint: '$events', payload: { args: {} } }))
+    await waitFor(() => hostsCalls.length === 1, 'the first $events host refresh starts')
+    const firstSignal = hostsCalls[0]?.signal
+    assert.ok(firstSignal, 'the hosts refresh carries an abort signal')
+    socket.send(JSON.stringify({ type: 'cancel', streamId: 'ev-hang' }))
+    await waitFor(() => firstSignal.aborted, 'local $events cancel aborts the hanging hosts request')
+
+    hostsMode = 'ok'
+    socket.send(JSON.stringify({ type: 'open', streamId: 'ev-next', endpoint: '$events', payload: { args: {} } }))
+    await waitFor(() => hostsCalls.length === 2, 'the next $events stream refreshes hosts again')
+    await waitFor(() => streamCalls.some(call => call.hostId === 'host-1'), 'host events streams open after the aborted refresh')
+    socket.send(JSON.stringify({ type: 'cancel', streamId: 'ev-next' }))
+  } finally {
+    real.emit('close', {})
+  }
+
+  hostsMode = 'hang'
+  hostsCalls.length = 0
+  const timeoutRouter = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 60000,
+    eventsRetryMs: 60000,
+    eventsHostsTimeoutMs: 30,
+  })
+  const timeoutSocket = timeoutRouter.createWebSocket('http://local.test/api/remote.mux')
+  const timeoutReal = wsInstances.at(-1)
+  try {
+    timeoutSocket.send(JSON.stringify({ type: 'open', streamId: 'ev-timeout', endpoint: '$events', payload: { args: {} } }))
+    await waitFor(() => hostsCalls.length === 1, 'the timeout router host refresh starts')
+    const signal = hostsCalls[0]?.signal
+    assert.ok(signal, 'the timeout refresh carries a signal')
+    await waitFor(() => signal.aborted, 'the hosts refresh times out')
+  } finally {
+    timeoutReal.emit('close', {})
+  }
+})
+
+await test('Transport router composes host-wide streams and routes workspace calls', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const encoder = new TextEncoder()
+  const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+  const controllable = (init) => {
+    let controllerRef = null
+    let aborted = false
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        const signal = init?.signal
+        if (signal !== undefined && signal !== null) {
+          const onAbort = () => {
+            aborted = true
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    return {
+      response,
+      isAborted: () => aborted,
+      push(value) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
+      },
+      pushRaw(text) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(text))
+      },
+      close() {
+        if (controllerRef === null) return
+        try { controllerRef.close() } catch { /* already closed */ }
+      },
+    }
+  }
+  let hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+  const streamCalls = []
+  const streamsByKey = new Map()
+  const streamsForKey = (key) => streamCalls.filter(call => `${call.body.endpoint}:${call.body.hostId}` === key)
+  const latestStream = (endpoint, hostId) => streamsByKey.get(`${endpoint}:${hostId}`)
+  const rpcCalls = []
+  const localCalls = []
+  let rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: {} }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let body = null
+    if (typeof init?.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = null }
+    }
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify(hostsPayload), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/stream')) {
+      const stream = controllable(init)
+      streamCalls.push({ body, stream })
+      streamsByKey.set(`${body.endpoint}:${body.hostId}`, stream)
+      return stream.response
+    }
+    if (url.includes('/transport/rpc')) {
+      rpcCalls.push(body)
+      return rpcResponder(body)
+    }
+    localCalls.push({ url, init, body })
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: { passthrough: true } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 60000,
+    eventsRetryMs: 20,
+    eventsRetryMaxMs: 60,
+    baselineTimeoutMs: 200,
+  })
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[0]
+  const messages = []
+  socket.addEventListener('message', event => messages.push(JSON.parse(event.data)))
+  const openLocal = (streamId, endpoint, args = {}) => {
+    socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } }))
+  }
+  const localFrame = (frame) => real.emit('message', { data: JSON.stringify(frame) })
+  const localItem = (streamId, value) => localFrame({ type: 'item', streamId, value })
+  const localEnd = (streamId) => localFrame({ type: 'end', streamId })
+  const valuesFor = (streamId) => messages.filter(message => message.streamId === streamId && message.type === 'item').map(message => message.value)
+  const rpcRequest = (rpcId, method, args) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
+  })
+
+  // session/control baseline composition, virtualization, and late baseline conversion.
+  openLocal('c1', 'session/control')
+  assert.deepEqual(JSON.parse(real.sent.at(-1)), { type: 'open', streamId: 'c1', endpoint: 'session/control', payload: { args: {} } }, 'control open is forwarded to the local mux')
+  await waitFor(() => latestStream('session/control', 'host-1') && latestStream('session/control', 'host-2'), 'control streams open for every host')
+  localItem('c1', { type: 'baseline', value: { projections: { 'local-s': { asOfSeq: 5, values: { title: 'Local' } } } } })
+  latestStream('session/control', 'host-1').push({
+    type: 'item',
+    value: {
+      type: 'baseline',
+      value: {
+        projections: {
+          s1: { asOfSeq: 1, values: { title: 'R1', subagentCatalog: [{ id: 'child-1', mode: 'one-shot' }] } },
+        },
+      },
+    },
+  })
+  latestStream('session/control', 'host-2').push({
+    type: 'item',
+    value: { type: 'baseline', value: { projections: { s2: { asOfSeq: 2, values: { title: 'R2' } } } } },
+  })
+  await waitFor(() => valuesFor('c1').some(value => value.type === 'baseline'), 'control baseline is synthesized')
+  const controlBaselines = valuesFor('c1').filter(value => value.type === 'baseline')
+  assert.equal(controlBaselines.length, 1, 'exactly one control baseline is delivered')
+  const controlProjections = controlBaselines[0].value.projections
+  assert.deepEqual(Object.keys(controlProjections).sort(), ['local-s', 'mhh:host-1:s1', 'mhh:host-2:s2'])
+  assert.equal(controlProjections['mhh:host-1:s1'].values.title, 'R1')
+  assert.equal(controlProjections['mhh:host-1:s1'].values.subagentCatalog[0].id, 'mhh:host-1:child-1', 'control baseline subagentCatalog ids are virtualized')
+  latestStream('session/control', 'host-1').push({
+    type: 'item',
+    value: {
+      type: 'projection',
+      sessionId: 's1',
+      seq: 2,
+      changes: [
+        { key: 'title', val: 'R1b' },
+        { key: 'subagentCatalog', val: [{ id: 'child-2', mode: 'one-shot' }] },
+      ],
+    },
+  })
+  await waitFor(() => valuesFor('c1').some(value => value.type === 'projection'), 'remote control projection arrives')
+  const controlProjection = valuesFor('c1').find(value => value.type === 'projection')
+  assert.equal(controlProjection.sessionId, 'mhh:host-1:s1')
+  assert.equal(controlProjection.changes[1].val[0].id, 'mhh:host-1:child-2')
+  localItem('c1', { type: 'projection', sessionId: 'local-s', seq: 6, changes: [{ key: 'title', val: 'Local2' }] })
+  await waitFor(() => valuesFor('c1').some(value => value.type === 'projection' && value.sessionId === 'local-s'), 'local control projection passes through unchanged')
+
+  // A remote baseline that arrives after the timeout becomes projection frames.
+  openLocal('c2', 'session/control')
+  await waitFor(() => streamsForKey('session/control:host-1').length === 2 && streamsForKey('session/control:host-2').length === 2, 'second control generation opens remote streams')
+  const c2Host1 = streamsForKey('session/control:host-1').at(-1).stream
+  const c2Host2 = streamsForKey('session/control:host-2').at(-1).stream
+  localItem('c2', { type: 'baseline', value: { projections: {} } })
+  c2Host1.push({ type: 'item', value: { type: 'baseline', value: { projections: { s1: { asOfSeq: 1, values: { title: 'Early' } } } } } })
+  await waitFor(() => valuesFor('c2').some(value => value.type === 'baseline'), 'control baseline flushes after the timeout without the late host')
+  assert.deepEqual(Object.keys(valuesFor('c2').find(value => value.type === 'baseline').value.projections), ['mhh:host-1:s1'])
+  c2Host2.push({ type: 'item', value: { type: 'baseline', value: { projections: { s2: { asOfSeq: 3, values: { title: 'Late', subagentCatalog: [{ id: 'child-3', mode: 'one-shot' }] } } } } } })
+  await waitFor(() => valuesFor('c2').some(value => value.type === 'projection' && value.sessionId === 'mhh:host-2:s2'), 'late control baseline becomes a projection frame')
+  const lateProjection = valuesFor('c2').find(value => value.type === 'projection' && value.sessionId === 'mhh:host-2:s2')
+  assert.equal(lateProjection.seq, 3)
+  assert.equal(lateProjection.changes.find(change => change.key === 'subagentCatalog').val[0].id, 'mhh:host-2:child-3')
+
+  // Pending composed increments are bounded and dropped when the baseline times out.
+  openLocal('c3', 'session/control')
+  await waitFor(() => streamsForKey('session/control:host-1').length === 3 && streamsForKey('session/control:host-2').length === 3, 'third control generation opens remote streams')
+  for (let index = 0; index < 1200; index += 1) {
+    localItem('c3', { type: 'projection', sessionId: 'local-s', seq: index, changes: [{ key: 'title', val: `T${index}` }] })
+  }
+  localItem('c3', { type: 'baseline', value: { projections: {} } })
+  streamsForKey('session/control:host-1').at(-1).stream.push({ type: 'item', value: { type: 'baseline', value: { projections: {} } } })
+  streamsForKey('session/control:host-2').at(-1).stream.push({ type: 'item', value: { type: 'baseline', value: { projections: {} } } })
+  await waitFor(() => valuesFor('c3').some(value => value.type === 'baseline'), 'bounded control baseline flushes')
+  assert.equal(valuesFor('c3').filter(value => value.type === 'projection').length, 1000, 'pending increments are capped at 1000')
+
+  openLocal('c4', 'session/control')
+  await waitFor(() => streamsForKey('session/control:host-1').length === 4 && streamsForKey('session/control:host-2').length === 4, 'fourth control generation opens remote streams')
+  for (let index = 0; index < 50; index += 1) {
+    localItem('c4', { type: 'projection', sessionId: 'local-s', seq: index, changes: [{ key: 'title', val: `D${index}` }] })
+  }
+  await delay(300)
+  localItem('c4', { type: 'baseline', value: { projections: {} } })
+  streamsForKey('session/control:host-1').at(-1).stream.push({ type: 'item', value: { type: 'baseline', value: { projections: {} } } })
+  streamsForKey('session/control:host-2').at(-1).stream.push({ type: 'item', value: { type: 'baseline', value: { projections: {} } } })
+  await waitFor(() => valuesFor('c4').some(value => value.type === 'baseline'), 'timed-out control baseline still flushes later')
+  assert.equal(valuesFor('c4').filter(value => value.type === 'projection').length, 0, 'pending increments are discarded when the baseline times out')
+
+  // sessionStatus/follow baseline merge and changed virtualization.
+  openLocal('st1', 'sessionStatus/follow')
+  await waitFor(() => latestStream('sessionStatus/follow', 'host-1') && latestStream('sessionStatus/follow', 'host-2'), 'status streams open for every host')
+  const statusItem = (sessionId, completedTurn) => ({ sessionId, completedTurn, failed: false, readTurn: completedTurn, manualUnread: false })
+  localItem('st1', { type: 'baseline', items: [statusItem('local-s', 1)] })
+  latestStream('sessionStatus/follow', 'host-1').push({ type: 'item', value: { type: 'baseline', items: [statusItem('s1', 2)] } })
+  latestStream('sessionStatus/follow', 'host-2').push({ type: 'item', value: { type: 'baseline', items: [statusItem('s2', 3)] } })
+  await waitFor(() => valuesFor('st1').some(value => value.type === 'baseline'), 'status baseline is synthesized')
+  const statusBaselines = valuesFor('st1').filter(value => value.type === 'baseline')
+  assert.equal(statusBaselines.length, 1, 'exactly one status baseline is delivered')
+  assert.deepEqual(statusBaselines[0].items.map(item => item.sessionId), ['local-s', 'mhh:host-1:s1', 'mhh:host-2:s2'])
+  latestStream('sessionStatus/follow', 'host-1').push({ type: 'item', value: { type: 'changed', state: statusItem('s1', 4) } })
+  await waitFor(() => valuesFor('st1').some(value => value.type === 'changed'), 'remote status change arrives')
+  assert.equal(valuesFor('st1').find(value => value.type === 'changed').state.sessionId, 'mhh:host-1:s1')
+  localItem('st1', { type: 'changed', state: statusItem('local-s', 5) })
+  await waitFor(() => valuesFor('st1').some(value => value.type === 'changed' && value.state.sessionId === 'local-s'), 'local status change passes through unchanged')
+
+  // Delayed status baseline becomes changed frames.
+  openLocal('st2', 'sessionStatus/follow')
+  await waitFor(() => streamsForKey('sessionStatus/follow:host-1').length === 2 && streamsForKey('sessionStatus/follow:host-2').length === 2, 'second status generation opens remote streams')
+  const st2Host1 = streamsForKey('sessionStatus/follow:host-1').at(-1).stream
+  const st2Host2 = streamsForKey('sessionStatus/follow:host-2').at(-1).stream
+  localItem('st2', { type: 'baseline', items: [] })
+  st2Host1.push({ type: 'item', value: { type: 'baseline', items: [statusItem('s1', 2)] } })
+  await waitFor(() => valuesFor('st2').some(value => value.type === 'baseline'), 'status baseline flushes after the timeout')
+  st2Host2.push({ type: 'item', value: { type: 'baseline', items: [statusItem('s2', 3), statusItem('s3', 4)] } })
+  await waitFor(() => valuesFor('st2').filter(value => value.type === 'changed').length === 2, 'late status baseline becomes changed frames')
+  assert.deepEqual(valuesFor('st2').filter(value => value.type === 'changed').map(value => value.state.sessionId), ['mhh:host-2:s2', 'mhh:host-2:s3'])
+
+  // workspace/follow baseline merge, increment virtualization, and workspace routing.
+  openLocal('w1', 'workspace/follow')
+  await waitFor(() => latestStream('workspace/follow', 'host-1') && latestStream('workspace/follow', 'host-2'), 'workspace streams open for every host')
+  const workspaceView = (workspaceId, environmentId, path, title, sessionIds) => ({
+    workspaceId, defaultEnvironmentId: environmentId, path, title, sessionIds,
+  })
+  localItem('w1', {
+    type: 'baseline',
+    value: {
+      items: [workspaceView('lw1', 'le1', '/local/a', 'Local', ['ls1'])],
+      environments: [{ environmentId: 'le1', resources: [{ path: '/local/a' }] }],
+      archivedSessionIds: ['la'],
+      pinnedSessionIds: ['lp'],
+    },
+  })
+  latestStream('workspace/follow', 'host-1').push({
+    type: 'item',
+    value: {
+      type: 'baseline',
+      value: {
+        items: [workspaceView('w1', 'e1', '/remote/a', 'RA', ['s1'])],
+        environments: [{ environmentId: 'e1', resources: [{ path: '/remote/a' }] }],
+        archivedSessionIds: ['s1'],
+        pinnedSessionIds: ['s1'],
+      },
+    },
+  })
+  latestStream('workspace/follow', 'host-2').push({
+    type: 'item',
+    value: {
+      type: 'baseline',
+      value: {
+        items: [workspaceView('w2', 'e2', '/remote/b', 'RB', ['t1'])],
+        environments: [{ environmentId: 'e2', resources: [{ path: '/remote/b' }, { path: '/remote/a' }] }],
+        archivedSessionIds: [],
+        pinnedSessionIds: [],
+      },
+    },
+  })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'baseline'), 'workspace baseline is synthesized')
+  const workspaceBaseline = valuesFor('w1').find(value => value.type === 'baseline')
+  assert.equal(valuesFor('w1').filter(value => value.type === 'baseline').length, 1, 'exactly one workspace baseline is delivered')
+  assert.deepEqual(workspaceBaseline.value.items.map(item => item.workspaceId), ['lw1', 'mhh:host-1:w1', 'mhh:host-2:w2'])
+  assert.deepEqual(workspaceBaseline.value.environments.map(env => env.environmentId), ['le1', 'mhh:host-1:e1', 'mhh:host-2:e2'])
+  assert.deepEqual(workspaceBaseline.value.archivedSessionIds, ['la', 'mhh:host-1:s1'])
+  assert.deepEqual(workspaceBaseline.value.pinnedSessionIds, ['lp', 'mhh:host-1:s1'])
+  assert.equal(workspaceBaseline.value.items[1].defaultEnvironmentId, 'mhh:host-1:e1')
+  assert.deepEqual(workspaceBaseline.value.items[1].sessionIds, ['mhh:host-1:s1'])
+  const host1Workspace = latestStream('workspace/follow', 'host-1')
+  host1Workspace.push({
+    type: 'item',
+    value: {
+      type: 'upsert',
+      workspace: workspaceView('w3', 'e3', '/remote/c', 'RC', ['s4']),
+    },
+  })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'upsert'), 'remote workspace upsert arrives')
+  const upsert = valuesFor('w1').find(value => value.type === 'upsert')
+  assert.equal(upsert.workspace.workspaceId, 'mhh:host-1:w3')
+  assert.equal(upsert.workspace.defaultEnvironmentId, 'mhh:host-1:e3')
+  assert.deepEqual(upsert.workspace.sessionIds, ['mhh:host-1:s4'])
+  latestStream('workspace/follow', 'host-2').push({ type: 'item', value: { type: 'remove', workspaceId: 'w2' } })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'remove'), 'remote workspace remove arrives')
+  assert.equal(valuesFor('w1').find(value => value.type === 'remove').workspaceId, 'mhh:host-2:w2')
+  host1Workspace.push({ type: 'item', value: { type: 'order', workspaceIds: ['w3', 'w1'] } })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'order'), 'remote workspace order arrives')
+  assert.deepEqual(valuesFor('w1').find(value => value.type === 'order').workspaceIds, ['lw1', 'mhh:host-1:w3', 'mhh:host-1:w1'])
+  host1Workspace.push({ type: 'item', value: { type: 'archived', archivedSessionIds: ['s1', 's3'] } })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'archived'), 'remote archived set arrives')
+  assert.deepEqual(valuesFor('w1').find(value => value.type === 'archived').archivedSessionIds, ['la', 'mhh:host-1:s1', 'mhh:host-1:s3'])
+  host1Workspace.push({ type: 'item', value: { type: 'pinned', pinnedSessionIds: ['s3'] } })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'pinned'), 'remote pinned set arrives')
+  assert.deepEqual(valuesFor('w1').find(value => value.type === 'pinned').pinnedSessionIds, ['lp', 'mhh:host-1:s3'])
+  host1Workspace.push({ type: 'item', value: { type: 'environment', environment: { environmentId: 'e3', resources: [{ path: '/remote/c' }] } } })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'environment'), 'remote environment arrives')
+  assert.equal(valuesFor('w1').find(value => value.type === 'environment').environment.environmentId, 'mhh:host-1:e3')
+  host1Workspace.push({ type: 'item', value: { type: 'environmentRemoved', environmentId: 'e3' } })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'environmentRemoved'), 'remote environment removal arrives')
+  assert.equal(valuesFor('w1').find(value => value.type === 'environmentRemoved').environmentId, 'mhh:host-1:e3')
+  localItem('w1', { type: 'upsert', workspace: workspaceView('lw2', 'le2', '/local/b', 'Local2', ['ls2']) })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'upsert' && value.workspace.workspaceId === 'lw2'), 'local workspace increment passes through unchanged')
+
+  // workspace/checkResources routes by workspace path; ambiguous paths use the first host.
+  rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: { unavailable: [] } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const checkFor = async (path) => {
+    const beforeRpc = rpcCalls.length
+    const beforeLocal = localCalls.length
+    await router.fetch('api/workspace/checkResources', rpcRequest('chk', 'workspace/checkResources', {
+      request: { resources: [{ path }] },
+    }))
+    return { rpc: rpcCalls.slice(beforeRpc), local: localCalls.slice(beforeLocal) }
+  }
+  const checkA = await checkFor('/remote/a')
+  assert.equal(checkA.rpc.length, 1)
+  assert.equal(checkA.rpc[0].hostId, 'host-1', 'ambiguous workspace paths use the first host')
+  assert.equal(checkA.rpc[0].endpoint, 'workspace/checkResources')
+  assert.deepEqual(checkA.rpc[0].args, { request: { resources: [{ path: '/remote/a' }] } })
+  const checkB = await checkFor('/remote/b')
+  assert.equal(checkB.rpc[0].hostId, 'host-2')
+  const checkLocal = await checkFor('/local/a')
+  assert.equal(checkLocal.rpc.length, 0, 'local paths stay on the local host')
+  assert.equal(checkLocal.local.length, 1)
+
+  // workspace/* unary calls with virtual ids route to the owning host and virtualize the response.
+  rpcResponder = async () => new Response(JSON.stringify({
+    ok: true,
+    value: {
+      workspace: {
+        workspaceId: 'w1',
+        defaultEnvironmentId: 'e1',
+        path: '/remote/a',
+        title: 'Renamed',
+        sessionIds: ['s1'],
+      },
+    },
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const renamed = await router.fetch('api/workspace/rename', rpcRequest('rn', 'workspace/rename', {
+    request: { workspaceId: 'mhh:host-1:w1', title: 'Renamed' },
+  }))
+  const renamedData = await renamed.json()
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.deepEqual(rpcCalls.at(-1).args, { request: { workspaceId: 'w1', title: 'Renamed' } })
+  assert.equal(renamedData.result.value.workspace.workspaceId, 'mhh:host-1:w1')
+  assert.equal(renamedData.result.value.workspace.defaultEnvironmentId, 'mhh:host-1:e1')
+  assert.deepEqual(renamedData.result.value.workspace.sessionIds, ['mhh:host-1:s1'])
+
+  // A late workspace baseline becomes one replace increment with the merged state in source order.
+  openLocal('w2', 'workspace/follow')
+  await waitFor(() => streamsForKey('workspace/follow:host-1').length === 2 && streamsForKey('workspace/follow:host-2').length === 2, 'second workspace generation opens remote streams')
+  const w2Host1 = streamsForKey('workspace/follow:host-1').at(-1).stream
+  const w2Host2 = streamsForKey('workspace/follow:host-2').at(-1).stream
+  localItem('w2', { type: 'baseline', value: { items: [], environments: [], archivedSessionIds: [], pinnedSessionIds: [] } })
+  w2Host1.push({ type: 'item', value: { type: 'baseline', value: { items: [workspaceView('x1', 'xe1', '/x/a', 'X', [])], environments: [], archivedSessionIds: [], pinnedSessionIds: [] } } })
+  await waitFor(() => valuesFor('w2').some(value => value.type === 'baseline'), 'workspace baseline flushes after the timeout')
+  w2Host2.push({
+    type: 'item',
+    value: {
+      type: 'baseline',
+      value: {
+        items: [workspaceView('y1', 'ye1', '/y/a', 'Y', ['ys1'])],
+        environments: [{ environmentId: 'ye1', resources: [{ path: '/y/a' }] }],
+        archivedSessionIds: ['ys1'],
+        pinnedSessionIds: ['ys1'],
+      },
+    },
+  })
+  await waitFor(() => valuesFor('w2').some(value => value.type === 'replace'), 'late workspace baseline becomes a replace increment')
+  const lateWorkspaceValues = valuesFor('w2')
+  assert.equal(lateWorkspaceValues.filter(value => value.type === 'replace').length, 1, 'exactly one replace increment is emitted')
+  assert.ok(!lateWorkspaceValues.some(value => ['upsert', 'environment', 'archived', 'pinned', 'remove', 'environmentRemoved'].includes(value.type)), 'late baselines do not emit individual increments')
+  const lateReplace = lateWorkspaceValues.find(value => value.type === 'replace')
+  assert.deepEqual(lateReplace.value.items.map(item => item.workspaceId), ['mhh:host-1:x1', 'mhh:host-2:y1'])
+  assert.deepEqual(lateReplace.value.environments.map(environment => environment.environmentId), ['mhh:host-2:ye1'])
+  assert.deepEqual(lateReplace.value.archivedSessionIds, ['mhh:host-2:ys1'])
+  assert.deepEqual(lateReplace.value.pinnedSessionIds, ['mhh:host-2:ys1'])
+
+  // session/searchStream merges matches, filters seen per host, and composes one done frame.
+  openLocal('q1', 'session/searchStream', {
+    request: { query: 'needle', seen: ['mhh:host-1:s1', 'mhh:host-2:t1', 'local-seen'] },
+  })
+  await waitFor(() => latestStream('session/searchStream', 'host-1') && latestStream('session/searchStream', 'host-2'), 'search streams open for every host')
+  const q1Host1 = latestStream('session/searchStream', 'host-1')
+  const q1Host2 = latestStream('session/searchStream', 'host-2')
+  const q1Calls = streamCalls.filter(call => call.body.endpoint === 'session/searchStream')
+  assert.deepEqual(q1Calls.find(call => call.body.hostId === 'host-1').body.args, { request: { query: 'needle', seen: ['s1'] } })
+  assert.deepEqual(q1Calls.find(call => call.body.hostId === 'host-2').body.args, { request: { query: 'needle', seen: ['t1'] } })
+  const localSearchOpen = real.sent.map(line => JSON.parse(line)).find(frame => frame.type === 'open' && frame.streamId === 'q1')
+  assert.deepEqual(localSearchOpen.payload.args, { request: { query: 'needle', seen: ['mhh:host-1:s1', 'mhh:host-2:t1', 'local-seen'] } }, 'local search keeps its original seen ids')
+  const searchItem = (sessionId) => ({ sessionId, title: sessionId, field: 'title', snippet: 'needle', highlights: [] })
+  localItem('q1', { type: 'matches', items: [searchItem('local-s')] })
+  q1Host1.push({ type: 'item', value: { type: 'matches', items: [searchItem('s1')] } })
+  await waitFor(() => valuesFor('q1').filter(value => value.type === 'matches').length === 2, 'local and remote matches arrive')
+  assert.deepEqual(valuesFor('q1').filter(value => value.type === 'matches').map(value => value.items[0].sessionId), ['local-s', 'mhh:host-1:s1'])
+  q1Host2.push({ type: 'item', value: { type: 'done', hasMore: true, available: true, complete: true } })
+  localItem('q1', { type: 'done', hasMore: false, available: true, complete: true })
+  localEnd('q1')
+  await delay(30)
+  assert.ok(!valuesFor('q1').some(value => value.type === 'done'), 'search waits for every source before done')
+  assert.ok(!messages.some(message => message.streamId === 'q1' && message.type === 'end'), 'local search end is held until the composed done')
+  q1Host1.push({ type: 'item', value: { type: 'done', hasMore: false, available: false, complete: false } })
+  await waitFor(() => valuesFor('q1').some(value => value.type === 'done'), 'composed search done arrives')
+  const searchDone = valuesFor('q1').find(value => value.type === 'done')
+  assert.deepEqual(searchDone, { type: 'done', hasMore: true, available: true, complete: true }, 'unavailable sources do not fail or block the composed search')
+  await waitFor(() => messages.some(message => message.streamId === 'q1' && message.type === 'end'), 'composed search end arrives')
+  assert.equal(messages.filter(message => message.streamId === 'q1' && message.type === 'end').length, 1, 'only one search end is sent')
+  assert.equal(valuesFor('q1').filter(value => value.type === 'done').length, 1, 'only one search done is sent')
+
+  // A failed remote search stream counts as done and does not reconnect.
+  const searchCallsBefore = streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length
+  openLocal('q2', 'session/searchStream', { request: { query: 'other' } })
+  await waitFor(() => streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length === searchCallsBefore + 2, 'second search opens remote streams')
+  const q2Calls = streamCalls.filter(call => call.body.endpoint === 'session/searchStream').slice(searchCallsBefore)
+  const q2Host1 = q2Calls.find(call => call.body.hostId === 'host-1').stream
+  const q2Host2 = q2Calls.find(call => call.body.hostId === 'host-2').stream
+  localItem('q2', { type: 'done', hasMore: false, available: true, complete: true })
+  q2Host1.push({ type: 'error', error: { code: 'boom', message: 'search failed', details: {} } })
+  q2Host2.push({ type: 'item', value: { type: 'done', hasMore: false, available: true, complete: true } })
+  await waitFor(() => valuesFor('q2').some(value => value.type === 'done'), 'failed remote search still completes')
+  const q2Done = valuesFor('q2').find(value => value.type === 'done')
+  assert.equal(q2Done.available, true, 'a failed remote search leaves the composed search available')
+  assert.equal(q2Done.complete, true, 'a failed remote search counts as complete so the built-in search does not retry')
+  await waitFor(() => messages.some(message => message.streamId === 'q2' && message.type === 'end'), 'failed remote search still ends')
+  await delay(80)
+  assert.equal(streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length, searchCallsBefore + 2, 'failed search streams do not reconnect')
+
+  // Local cancel aborts every remote search fetch.
+  openLocal('q3', 'session/searchStream', { request: { query: 'cancel' } })
+  await waitFor(() => streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length === searchCallsBefore + 4, 'third search opens remote streams')
+  const q3Calls = streamCalls.filter(call => call.body.endpoint === 'session/searchStream').slice(searchCallsBefore + 2)
+  socket.send(JSON.stringify({ type: 'cancel', streamId: 'q3' }))
+  await waitFor(() => q3Calls.every(call => call.stream.isAborted()), 'search cancel aborts remote fetches')
+  assert.deepEqual(JSON.parse(real.sent.at(-1)), { type: 'cancel', streamId: 'q3' })
+
+  // Multiple frames in one chunk are processed in order, progress is passed through, and a source stops after done.
+  const q4Before = streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length
+  openLocal('q4', 'session/searchStream', { request: { query: 'chunked' } })
+  await waitFor(() => streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length === q4Before + 2, 'fourth search opens remote streams')
+  const q4Calls = streamCalls.filter(call => call.body.endpoint === 'session/searchStream').slice(q4Before)
+  const q4Host1 = q4Calls.find(call => call.body.hostId === 'host-1').stream
+  const q4Host2 = q4Calls.find(call => call.body.hostId === 'host-2').stream
+  localItem('q4', { type: 'done', hasMore: false, available: true, complete: false, progress: { state: 'building' } })
+  localEnd('q4')
+  q4Host1.pushRaw(`${JSON.stringify({ type: 'item', value: { type: 'matches', items: [searchItem('s4')] } })}\n${JSON.stringify({ type: 'item', value: { type: 'done', hasMore: false, available: true, complete: true } })}\n`)
+  await waitFor(() => valuesFor('q4').some(value => value.type === 'matches' && value.items[0].sessionId === 'mhh:host-1:s4'), 'a chunk with matches and done processes both frames')
+  q4Host1.pushRaw(`${JSON.stringify({ type: 'item', value: { type: 'matches', items: [searchItem('late')] } })}\n`)
+  await delay(30)
+  assert.ok(!valuesFor('q4').some(value => value.type === 'matches' && value.items.some(item => item.sessionId === 'mhh:host-1:late')), 'matches after a source done are ignored')
+  q4Host2.push({ type: 'item', value: { type: 'done', hasMore: false, available: true, complete: true } })
+  await waitFor(() => valuesFor('q4').some(value => value.type === 'done'), 'composed search done arrives after a chunked source')
+  assert.deepEqual(
+    valuesFor('q4').find(value => value.type === 'done'),
+    { type: 'done', hasMore: false, available: true, complete: false, progress: { state: 'building' } },
+    'progress is passed through from an available local source',
+  )
+
+  // A follow router verifies host add/remove tracking, reconnects, and path map cleanup.
+  const followRouter = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 30,
+    eventsRetryMs: 20,
+    eventsRetryMaxMs: 60,
+    baselineTimeoutMs: 1000,
+  })
+  hostsPayload = { hosts: [{ id: 'host-1' }] }
+  const followSocket = followRouter.createWebSocket('http://local.test/api/remote.mux')
+  const followReal = wsInstances.at(-1)
+  const followMessages = []
+  followSocket.addEventListener('message', event => followMessages.push(JSON.parse(event.data)))
+  const followValues = (streamId) => followMessages.filter(message => message.streamId === streamId && message.type === 'item').map(message => message.value)
+  try {
+    const controlCallsBefore = streamsForKey('session/control:host-1').length
+    followSocket.send(JSON.stringify({ type: 'open', streamId: 'f1', endpoint: 'session/control', payload: { args: {} } }))
+    await waitFor(() => streamsForKey('session/control:host-1').length === controlCallsBefore + 1, 'follow control stream opens')
+    followReal.emit('message', { data: JSON.stringify({ type: 'item', streamId: 'f1', value: { type: 'baseline', value: { projections: {} } } }) })
+    streamsForKey('session/control:host-1').at(-1).stream.push({
+      type: 'item',
+      value: { type: 'baseline', value: { projections: { s1: { asOfSeq: 1, values: { title: 'One' } } } } },
+    })
+    await waitFor(() => followValues('f1').some(value => value.type === 'baseline'), 'follow control baseline arrives')
+    streamsForKey('session/control:host-1').at(-1).stream.push({ type: 'end' })
+    await waitFor(() => streamsForKey('session/control:host-1').length === controlCallsBefore + 2, 'ended control stream reconnects')
+    streamsForKey('session/control:host-1').at(-1).stream.push({
+      type: 'item',
+      value: { type: 'baseline', value: { projections: { s1: { asOfSeq: 2, values: { title: 'Two' } } } } },
+    })
+    await waitFor(() => followValues('f1').some(value => value.type === 'projection' && value.sessionId === 'mhh:host-1:s1'), 'reconnect baseline becomes projections')
+    const host2ControlCallsBefore = streamsForKey('session/control:host-2').length
+    hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+    await waitFor(() => streamsForKey('session/control:host-2').length === host2ControlCallsBefore + 1, 'added host opens a control stream')
+    streamsForKey('session/control:host-2').at(-1).stream.push({
+      type: 'item',
+      value: { type: 'baseline', value: { projections: { t1: { asOfSeq: 1, values: { title: 'T' } } } } },
+    })
+    await waitFor(() => followValues('f1').some(value => value.type === 'projection' && value.sessionId === 'mhh:host-2:t1'), 'added host baseline becomes projections')
+
+    // Workspace follow emits replace increments, prefers local paths, and releases paths on cancel/close.
+    const checkPath = async (path) => {
+      const rpcBefore = rpcCalls.length
+      const localBefore = localCalls.length
+      await followRouter.fetch('api/workspace/checkResources', rpcRequest('chk-follow', 'workspace/checkResources', {
+        request: { resources: [{ path }] },
+      }))
+      return {
+        rpcDelta: rpcCalls.length - rpcBefore,
+        localDelta: localCalls.length - localBefore,
+        hostId: rpcCalls.length > rpcBefore ? rpcCalls.at(-1).hostId : null,
+      }
+    }
+    const workspaceBaseline = (items) => ({
+      type: 'baseline',
+      value: { items, environments: [], archivedSessionIds: [], pinnedSessionIds: [] },
+    })
+    const fwHost1CallsBefore = streamsForKey('workspace/follow:host-1').length
+    const fwHost2CallsBefore = streamsForKey('workspace/follow:host-2').length
+    followSocket.send(JSON.stringify({ type: 'open', streamId: 'fw', endpoint: 'workspace/follow', payload: { args: {} } }))
+    await waitFor(() => streamsForKey('workspace/follow:host-1').length === fwHost1CallsBefore + 1 && streamsForKey('workspace/follow:host-2').length === fwHost2CallsBefore + 1, 'follow workspace streams open')
+    const fwHost1Stream = streamsForKey('workspace/follow:host-1').at(-1).stream
+    const fwHost2Stream = streamsForKey('workspace/follow:host-2').at(-1).stream
+    followReal.emit('message', { data: JSON.stringify({ type: 'item', streamId: 'fw', value: workspaceBaseline([workspaceView('lf1', 'lfe1', '/shared/follow', 'Local follow', [])]) }) })
+    fwHost1Stream.push({
+      type: 'item',
+      value: workspaceBaseline([
+        workspaceView('fw1', 'fe1', '/remote/follow', 'F', []),
+        workspaceView('fw-collide', 'fe-collide', '/shared/follow', 'Collide', []),
+      ]),
+    })
+    fwHost2Stream.push({
+      type: 'item',
+      value: workspaceBaseline([workspaceView('fw2', 'fe2', '/remote/follow2', 'F2', [])]),
+    })
+    await waitFor(() => followValues('fw').some(value => value.type === 'baseline'), 'follow workspace baseline arrives')
+    const localPriority = await checkPath('/shared/follow')
+    assert.equal(localPriority.rpcDelta, 0, 'a local workspace path wins over a colliding remote path')
+    assert.equal(localPriority.localDelta, 1)
+    const remotePath = await checkPath('/remote/follow')
+    assert.equal(remotePath.hostId, 'host-1', 'remote workspace paths route to the owning host')
+
+    // A reconnect baseline that omits a workspace replaces the merged state without individual removes.
+    const host1WorkspaceCalls = streamsForKey('workspace/follow:host-1').length
+    fwHost1Stream.push({ type: 'end' })
+    await waitFor(() => streamsForKey('workspace/follow:host-1').length === host1WorkspaceCalls + 1, 'ended workspace stream reconnects')
+    const reconnectedHost1 = streamsForKey('workspace/follow:host-1').at(-1).stream
+    reconnectedHost1.push({ type: 'item', value: workspaceBaseline([]) })
+    await waitFor(
+      () => followValues('fw').filter(value => value.type === 'replace').some(value => !value.value.items.some(item => item.workspaceId === 'mhh:host-1:fw1')),
+      'reconnect baseline replaces the merged workspace state',
+    )
+    assert.ok(!followValues('fw').some(value => value.type === 'remove' || value.type === 'environmentRemoved'), 'reconnects do not emit individual remove increments')
+    reconnectedHost1.push({
+      type: 'item',
+      value: workspaceBaseline([workspaceView('fw1', 'fe1', '/remote/follow', 'F', [])]),
+    })
+    await waitFor(
+      () => followValues('fw').filter(value => value.type === 'replace').some(value => value.value.items.some(item => item.workspaceId === 'mhh:host-1:fw1')),
+      'reconnect baseline restores the workspace',
+    )
+
+    // Removing a host emits a replace without remove/environmentRemoved so re-adding it can resurrect workspaces.
+    hostsPayload = { hosts: [{ id: 'host-2' }] }
+    await waitFor(() => reconnectedHost1.isAborted(), 'removed host workspace stream aborts')
+    await waitFor(
+      () => followValues('fw').at(-1).type === 'replace' && !followValues('fw').at(-1).value.items.some(item => item.workspaceId === 'mhh:host-1:fw1'),
+      'host removal replaces the merged workspace state',
+    )
+    assert.ok(!followValues('fw').some(value => value.type === 'remove' || value.type === 'environmentRemoved'), 'host removal does not emit individual remove increments')
+    const afterRemove = await checkPath('/remote/follow')
+    assert.equal(afterRemove.rpcDelta, 0, 'removed host workspace paths leave the path map')
+    assert.equal(afterRemove.localDelta, 1)
+
+    // Re-adding the host resurrects its workspace through a replace increment.
+    const host1CallsBeforeReadd = streamsForKey('workspace/follow:host-1').length
+    hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+    await waitFor(() => streamsForKey('workspace/follow:host-1').length === host1CallsBeforeReadd + 1, 're-added host opens a workspace stream')
+    streamsForKey('workspace/follow:host-1').at(-1).stream.push({
+      type: 'item',
+      value: workspaceBaseline([workspaceView('fw1', 'fe1', '/remote/follow', 'F', [])]),
+    })
+    await waitFor(
+      () => followValues('fw').at(-1).type === 'replace' && followValues('fw').at(-1).value.items.some(item => item.workspaceId === 'mhh:host-1:fw1'),
+      're-added host workspace is resurrected',
+    )
+    const afterReadd = await checkPath('/remote/follow')
+    assert.equal(afterReadd.hostId, 'host-1', 're-added host paths route again')
+
+    // Cancelling the composed workspace stream releases its paths.
+    assert.equal((await checkPath('/remote/follow2')).hostId, 'host-2')
+    followSocket.send(JSON.stringify({ type: 'cancel', streamId: 'fw' }))
+    await waitFor(() => !followValues('fw') || JSON.parse(followReal.sent.at(-1)).streamId === 'fw', 'workspace cancel reaches the local mux')
+    const afterCancel = await checkPath('/remote/follow2')
+    assert.equal(afterCancel.rpcDelta, 0, 'cancelled stream paths are released')
+    assert.equal(afterCancel.localDelta, 1)
+
+    // Closing the socket also releases paths owned by its composed streams.
+    const host2CallsBeforeClose = streamsForKey('workspace/follow:host-2').length
+    followSocket.send(JSON.stringify({ type: 'open', streamId: 'fw-close', endpoint: 'workspace/follow', payload: { args: {} } }))
+    await waitFor(() => streamsForKey('workspace/follow:host-2').length === host2CallsBeforeClose + 1, 'close test workspace streams open')
+    streamsForKey('workspace/follow:host-2').at(-1).stream.push({
+      type: 'item',
+      value: workspaceBaseline([workspaceView('fw2', 'fe2', '/remote/follow2', 'F2', [])]),
+    })
+    await waitFor(async () => (await checkPath('/remote/follow2')).hostId === 'host-2', 'close test workspace path routes')
+    followReal.emit('close', {})
+    const afterClose = await checkPath('/remote/follow2')
+    assert.equal(afterClose.rpcDelta, 0, 'socket close releases composed stream paths')
+    assert.equal(afterClose.localDelta, 1)
+    followSocket.send(JSON.stringify({ type: 'cancel', streamId: 'f1' }))
+    await waitFor(() => followValues('f1').length > 0 && JSON.parse(followReal.sent.at(-1)).streamId === 'f1', 'follow cancel reaches the local mux')
+  } finally {
+    followReal.emit('close', {})
+  }
+
+  real.emit('close', {})
+})
+
+await test('Transport router forwards remote stream uplinks and routes subagent, job, tool, and feedback calls', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const encoder = new TextEncoder()
+  const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+  const controllable = (init) => {
+    let controllerRef = null
+    let aborted = false
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        const signal = init?.signal
+        if (signal !== undefined && signal !== null) {
+          const onAbort = () => {
+            aborted = true
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    return {
+      response,
+      isAborted: () => aborted,
+      push(value) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
+      },
+      close() {
+        if (controllerRef === null) return
+        try { controllerRef.close() } catch { /* already closed */ }
+      },
+    }
+  }
+  const hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+  const streamCalls = []
+  const streamsByKey = new Map()
+  const streamsForKey = (key) => streamCalls.filter(call => `${call.body.endpoint}:${call.body.hostId}` === key)
+  const latestStream = (endpoint, hostId) => streamsByKey.get(`${endpoint}:${hostId}`)
+  const uplinkCalls = []
+  const rpcCalls = []
+  const localCalls = []
+  let releaseFirstUplink = null
+  let rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: {} }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let body = null
+    if (typeof init?.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = null }
+    }
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify(hostsPayload), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/stream/item')) {
+      uplinkCalls.push({ path: url, body })
+      if (body?.value?.sequence === 1 && releaseFirstUplink === null) {
+        await new Promise((resolve) => { releaseFirstUplink = resolve })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/stream/end')) {
+      uplinkCalls.push({ path: url, body })
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/stream')) {
+      const stream = controllable(init)
+      streamCalls.push({ body, stream })
+      streamsByKey.set(`${body.endpoint}:${body.hostId}`, stream)
+      return stream.response
+    }
+    if (url.includes('/transport/rpc')) {
+      rpcCalls.push(body)
+      return rpcResponder(body)
+    }
+    localCalls.push({ url, init, body })
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: { passthrough: true } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 60000,
+    eventsRetryMs: 60000,
+    baselineTimeoutMs: 200,
+  })
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[0]
+  const messages = []
+  socket.addEventListener('message', event => messages.push(JSON.parse(event.data)))
+  const openLocal = (streamId, endpoint, args = {}) => {
+    socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } }))
+  }
+  const valuesFor = (streamId) => messages.filter(message => message.streamId === streamId && message.type === 'item').map(message => message.value)
+  const rpcRequest = (rpcId, method, args) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
+  })
+
+  // terminal/attach uplinks reach the hub in order and are serialized per stream.
+  openLocal('term-1', 'terminal/attach', { agentId: 'mhh:host-1:s1', id: 't1' })
+  await waitFor(() => latestStream('terminal/attach', 'host-1') !== undefined, 'terminal attach stream opens')
+  const termCall = streamCalls.find(call => call.body.endpoint === 'terminal/attach')
+  assert.equal(termCall.body.hostId, 'host-1')
+  assert.deepEqual(termCall.body.args, { agentId: 's1', id: 't1' })
+  assert.match(termCall.body.connectionId, /^mhh-stream-/)
+  latestStream('terminal/attach', 'host-1').push({
+    type: 'item',
+    value: { type: 'snapshot', sequence: 0, screen: '', info: { id: 't1' }, writable: true },
+  })
+  await waitFor(() => valuesFor('term-1').length === 1, 'terminal snapshot arrives')
+  assert.equal(valuesFor('term-1')[0].type, 'snapshot')
+  socket.send(JSON.stringify({ type: 'item', streamId: 'term-1', value: { type: 'write', sequence: 1, data: 'a' } }))
+  socket.send(JSON.stringify({ type: 'item', streamId: 'term-1', value: { type: 'write', sequence: 2, data: 'b' } }))
+  socket.send(JSON.stringify({ type: 'end', streamId: 'term-1' }))
+  await waitFor(() => uplinkCalls.length === 1, 'the first uplink reaches the hub')
+  await delay(30)
+  assert.equal(uplinkCalls.length, 1, 'uplink calls are serialized per stream')
+  assert.equal(uplinkCalls[0].path, 'http://local.test/api/multi-host-hub/transport/stream/item')
+  assert.equal(uplinkCalls[0].body.hostId, 'host-1')
+  assert.equal(uplinkCalls[0].body.connectionId, termCall.body.connectionId)
+  assert.deepEqual(uplinkCalls[0].body.value, { type: 'write', sequence: 1, data: 'a' })
+  releaseFirstUplink()
+  await waitFor(() => uplinkCalls.length === 3, 'all terminal uplink frames reach the hub')
+  assert.deepEqual(uplinkCalls.map(call => call.path), [
+    'http://local.test/api/multi-host-hub/transport/stream/item',
+    'http://local.test/api/multi-host-hub/transport/stream/item',
+    'http://local.test/api/multi-host-hub/transport/stream/end',
+  ])
+  assert.deepEqual(uplinkCalls[1].body.value, { type: 'write', sequence: 2, data: 'b' })
+  assert.deepEqual(uplinkCalls[2].body, { hostId: 'host-1', connectionId: termCall.body.connectionId })
+  assert.ok(!real.sent.some(frame => frame.includes('term-1')), 'remote stream opens and uplinks do not reach the real mux')
+
+  // A cancel drops uplinks that have not started yet.
+  openLocal('term-2', 'terminal/attach', { agentId: 'mhh:host-1:s1', id: 't2' })
+  await waitFor(() => streamsForKey('terminal/attach:host-1').length === 2, 'the second terminal attach stream opens')
+  const term2Call = streamsForKey('terminal/attach:host-1').at(-1)
+  socket.send(JSON.stringify({ type: 'item', streamId: 'term-2', value: { type: 'write', sequence: 3, data: 'c' } }))
+  socket.send(JSON.stringify({ type: 'cancel', streamId: 'term-2' }))
+  await delay(50)
+  assert.equal(uplinkCalls.some(call => call.body.connectionId === term2Call.body.connectionId), false, 'cancelled streams drop pending uplinks')
+  assert.ok(term2Call.stream.isAborted(), 'cancelled terminal streams abort their remote fetch')
+
+  // Subagent calls and follow addresses route with raw child ids and virtualize responses.
+  rpcResponder = async (body) => new Response(JSON.stringify({
+    ok: true,
+    value: body.endpoint === 'subagents/prompt'
+      ? { childSessionId: 'child-1', subagentCatalog: [{ id: 'child-1', mode: 'continuable' }] }
+      : {},
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const promptResponse = await router.fetch('api/subagents/prompt', rpcRequest('sp1', 'subagents/prompt', {
+    request: {
+      requestId: 'req-1',
+      childSessionId: 'mhh:host-1:child-1',
+      delivery: 'queue',
+      content: [{ type: 'text', text: 'go' }],
+    },
+  }))
+  const promptData = await promptResponse.json()
+  assert.equal(promptData.result.ok, true)
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.equal(rpcCalls.at(-1).endpoint, 'subagents/prompt')
+  assert.equal(rpcCalls.at(-1).args.request.childSessionId, 'child-1')
+  assert.equal(promptData.result.value.childSessionId, 'mhh:host-1:child-1')
+  assert.equal(promptData.result.value.subagentCatalog[0].id, 'mhh:host-1:child-1', 'subagentCatalog entry ids are virtualized in subagent responses')
+  await router.fetch('api/subagents/interruptByUser', rpcRequest('si1', 'subagents/interruptByUser', {
+    childSessionId: 'mhh:host-1:child-1',
+  }))
+  assert.equal(rpcCalls.at(-1).args.childSessionId, 'child-1')
+  await router.fetch('api/subagents/selectModelByUser', rpcRequest('sm1', 'subagents/selectModelByUser', {
+    request: { childSessionId: 'mhh:host-1:child-1', provider: 'p', model: 'm' },
+  }))
+  assert.equal(rpcCalls.at(-1).args.request.childSessionId, 'child-1')
+
+  openLocal('sub-follow', 'session/follow', {
+    request: {
+      address: { kind: 'subagent', parentSessionId: 'mhh:host-1:parent-1', childSessionId: 'mhh:host-1:child-1' },
+      activate: true,
+      assistantStream: true,
+    },
+  })
+  await waitFor(() => latestStream('session/follow', 'host-1') !== undefined, 'subagent follow stream opens')
+  const subCall = streamCalls.find(call => call.body.endpoint === 'session/follow')
+  assert.equal(subCall.body.args.request.address.kind, 'subagent')
+  assert.equal(subCall.body.args.request.address.parentSessionId, 'parent-1')
+  assert.equal(subCall.body.args.request.address.childSessionId, 'child-1')
+  latestStream('session/follow', 'host-1').push({
+    type: 'item',
+    value: {
+      type: 'snapshot',
+      header: { id: 'child-1', parentSessionId: 'parent-1', childSessionId: 'child-1' },
+      cursor: 0,
+      records: [],
+      hasMore: false,
+      projections: {},
+    },
+  })
+  await waitFor(() => valuesFor('sub-follow').length === 1, 'subagent snapshot arrives')
+  const subSnapshot = valuesFor('sub-follow')[0]
+  assert.equal(subSnapshot.header.id, 'mhh:host-1:child-1')
+  assert.equal(subSnapshot.header.parentSessionId, 'mhh:host-1:parent-1')
+  assert.equal(subSnapshot.header.childSessionId, 'mhh:host-1:child-1')
+
+  // job, toolResults, sessionAutoResume, and feedback calls route by virtual session ids.
+  openLocal('job-list', 'job/list', { request: { sessionId: 'mhh:host-1:s1' } })
+  await waitFor(() => latestStream('job/list', 'host-1') !== undefined, 'job list stream opens')
+  assert.equal(streamCalls.find(call => call.body.endpoint === 'job/list').body.args.request.sessionId, 's1')
+  latestStream('job/list', 'host-1').push({
+    type: 'item',
+    value: { type: 'rows', jobs: [{ id: 'job-1', owner: 's1', kind: 'bash', label: 'build', status: 'running', startedAt: 1, output: { total: 0, earliest: 0 } }] },
+  })
+  await waitFor(() => valuesFor('job-list').length === 1, 'job list frame arrives')
+  assert.equal(valuesFor('job-list')[0].jobs[0].id, 'mhh:host-1:job-1', 'job list ids are virtualized')
+  assert.equal(valuesFor('job-list')[0].jobs[0].owner, 'mhh:host-1:s1', 'job list owners are virtualized')
+
+  openLocal('job-follow', 'job/follow', { request: { sessionId: 'mhh:host-1:s1', jobId: 'job-1' } })
+  await waitFor(() => latestStream('job/follow', 'host-1') !== undefined, 'job follow stream opens')
+  assert.equal(streamCalls.find(call => call.body.endpoint === 'job/follow').body.args.request.sessionId, 's1')
+  latestStream('job/follow', 'host-1').push({ type: 'item', value: { type: 'status', job: { id: 'job-1' } } })
+  await waitFor(() => valuesFor('job-follow').length === 1, 'job follow frame arrives')
+
+  const realSentBefore = real.sent.length
+  openLocal('job-local', 'job/follow', { request: { jobId: 'unowned-job' } })
+  await waitFor(() => real.sent.length > realSentBefore, 'job follow without a session stays local')
+  assert.ok(real.sent.at(-1).includes('job-local'))
+
+  openLocal('job-follow-virtual', 'job/follow', { request: { jobId: 'mhh:host-1:job-1' } })
+  await waitFor(() => streamsForKey('job/follow:host-1').length === 2, 'job follow with a virtual job id opens')
+  const virtualJobCall = streamsForKey('job/follow:host-1').at(-1)
+  assert.equal(virtualJobCall.body.hostId, 'host-1')
+  assert.deepEqual(virtualJobCall.body.args, { request: { jobId: 'job-1' } }, 'a virtual job id routes without a session id')
+  virtualJobCall.stream.push({ type: 'item', value: { type: 'status', job: { id: 'job-1', owner: 's1' } } })
+  await waitFor(() => valuesFor('job-follow-virtual').length === 1, 'virtual job follow frame arrives')
+  assert.equal(valuesFor('job-follow-virtual')[0].job.id, 'mhh:host-1:job-1', 'job follow ids are virtualized')
+  assert.equal(valuesFor('job-follow-virtual')[0].job.owner, 'mhh:host-1:s1', 'job follow owners are virtualized')
+
+  await router.fetch('api/job/kill', rpcRequest('jk1', 'job/kill', {
+    request: { sessionId: 'mhh:host-1:s1', jobId: 'mhh:host-1:job-1' },
+  }))
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.deepEqual(rpcCalls.at(-1).args, { request: { sessionId: 's1', jobId: 'job-1' } }, 'job kill rewrites virtual session and job ids')
+  await router.fetch('api/job/kill', rpcRequest('jk2', 'job/kill', { request: { jobId: 'mhh:host-1:job-1' } }))
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.deepEqual(rpcCalls.at(-1).args, { request: { jobId: 'job-1' } }, 'job kill routes by a virtual job id alone')
+
+  openLocal('tool-watch', 'toolResults/watch', { request: { sessionId: 'mhh:host-1:s1', seq: 3 } })
+  await waitFor(() => latestStream('toolResults/watch', 'host-1') !== undefined, 'tool results stream opens')
+  assert.equal(streamCalls.find(call => call.body.endpoint === 'toolResults/watch').body.args.request.sessionId, 's1')
+  latestStream('toolResults/watch', 'host-1').push({
+    type: 'item',
+    value: { available: true, value: { sessionId: 'literal-value', jobId: 'literal-job', nested: [{ sessionId: 'nested-s' }] } },
+  })
+  await waitFor(() => valuesFor('tool-watch').length === 1, 'tool results frame arrives')
+  assert.deepEqual(
+    valuesFor('tool-watch')[0],
+    { available: true, value: { sessionId: 'literal-value', jobId: 'literal-job', nested: [{ sessionId: 'nested-s' }] } },
+    'tool result JSON payload ids are not rewritten',
+  )
+
+  await router.fetch('api/messageFeedback/list', rpcRequest('mf1', 'messageFeedback/list', {
+    request: { sessionId: 'mhh:host-1:s1' },
+  }))
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.equal(rpcCalls.at(-1).args.request.sessionId, 's1')
+  await router.fetch('api/sessionFeedback/record', rpcRequest('sf1', 'sessionFeedback/record', {
+    request: { sessionId: 'mhh:host-1:s1', text: 'note' },
+  }))
+  assert.equal(rpcCalls.at(-1).args.request.sessionId, 's1')
+  await router.fetch('api/fileUploads/upload', rpcRequest('fu1', 'fileUploads/upload', {
+    agentId: 'mhh:host-1:s1',
+    request: { data: 'aGk=', name: 'a.txt' },
+  }))
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.equal(rpcCalls.at(-1).args.agentId, 's1')
+  await router.fetch('api/session/attachment', rpcRequest('sa1', 'session/attachment', {
+    request: { sessionId: 'mhh:host-1:s1', attachmentId: 'att-1' },
+  }))
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.equal(rpcCalls.at(-1).args.request.sessionId, 's1')
+  assert.equal(localCalls.length, 0, 'routed calls never reach the local host')
+
+  // Generic routing only treats id-like argument keys as virtual ids, never content.
+  const localBeforeContent = localCalls.length
+  const rpcBeforeContent = rpcCalls.length
+  await router.fetch('api/session/custom', rpcRequest('foo1', 'session/custom', { foo: 'mhh:host-1:s1' }))
+  assert.equal(rpcCalls.length, rpcBeforeContent, 'unknown argument keys with virtual-looking strings do not route')
+  assert.equal(localCalls.length, localBeforeContent + 1, 'unknown argument keys stay local')
+  const contentRoute = await router.fetch('api/session/prompt', rpcRequest('foo2', 'session/prompt', {
+    request: {
+      sessionId: 'mhh:host-1:s1',
+      mode: 'queue',
+      content: [{ type: 'text', text: 'mhh:host-2:other-host-content' }],
+    },
+  }))
+  assert.equal(contentRoute.status, 200)
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.equal(rpcCalls.at(-1).args.request.sessionId, 's1')
+  assert.deepEqual(rpcCalls.at(-1).args.request.content, [{ type: 'text', text: 'mhh:host-2:other-host-content' }], 'prompt content is not rewritten or used for host selection')
+  const mixedContent = await router.fetch('api/session/prompt', rpcRequest('foo3', 'session/prompt', {
+    request: {
+      sessionId: 'mhh:host-1:s1',
+      mode: 'queue',
+      content: [{ type: 'text', text: 'mentions mhh:host-2:s2 in the body' }],
+    },
+  }))
+  const mixedContentData = await mixedContent.json()
+  assert.equal(mixedContentData.result.ok, true, 'another host in prompt content does not trigger mixed-host rejection')
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+
+  // sessionAutoResume/decide splits virtual ids per host and keeps local ids local.
+  rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: null }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const decideResponse = await router.fetch('api/sessionAutoResume/decide', rpcRequest('ar1', 'sessionAutoResume/decide', {
+    decision: {
+      resume: ['mhh:host-1:s1', 'local-s'],
+      dismiss: ['mhh:host-2:s2'],
+      acknowledge: ['mhh:host-1:run-1'],
+    },
+  }))
+  const decideData = await decideResponse.json()
+  assert.equal(decideData.rpcId, 'ar1')
+  assert.equal(decideData.result.ok, true)
+  const host1Decide = rpcCalls.find(call => call.endpoint === 'sessionAutoResume/decide' && call.hostId === 'host-1')
+  const host2Decide = rpcCalls.find(call => call.endpoint === 'sessionAutoResume/decide' && call.hostId === 'host-2')
+  assert.ok(host1Decide && host2Decide, 'decide reaches each host with virtual ids')
+  assert.deepEqual(host1Decide.args, { decision: { resume: ['s1'], dismiss: [], acknowledge: ['run-1'] } })
+  assert.deepEqual(host2Decide.args, { decision: { resume: [], dismiss: ['s2'], acknowledge: [] } })
+  const localDecide = localCalls.at(-1)
+  assert.equal(localDecide.body.method, 'sessionAutoResume/decide')
+  assert.deepEqual(localDecide.body.payload.args, { decision: { resume: ['local-s'], dismiss: [], acknowledge: [] } })
+
+  rpcResponder = async (body) => {
+    if (body.hostId === 'host-2') {
+      return new Response(JSON.stringify({
+        ok: false,
+        error: { code: 'job/not-found', message: 'missing', details: { sessionId: 's2', jobId: 'job-1' } },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response(JSON.stringify({ ok: true, value: null }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+  const decideFailResponse = await router.fetch('api/sessionAutoResume/decide', rpcRequest('ar2', 'sessionAutoResume/decide', {
+    resume: ['mhh:host-1:s1'],
+    dismiss: ['mhh:host-2:s2'],
+  }))
+  const decideFailData = await decideFailResponse.json()
+  assert.equal(decideFailData.rpcId, 'ar2')
+  assert.equal(decideFailData.result.ok, false, 'a failed host decide fails the combined call')
+  assert.equal(decideFailData.result.error.code, 'job/not-found')
+  assert.equal(decideFailData.result.error.details.sessionId, 'mhh:host-2:s2', 'decide error details are virtualized')
+  assert.equal(decideFailData.result.error.details.jobId, 'mhh:host-2:job-1')
+
+  socket.close()
+})
+
+await test('Transport router proxies uploads and composes office preview events', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const encoder = new TextEncoder()
+  const controllable = (init) => {
+    let controllerRef = null
+    let aborted = false
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        const signal = init?.signal
+        if (signal !== undefined && signal !== null) {
+          const onAbort = () => {
+            aborted = true
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    return {
+      response,
+      isAborted: () => aborted,
+      push(value) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
+      },
+      close() {
+        if (controllerRef === null) return
+        try { controllerRef.close() } catch { /* already closed */ }
+      },
+    }
+  }
+  let hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+  const streamCalls = []
+  const streamsByKey = new Map()
+  const latestStream = (endpoint, hostId) => streamsByKey.get(`${endpoint}:${hostId}`)
+  const rpcCalls = []
+  const localCalls = []
+  const uploadCalls = []
+  let localAvailability = false
+  let hostsFail = false
+  let rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: {} }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let body = null
+    if (typeof init?.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = null }
+    }
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      if (hostsFail) return new Response('down', { status: 503 })
+      return new Response(JSON.stringify(hostsPayload), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/upload')) {
+      uploadCalls.push({ url, init })
+      return new Response(JSON.stringify({
+        ok: true,
+        value: { receiptId: 'receipt-u', file: { attachmentId: 'att-u', name: 'a.txt', bytes: 3 } },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/stream')) {
+      const stream = controllable(init)
+      streamCalls.push({ body, stream })
+      streamsByKey.set(`${body.endpoint}:${body.hostId}`, stream)
+      return stream.response
+    }
+    if (url.includes('/transport/rpc')) {
+      rpcCalls.push(body)
+      return rpcResponder(body)
+    }
+    localCalls.push({ url, init, body })
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: body?.method === 'officePreview/availability' ? { local: localAvailability } : { passthrough: true } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 20,
+    eventsRetryMs: 20,
+    eventsRetryMaxMs: 60,
+    baselineTimeoutMs: 200,
+  })
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[0]
+  const messages = []
+  socket.addEventListener('message', event => messages.push(JSON.parse(event.data)))
+  const openLocal = (streamId, endpoint, args = {}) => {
+    socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } }))
+  }
+  const localItem = (streamId, value) => real.emit('message', { data: JSON.stringify({ type: 'item', streamId, value }) })
+  const valuesFor = (streamId) => messages.filter(message => message.streamId === streamId && message.type === 'item').map(message => message.value)
+  const rpcRequest = (rpcId, method, args) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
+  })
+
+  // officePreview/events composes every host without a baseline and virtualizes document ids.
+  openLocal('op-events', 'officePreview/events')
+  assert.deepEqual(JSON.parse(real.sent.at(-1)), {
+    type: 'open',
+    streamId: 'op-events',
+    endpoint: 'officePreview/events',
+    payload: { args: {} },
+  }, 'office events open is forwarded to the local mux')
+  await waitFor(
+    () => latestStream('officePreview/events', 'host-1') !== undefined && latestStream('officePreview/events', 'host-2') !== undefined,
+    'office events streams open for every host',
+  )
+  const host1EventsCall = streamCalls.find(call => call.body.endpoint === 'officePreview/events' && call.body.hostId === 'host-1')
+  const host2EventsCall = streamCalls.find(call => call.body.endpoint === 'officePreview/events' && call.body.hostId === 'host-2')
+  assert.match(host1EventsCall.body.connectionId, /^mhh-stream-/)
+  assert.match(host2EventsCall.body.connectionId, /^mhh-stream-/)
+  assert.notEqual(host1EventsCall.body.connectionId, host2EventsCall.body.connectionId)
+  assert.deepEqual(host1EventsCall.body.args, {})
+  latestStream('officePreview/events', 'host-1').push({
+    type: 'item',
+    value: { documentId: 'doc-1', event: { kind: 'callback', type: 1, payload: 'a' } },
+  })
+  latestStream('officePreview/events', 'host-2').push({
+    type: 'item',
+    value: { documentId: 'doc-2', event: { kind: 'callback', type: 2, payload: 'b' } },
+  })
+  localItem('op-events', { documentId: 'local-doc', event: { kind: 'callback', type: 3, payload: 'l' } })
+  await waitFor(() => valuesFor('op-events').length === 3, 'office events from every source arrive')
+  const eventValues = valuesFor('op-events')
+  assert.ok(!eventValues.some(value => value.type === 'baseline'), 'office events deliver no baseline')
+  assert.deepEqual(eventValues.map(value => value.documentId).sort(), ['local-doc', 'mhh:host-1:doc-1', 'mhh:host-2:doc-2'])
+
+  const host1EventCallsBefore = streamCalls.filter(call => call.body.endpoint === 'officePreview/events' && call.body.hostId === 'host-1').length
+  latestStream('officePreview/events', 'host-1').push({ type: 'end' })
+  await waitFor(
+    () => streamCalls.filter(call => call.body.endpoint === 'officePreview/events' && call.body.hostId === 'host-1').length === host1EventCallsBefore + 1,
+    'an ended office events stream reconnects',
+  )
+  const reconnectedCall = streamCalls.filter(call => call.body.endpoint === 'officePreview/events' && call.body.hostId === 'host-1').at(-1)
+  assert.notEqual(reconnectedCall.body.connectionId, host1EventsCall.body.connectionId)
+
+  hostsPayload = { hosts: [{ id: 'host-1' }] }
+  await waitFor(() => latestStream('officePreview/events', 'host-2').isAborted(), 'a removed host office events stream aborts')
+
+  // sessionAutoResume/watch composes each host's latest view without a baseline.
+  hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+  openLocal('auto-watch', 'sessionAutoResume/watch')
+  assert.deepEqual(JSON.parse(real.sent.at(-1)), {
+    type: 'open',
+    streamId: 'auto-watch',
+    endpoint: 'sessionAutoResume/watch',
+    payload: { args: {} },
+  }, 'auto-resume open is forwarded to the local mux')
+  await waitFor(
+    () => latestStream('sessionAutoResume/watch', 'host-1') !== undefined && latestStream('sessionAutoResume/watch', 'host-2') !== undefined,
+    'auto-resume streams open for every host',
+  )
+  const host1AutoCall = streamCalls.find(call => call.body.endpoint === 'sessionAutoResume/watch' && call.body.hostId === 'host-1')
+  assert.deepEqual(host1AutoCall.body.args, {}, 'auto-resume streams open without arguments')
+  localItem('auto-watch', {
+    previousRun: 'settled',
+    selectionLimit: 4,
+    items: [{ sessionId: 'local-s', status: 'awaiting-decision' }],
+    earlierRuns: [{ runId: 'local-run', startedAt: 5, items: [{ sessionId: 'local-earlier', status: 'resumed' }] }],
+  })
+  latestStream('sessionAutoResume/watch', 'host-1').push({
+    type: 'item',
+    value: {
+      previousRun: 'settled',
+      selectionLimit: 5,
+      items: [{ sessionId: 's1', status: 'awaiting-decision' }],
+      earlierRuns: [{ runId: 'run-1', startedAt: 1, items: [{ sessionId: 's2', status: 'resumed' }] }],
+    },
+  })
+  latestStream('sessionAutoResume/watch', 'host-2').push({
+    type: 'item',
+    value: {
+      previousRun: 'unsettled',
+      selectionLimit: 9,
+      items: [{ sessionId: 's3', status: 'failed' }],
+      earlierRuns: [{ runId: 'run-2', startedAt: 3, items: [{ sessionId: 's4', status: 'resumed' }] }],
+    },
+  })
+  await waitFor(() => valuesFor('auto-watch').length === 3, 'each view change emits a composed auto-resume view')
+  const autoValues = valuesFor('auto-watch')
+  assert.ok(!autoValues.some(value => value.type === 'baseline'), 'auto-resume composes no baseline')
+  const lastAuto = autoValues.at(-1)
+  assert.equal(lastAuto.previousRun, 'settled', 'the local view supplies previousRun')
+  assert.equal(lastAuto.selectionLimit, 4, 'the local view supplies selectionLimit')
+  assert.deepEqual(
+    lastAuto.items.map(item => item.sessionId).sort(),
+    ['local-s', 'mhh:host-1:s1', 'mhh:host-2:s3'],
+    'auto-resume items are merged and virtualized',
+  )
+  assert.deepEqual(
+    lastAuto.earlierRuns.map(run => run.runId),
+    ['mhh:host-1:run-1', 'mhh:host-2:run-2', 'local-run'],
+    'earlier runs are sorted oldest first by startedAt and virtualized',
+  )
+  assert.equal(lastAuto.earlierRuns[0].items[0].sessionId, 'mhh:host-1:s2', 'earlier run session ids are virtualized')
+  assert.equal(lastAuto.earlierRuns[1].items[0].sessionId, 'mhh:host-2:s4')
+  assert.equal(lastAuto.earlierRuns[2].items[0].sessionId, 'local-earlier')
+  hostsPayload = { hosts: [{ id: 'host-1' }] }
+  await waitFor(() => latestStream('sessionAutoResume/watch', 'host-2').isAborted(), 'a removed host auto-resume stream aborts')
+  await waitFor(
+    () => valuesFor('auto-watch').at(-1).items.every(item => !String(item.sessionId).startsWith('mhh:host-2:')),
+    'removing a host drops its auto-resume items',
+  )
+
+  // officePreview/open virtualizes documentId in stream frames and routes by workspaceFileScopeId.
+  openLocal('op-open', 'officePreview/open', {
+    workspaceFileScopeId: 'mhh:host-1:s1',
+    request: { address: 'addr', owner: 'tab', revision: 1, path: 'doc.docx' },
+  })
+  await waitFor(() => latestStream('officePreview/open', 'host-1') !== undefined, 'office open stream opens')
+  const openCall = streamCalls.find(call => call.body.endpoint === 'officePreview/open')
+  assert.equal(openCall.body.hostId, 'host-1')
+  assert.equal(openCall.body.args.workspaceFileScopeId, 's1')
+  assert.equal(openCall.body.args.request.path, 'doc.docx')
+  latestStream('officePreview/open', 'host-1').push({ type: 'item', value: { kind: 'stage', stage: 'document' } })
+  latestStream('officePreview/open', 'host-1').push({
+    type: 'item',
+    value: { kind: 'opened', document: { documentId: 'doc-1', info: {}, format: 'docx', version: '1', rendering: {} } },
+  })
+  await waitFor(() => valuesFor('op-open').length === 2, 'office open frames arrive')
+  assert.equal(valuesFor('op-open')[0].kind, 'stage')
+  assert.equal(valuesFor('op-open')[1].document.documentId, 'mhh:host-1:doc-1')
+
+  // officePreview/command routes virtual document ids to raw ids and virtualizes the response.
+  rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: { documentId: 'doc-1' } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const commandResponse = await router.fetch('api/officePreview/command', rpcRequest('op-cmd', 'officePreview/command', {
+    documentId: 'mhh:host-1:doc-1',
+    request: { op: 'mouse', type: 0, x: 1, y: 2, count: 1, buttons: 0, modifiers: 0 },
+  }))
+  const commandData = await commandResponse.json()
+  assert.equal(rpcCalls.at(-1).hostId, 'host-1')
+  assert.equal(rpcCalls.at(-1).endpoint, 'officePreview/command')
+  assert.equal(rpcCalls.at(-1).args.documentId, 'doc-1')
+  assert.equal(commandData.result.value.documentId, 'mhh:host-1:doc-1')
+
+  // officePreview/availability combines the local answer with every remote host.
+  hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+  localAvailability = false
+  rpcResponder = async (body) => new Response(JSON.stringify({
+    ok: true,
+    value: body.endpoint === 'officePreview/availability' ? { local: body.hostId === 'host-1' } : {},
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const availabilityLocalBefore = localCalls.length
+  const availabilityRpcBefore = rpcCalls.length
+  const availabilityResponse = await router.fetch('api/officePreview/availability', rpcRequest('op-avail', 'officePreview/availability', {}))
+  const availabilityData = await availabilityResponse.json()
+  assert.equal(availabilityData.rpcId, 'op-avail', 'availability echoes the rpc id')
+  assert.equal(availabilityData.result.ok, true)
+  assert.equal(availabilityData.result.value.local, true, 'a remote host enables availability')
+  assert.equal(localCalls.length, availabilityLocalBefore + 1, 'availability asks the local host')
+  const availabilityCalls = rpcCalls.slice(availabilityRpcBefore)
+  assert.deepEqual(availabilityCalls.map(call => call.endpoint), ['officePreview/availability', 'officePreview/availability'])
+  assert.deepEqual(availabilityCalls.map(call => call.hostId).sort(), ['host-1', 'host-2'])
+  assert.ok(availabilityCalls.every(call => Object.keys(call.args).length === 0), 'availability remote calls have no args')
+
+  localAvailability = false
+  rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: { local: false } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+  const unavailableData = await (await router.fetch('api/officePreview/availability', rpcRequest('op-avail-2', 'officePreview/availability', {}))).json()
+  assert.equal(unavailableData.rpcId, 'op-avail-2')
+  assert.equal(unavailableData.result.value.local, false, 'availability stays false when every host answers false')
+
+  localAvailability = true
+  const localAvailableData = await (await router.fetch('api/officePreview/availability', rpcRequest('op-avail-3', 'officePreview/availability', {}))).json()
+  assert.equal(localAvailableData.result.value.local, true, 'the local answer alone enables availability')
+
+  localAvailability = false
+  hostsFail = true
+  const rpcBeforeHostFailure = rpcCalls.length
+  const localBeforeHostFailure = localCalls.length
+  const hostFailureData = await (await router.fetch('api/officePreview/availability', rpcRequest('op-avail-4', 'officePreview/availability', {}))).json()
+  assert.equal(hostFailureData.rpcId, 'op-avail-4')
+  assert.equal(hostFailureData.result.value.local, false, 'a failed host list falls back to the local answer')
+  assert.equal(localCalls.length, localBeforeHostFailure + 1)
+  assert.equal(rpcCalls.length, rpcBeforeHostFailure, 'a failed host list makes no remote availability calls')
+  hostsFail = false
+
+  // __DSH_FILE_UPLOAD__.fetch forwards virtual session uploads through the hub and leaves local uploads alone.
+  const uploadSignal = new AbortController().signal
+  const uploadInit = {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: 'raw-bytes',
+    signal: uploadSignal,
+    duplex: 'half',
+  }
+  const uploadResponse = await router.uploadFetch(
+    'api/session/uploadFileBinary?sessionId=mhh:host-1:s1&name=a.txt&mediaType=image%2Fpng',
+    uploadInit,
+  )
+  assert.equal(uploadResponse.status, 200)
+  assert.equal(uploadCalls.length, 1)
+  const uploaded = uploadCalls[0]
+  const uploadedUrl = new URL(uploaded.url)
+  assert.equal(uploadedUrl.pathname, '/api/multi-host-hub/transport/upload')
+  assert.equal(uploadedUrl.searchParams.get('hostId'), 'host-1')
+  assert.equal(uploadedUrl.searchParams.get('sessionId'), 's1')
+  assert.equal(uploadedUrl.searchParams.get('name'), 'a.txt')
+  assert.equal(uploadedUrl.searchParams.get('mediaType'), 'image/png')
+  assert.equal(uploaded.init.method, 'POST')
+  assert.equal(uploaded.init.headers, uploadInit.headers, 'upload headers and content type are preserved')
+  assert.equal(uploaded.init.body, 'raw-bytes')
+  assert.equal(uploaded.init.signal, uploadSignal, 'upload cancellation is preserved')
+  assert.equal(uploaded.init.duplex, 'half', 'the streaming duplex option is preserved')
+
+  const localUploadBefore = localCalls.length
+  const localUploadInit = {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: 'local-bytes',
+  }
+  await router.uploadFetch('api/session/uploadFileBinary?sessionId=local-1&name=l.txt', localUploadInit)
+  assert.equal(localCalls.length, localUploadBefore + 1, 'local uploads pass through to the local host')
+  const localUpload = localCalls.at(-1)
+  assert.equal(localUpload.url, 'api/session/uploadFileBinary?sessionId=local-1&name=l.txt')
+  assert.equal(localUpload.init, localUploadInit, 'local upload init is passed through unchanged')
+  assert.equal(uploadCalls.length, 1, 'local uploads never reach the hub')
+
+  const streamBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('stream-bytes'))
+      controller.close()
+    },
+  })
+  await router.uploadFetch('api/session/uploadFileBinary?sessionId=mhh:host-1:s1&name=b.bin', {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: streamBody,
+  })
+  assert.equal(uploadCalls.length, 2)
+  assert.equal(uploadCalls[1].init.duplex, 'half', 'a streaming upload body gets duplex half when omitted')
+
+  socket.close()
+})
+
 function listenersLeft(context) {
   let count = 0
   for (const handlers of context.listeners.values()) count += handlers.size
@@ -1455,7 +5047,7 @@ await test('Client bundle registers the sidebar entry and main page with complet
     throw new Error(`unexpected require ${id}`)
   })
   loadedClientPlugin = plugin
-  assert.deepEqual(plugin.inject, ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus'])
+  assert.deepEqual(plugin.inject, ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus', 'sessions'])
   assert.equal(typeof plugin.apply, 'function')
 
   const registrations = []
@@ -1635,11 +5227,8 @@ await test('Client bundle registers the sidebar entry and main page with complet
   assert.ok(remotePanelText.includes('Remote one'), 'session panel shows the session title')
   assert.ok(remotePanelText.includes('Work desktop'), 'session panel shows the host name')
   assert.ok(remotePanelText.includes('Loading conversation…'), 'session panel shows its loading state')
-  assert.ok(remotePanelText.includes('Open on host'), 'session panel offers the host fallback link')
-  const openLink = findOne(remoteExpanded, node => node.type === 'a' && treeText(node) === 'Open on host')
-  assert.equal(openLink.props.href, 'https://host.example/#session=r1')
-  assert.equal(openLink.props.target, '_blank')
-  assert.equal(openLink.props.rel, 'noopener noreferrer')
+  assert.ok(!remotePanelText.includes('Open on host'), 'session panel has no Open on host link')
+  assert.equal(findOne(remoteExpanded, node => node.type === 'a'), undefined, 'session panel renders no links')
   const textarea = findOne(remoteExpanded, node => node.type === 'textarea')
   assert.ok(textarea, 'session panel has a composer')
   assert.equal(textarea.props.placeholder, 'Message this session…')
@@ -2149,6 +5738,539 @@ await test('Client bundle registers the sidebar entry and main page with complet
   plugin.apply(secondCtx)
   for (const cleanup of [...cleanups].reverse()) cleanup()
   assert.deepEqual(selected, [null], 'disposal returns to the conversation when this plugin owns the panel')
+})
+
+await test('Client sidebar opens remote sessions in the built-in conversation UI', async () => {
+  const plugin = loadedClientPlugin
+  assert.ok(plugin, 'client plugin is loaded')
+  const registrations = []
+  const selected = []
+  const refreshCalls = []
+  const openCalls = []
+  let openThrows = false
+  let enDict = null
+  const ctx = {
+    effect(fn) {
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    locale: {
+      register(ns, dicts) {
+        enDict = dicts.en
+        return () => {}
+      },
+      bind(ns) {
+        return (key, params) => makeT(enDict)(key, params)
+      },
+    },
+    slots: {
+      inject(slot, callback) {
+        return callback()
+      },
+      register(options, component) {
+        registrations.push({ options, component })
+        return () => {}
+      },
+      entries() {
+        return []
+      },
+      subscribe() {
+        return () => {}
+      },
+    },
+    layout: {
+      panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
+      selectPanel(id) {
+        selected.push(id)
+      },
+    },
+    uiWorkspace: {
+      openSession(id) {
+        openCalls.push(id)
+        if (openThrows) throw new Error('built-in conversation unavailable')
+      },
+    },
+    sessions: {
+      async refresh() {
+        refreshCalls.push(1)
+        return true
+      },
+    },
+  }
+  plugin.apply(ctx)
+  const sidebarRegistration = registrations.find(registration => registration.options.name === 'sidebar.workspaces')
+  assert.ok(sidebarRegistration, 'sidebar workspace list is registered')
+  const injected = sidebarRegistration.options.inject()
+  assert.equal(typeof injected.refreshSessions, 'function', 'sidebar can refresh the session catalog')
+  assert.equal(typeof injected.refreshSessions(), 'object', 'refreshSessions returns the catalog refresh promise')
+  refreshCalls.length = 0
+  const savedTransportMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
+  delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+
+  await injected.openRemoteSession('host-1', 'session-no-transport')
+  assert.deepEqual(openCalls, [], 'without an installed transport the built-in open is skipped')
+  assert.deepEqual(refreshCalls, [], 'the fallback skips the catalog refresh')
+  assert.deepEqual(selected, ['multi-host-hub-session'], 'the missing transport falls back to the custom session panel')
+  assert.deepEqual(injected.hubStore.getSnapshot().remoteSession, { hostId: 'host-1', sessionId: 'session-no-transport' })
+  injected.hubStore.closeRemoteSession()
+  selected.length = 0
+  globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
+
+  await injected.openRemoteSession('host-1', 'session-1')
+  assert.deepEqual(refreshCalls, [1], 'opening a remote session refreshes the session catalog')
+  assert.deepEqual(openCalls, ['mhh:host-1:session-1'], 'opening a remote session opens its virtual session id')
+  assert.deepEqual(selected, [], 'built-in conversation open does not select the custom panel')
+  assert.equal(injected.hubStore.getSnapshot().remoteSession, null, 'built-in conversation open does not set the custom panel target')
+
+  openThrows = true
+  selected.length = 0
+  await injected.openRemoteSession('host-1', 'session-2')
+  assert.deepEqual(openCalls.at(-1), 'mhh:host-1:session-2')
+  assert.deepEqual(selected, ['multi-host-hub-session'], 'openSession failure falls back to the custom session panel')
+  assert.deepEqual(injected.hubStore.getSnapshot().remoteSession, { hostId: 'host-1', sessionId: 'session-2' })
+
+  openThrows = false
+  openCalls.length = 0
+  selected.length = 0
+  ctx.sessions.refresh = async () => {
+    refreshCalls.push(2)
+    throw new Error('catalog unavailable')
+  }
+  await injected.openRemoteSession('host-1', 'session-3')
+  assert.deepEqual(openCalls, ['mhh:host-1:session-3'], 'a catalog refresh failure still opens the virtual session')
+  assert.deepEqual(selected, [])
+
+  const virtualId = 'mhh:host-1:session-1'
+  const sessionsSnapshot = {
+    ids: [virtualId],
+    byId: {
+      [virtualId]: {
+        id: virtualId,
+        title: 'Remote one',
+        displayTitle: 'Remote one',
+        cwd: '/remote/project',
+        running: false,
+        blank: false,
+        updatedAt: 4000,
+        retainedBy: { mainView: 1 },
+      },
+    },
+    phase: 'ready',
+  }
+  const workspacesSnapshot = {
+    items: [],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+    state: 'idle',
+    phase: 'ready',
+    error: null,
+  }
+  const hubSnapshot = {
+    hosts: [{ id: 'host-1', name: 'Host one', url: 'https://host.example', oauth: { connected: false, expiresAt: null } }],
+    hostsLoaded: true,
+    aggregate: {
+      fetchedAt: 1234,
+      hosts: [{ id: 'host-1', name: 'Host one', url: 'https://host.example', status: 'ok', notifications: 'ok' }],
+      sessions: [{
+        hostId: 'host-1',
+        sessionId: 'session-1',
+        title: 'Remote one',
+        cwd: '/remote/project',
+        updatedAt: 4000,
+        running: false,
+        unread: false,
+        failed: false,
+        hostName: 'Host one',
+        hostUrl: 'https://host.example',
+      }],
+      notifications: [],
+    },
+    loading: false,
+    refreshing: false,
+    loadError: null,
+    remoteSession: null,
+  }
+  const tree = sidebarRegistration.component({
+    t: makeT(enDict),
+    wide: true,
+    collapsed: false,
+    expandSidebar: () => {},
+    useSessions: selector => selector(sessionsSnapshot),
+    useWorkspaces: selector => selector(workspacesSnapshot),
+    useSessionStatus: selector => selector(new Map()),
+    usePanelInfo: selector => selector({ activePanelId: null }),
+    useWorkspaceAccess: () => true,
+    useSessionAccess: () => true,
+    useSectionScroller: () => ({ bindScrollerRef: () => {} }),
+    useDirectoryFlowAvailable: selector => selector(true),
+    renderFactorySlot: () => null,
+    ...injected,
+    hubStore: {
+      getSnapshot: () => hubSnapshot,
+      subscribe: () => () => {},
+      refresh: async () => true,
+    },
+  })
+  const expanded = expandTree(tree)
+  const remoteRows = findAll(expanded, node => hasClass(node, 'mhs-session-row') && hasClass(node, 'mhs-remote-session'))
+  assert.equal(remoteRows.length, 1, 'the virtual current session expands its remote group')
+  assert.ok(hasClass(remoteRows[0], 'mhs-selected'), 'the virtual current session highlights its remote row')
+  const localRows = findAll(expanded, node => hasClass(node, 'mhs-session-row') && !hasClass(node, 'mhs-remote-session'))
+  assert.equal(localRows.length, 0, 'virtual sessions are not rendered as local session rows')
+  if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+  else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
+})
+
+await test('Client uses the built-in sidebar when the transport router is installed', async () => {
+  const plugin = loadedClientPlugin
+  assert.ok(plugin, 'client plugin is loaded')
+  const savedTransportMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
+  const registrations = []
+  const ctx = {
+    effect(fn) {
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    locale: {
+      register() {
+        return () => {}
+      },
+      bind() {
+        return () => ''
+      },
+    },
+    slots: {
+      inject(slot, callback) {
+        return callback()
+      },
+      register(options, component) {
+        registrations.push({ options, component })
+        return () => {}
+      },
+      entries() {
+        return []
+      },
+      subscribe() {
+        return () => {}
+      },
+    },
+    layout: {
+      panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
+      selectPanel() {},
+    },
+    uiWorkspace: {},
+    workspaces: {},
+    sessions: {},
+  }
+  try {
+    globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
+    plugin.apply(ctx)
+    assert.ok(!registrations.some(registration => registration.options.name === 'sidebar.workspaces'), 'the built-in sidebar is not replaced when the transport router is installed')
+    assert.ok(registrations.some(registration => registration.options.name === 'main' && registration.options.key === 'multi-host-hub'), 'the hub main panel remains registered')
+    assert.ok(registrations.some(registration => registration.options.name === 'main' && registration.options.key === 'multi-host-hub-session'), 'the fallback remote panel remains registered')
+    assert.ok(registrations.some(registration => registration.options.name === 'sidebar.panellist' && registration.options.id === 'multi-host-hub'), 'the hub sidebar entry remains registered')
+    registrations.length = 0
+    delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    plugin.apply(ctx)
+    assert.ok(registrations.some(registration => registration.options.name === 'sidebar.workspaces'), 'the custom sidebar is the fallback without the transport marker')
+  } finally {
+    if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
+  }
+})
+
+await test('Client marks remote sessions read when opened or shown unread', async () => {
+  const savedFetch = globalThis.fetch
+  const savedTransportMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
+  const fetchCalls = []
+  let markReadGate = null
+  let markReadCompletions = 0
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let body = null
+    if (typeof init?.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = null }
+    }
+    fetchCalls.push({ url, body })
+    if (url.endsWith('/api/multi-host-hub/session')) {
+      if (markReadGate !== null) await markReadGate
+      if (body?.action === 'markRead') markReadCompletions += 1
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.endsWith('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify({ hosts: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.endsWith('/api/multi-host-hub/aggregate')) {
+      return new Response(JSON.stringify({ fetchedAt: 1, hosts: [], sessions: [], notifications: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response('{}', { status: 200 })
+  }
+  const loadPluginWithReact = async (ReactImpl) => {
+    let entry
+    const source = readFileSync(join(pkgDir, 'lib', 'client.js'), 'utf8')
+    const loader = new Function('window', source)
+    loader({ __ModuleLoader__: { load(value) { entry = value } } })
+    return entry.factory((id) => {
+      if (id === 'react') return ReactImpl
+      throw new Error(`unexpected require ${id}`)
+    })
+  }
+  try {
+    delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    const plugin = loadedClientPlugin
+    const registrations = []
+    const openCalls = []
+    const refreshCalls = []
+    let enDict = null
+    const ctx = {
+      effect(fn) {
+        const disposer = fn()
+        return typeof disposer === 'function' ? disposer : () => {}
+      },
+      locale: {
+        register(ns, dicts) {
+          enDict = dicts.en
+          return () => {}
+        },
+        bind() {
+          return (key, params) => makeT(enDict)(key, params)
+        },
+      },
+      slots: {
+        inject(slot, callback) { return callback() },
+        register(options, component) {
+          registrations.push({ options, component })
+          return () => {}
+        },
+        entries() { return [] },
+        subscribe() { return () => {} },
+      },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
+        selectPanel() {},
+      },
+      uiWorkspace: {
+        openSession(id) { openCalls.push(id) },
+      },
+      sessions: {
+        async refresh() {
+          refreshCalls.push(1)
+          return true
+        },
+      },
+    }
+    plugin.apply(ctx)
+    const sidebarRegistration = registrations.find(registration => registration.options.name === 'sidebar.workspaces')
+    assert.ok(sidebarRegistration, 'sidebar workspace list is registered')
+    const injected = sidebarRegistration.options.inject()
+    globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
+    assert.equal(typeof injected.markRemoteRead, 'function', 'sidebar receives markRemoteRead')
+    const quietRefreshes = []
+    injected.hubStore.refresh = async (quiet) => {
+      quietRefreshes.push(quiet)
+      return true
+    }
+
+    await injected.openRemoteSession('host-1', 'session-1')
+    await waitFor(() => fetchCalls.some(call => call.body?.action === 'markRead'), 'opening a remote session marks it read')
+    const markCall = fetchCalls.find(call => call.body?.action === 'markRead')
+    assert.deepEqual(markCall.body, { hostId: 'host-1', sessionId: 'session-1', action: 'markRead' })
+    await waitFor(() => quietRefreshes.includes(true), 'a successful markRead refreshes the aggregate quietly')
+
+    const virtualId = 'mhh:host-1:session-1'
+    ctx.sessions.list = { getSnapshot: () => ({ ids: [virtualId], byId: { [virtualId]: { id: virtualId } } }) }
+    refreshCalls.length = 0
+    openCalls.length = 0
+    await injected.openRemoteSession('host-1', 'session-1')
+    assert.deepEqual(openCalls, [virtualId])
+    assert.deepEqual(refreshCalls, [], 'an already listed virtual session skips the catalog refresh')
+
+    const markReadCount = () => fetchCalls.filter(call => call.body?.action === 'markRead').length
+    const beforeRetry = markReadCount()
+    quietRefreshes.length = 0
+    injected.markRemoteRead('host-1', 'session-2', false, 'host-1:session-2:1234')
+    await waitFor(() => markReadCount() === beforeRetry + 1, 'the sidebar retry sends markRead')
+    injected.markRemoteRead('host-1', 'session-2', false, 'host-1:session-2:1234')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(markReadCount(), beforeRetry + 1, 'the same aggregate attempt key sends markRead once')
+    assert.deepEqual(quietRefreshes, [], 'the sidebar retry does not refresh the aggregate')
+    injected.markRemoteRead('host-1', 'session-2', false, 'host-1:session-2:5678')
+    await waitFor(() => markReadCount() === beforeRetry + 2, 'a new aggregate fetchedAt retries markRead')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual(quietRefreshes, [], 'later sidebar retries still do not refresh the aggregate')
+
+    let releaseGate = () => {}
+    markReadGate = new Promise((resolve) => { releaseGate = resolve })
+    const beforeInFlight = markReadCount()
+    const completionsBefore = markReadCompletions
+    injected.markRemoteRead('host-1', 'session-3', false, 'k1')
+    injected.markRemoteRead('host-1', 'session-3', false, 'k2')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(markReadCount(), beforeInFlight + 1, 'concurrent markRead for one session is sent once')
+    markReadGate = null
+    releaseGate()
+    await waitFor(() => markReadCompletions === completionsBefore + 1, 'the gated markRead completes')
+    injected.markRemoteRead('host-1', 'session-3', false, 'k2')
+    await waitFor(() => markReadCount() === beforeInFlight + 2, 'a new attempt key is sent after the in-flight request finishes')
+
+    quietRefreshes.length = 0
+    const beforeOpenAttempt = markReadCount()
+    injected.markRemoteRead('host-1', 'session-4', true, 'host-1:session-4:9999')
+    await waitFor(() => markReadCount() === beforeOpenAttempt + 1 && quietRefreshes.includes(true), 'an explicit open attempt marks read and refreshes the aggregate')
+    quietRefreshes.length = 0
+    injected.markRemoteRead('host-1', 'session-4', true, 'host-1:session-4:9999')
+    await waitFor(() => quietRefreshes.includes(true), 'a duplicate open attempt still refreshes the aggregate')
+    assert.equal(markReadCount(), beforeOpenAttempt + 1, 'a duplicate open attempt does not resend markRead')
+
+    const effectCleanups = []
+    const ReactImpl = {
+      ...createFakeReact(),
+      useEffect(fn) {
+        const cleanup = fn()
+        if (typeof cleanup === 'function') effectCleanups.push(cleanup)
+      },
+    }
+    const plugin2 = await loadPluginWithReact(ReactImpl)
+    const registrations2 = []
+    let enDict2 = null
+    const ctx2 = {
+      effect(fn) {
+        const disposer = fn()
+        return typeof disposer === 'function' ? disposer : () => {}
+      },
+      locale: {
+        register(ns, dicts) {
+          enDict2 = dicts.en
+          return () => {}
+        },
+        bind() {
+          return (key, params) => makeT(enDict2)(key, params)
+        },
+      },
+      slots: {
+        inject(slot, callback) { return callback() },
+        register(options, component) {
+          registrations2.push({ options, component })
+          return () => {}
+        },
+        entries() { return [] },
+        subscribe() { return () => {} },
+      },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
+        selectPanel() {},
+      },
+      uiWorkspace: { openSession() {} },
+      sessions: { async refresh() { return true } },
+    }
+    delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    plugin2.apply(ctx2)
+    const sidebar2 = registrations2.find(registration => registration.options.name === 'sidebar.workspaces')
+    const injected2 = sidebar2.options.inject()
+    const markCalls = []
+    const sessionsSnapshot = {
+      ids: [virtualId],
+      byId: {
+        [virtualId]: {
+          id: virtualId,
+          title: 'Remote one',
+          displayTitle: 'Remote one',
+          cwd: '/remote/project',
+          running: false,
+          blank: false,
+          updatedAt: 4000,
+          retainedBy: { mainView: 1 },
+        },
+      },
+      phase: 'ready',
+    }
+    const workspacesSnapshot = {
+      items: [],
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+      state: 'idle',
+      phase: 'ready',
+      error: null,
+    }
+    const unreadSnapshot = {
+      hosts: [{ id: 'host-1', name: 'Host one', url: 'https://host.example', oauth: { connected: false, expiresAt: null } }],
+      hostsLoaded: true,
+      aggregate: {
+        fetchedAt: 1234,
+        hosts: [{ id: 'host-1', name: 'Host one', url: 'https://host.example', status: 'ok', notifications: 'ok' }],
+        sessions: [{
+          hostId: 'host-1',
+          sessionId: 'session-1',
+          title: 'Remote one',
+          cwd: '/remote/project',
+          updatedAt: 4000,
+          running: false,
+          unread: true,
+          failed: false,
+          hostName: 'Host one',
+          hostUrl: 'https://host.example',
+        }],
+        notifications: [],
+      },
+      loading: false,
+      refreshing: false,
+      loadError: null,
+      remoteSession: null,
+    }
+    const markArgs = []
+    const baseSidebarProps = {
+      t: makeT(enDict2),
+      wide: true,
+      collapsed: false,
+      expandSidebar: () => {},
+      useSessions: selector => selector(sessionsSnapshot),
+      useWorkspaces: selector => selector(workspacesSnapshot),
+      useSessionStatus: selector => selector(new Map()),
+      usePanelInfo: selector => selector({ activePanelId: null }),
+      useWorkspaceAccess: () => true,
+      useSessionAccess: () => true,
+      useSectionScroller: () => ({ bindScrollerRef: () => {} }),
+      useDirectoryFlowAvailable: selector => selector(true),
+      renderFactorySlot: () => null,
+      ...injected2,
+      markRemoteRead: (hostId, sessionId, refresh, attemptKey) => {
+        markCalls.push([hostId, sessionId])
+        markArgs.push({ refresh, attemptKey })
+      },
+      hubStore: {
+        getSnapshot: () => unreadSnapshot,
+        subscribe: () => () => {},
+        refresh: async () => true,
+      },
+    }
+    const tree = sidebar2.component(baseSidebarProps)
+    assert.ok(tree, 'sidebar renders')
+    assert.deepEqual(markCalls, [['host-1', 'session-1']], 'a shown unread remote session triggers markRead on aggregate update')
+    assert.equal(markArgs[0].refresh, false, 'the sidebar retry never refreshes the aggregate')
+    assert.equal(markArgs[0].attemptKey, 'host-1:session-1:1234', 'the sidebar retry keys attempts by aggregate fetchedAt')
+    sidebar2.component({ ...baseSidebarProps, usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub' }) })
+    sidebar2.component({ ...baseSidebarProps, usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub-session' }) })
+    assert.equal(markCalls.length, 1, 'the sidebar retry is limited to the built-in conversation view')
+    const localSnapshot = {
+      ids: ['local-1'],
+      byId: { 'local-1': { id: 'local-1', title: 'Local', retainedBy: { mainView: 1 } } },
+      phase: 'ready',
+    }
+    sidebar2.component({ ...baseSidebarProps, useSessions: selector => selector(localSnapshot) })
+    assert.equal(markCalls.length, 1, 'a local current session does not trigger remote markRead retries')
+    const nextSnapshot = { ...unreadSnapshot, aggregate: { ...unreadSnapshot.aggregate, fetchedAt: 4321 } }
+    sidebar2.component({
+      ...baseSidebarProps,
+      hubStore: { ...baseSidebarProps.hubStore, getSnapshot: () => nextSnapshot },
+    })
+    assert.equal(markArgs.length, 2, 'a new aggregate fetchedAt triggers a fresh retry attempt')
+    assert.equal(markArgs[1].attemptKey, 'host-1:session-1:4321')
+    for (const cleanup of effectCleanups.reverse()) cleanup()
+  } finally {
+    globalThis.fetch = savedFetch
+    if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+    else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
+  }
 })
 
 await test('Client transcript frames use the remote snapshot shape and ignore replacements', async () => {

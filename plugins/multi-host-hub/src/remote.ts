@@ -5,6 +5,24 @@
  */
 import { randomUUID } from 'node:crypto'
 import { openWebSocket } from './ws.js'
+import type {
+  RemoteStreamClientMessage,
+  RemoteStreamServerMessage,
+} from '@deepseek-ai/dsh-api-gateway/stream-protocol'
+import type {
+  ClientRequest,
+  ConnectionRpcFailure,
+  ConnectionRpcResult,
+  RpcId,
+  ServerResponse,
+} from '@deepseek-ai/dsh-client-connection'
+import type { SessionFollowRequest } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+
+// The Host build is unbundled, so this wire constant stays literal here; its
+// official literal type still catches a DSH value change at type-check time.
+type GatewayStreamProtocol = typeof import('@deepseek-ai/dsh-api-gateway/stream-protocol')
+const REMOTE_STREAM_MUX_PATH: GatewayStreamProtocol['REMOTE_STREAM_MUX_PATH'] = '/api/remote.mux'
 
 export interface RemoteAuth {
   dshToken: string
@@ -19,7 +37,14 @@ export interface ApiCookie {
 export interface StatusStream {
   on(event: 'item' | 'error' | 'end' | 'close', handler: (value?: unknown) => void): void
   cancel(): void
+  sendItem?(value: unknown): void
+  sendEnd?(): void
 }
+
+/** Structured failure returned by a remote unary RPC result. */
+export type RemoteRpcError = ConnectionRpcFailure
+
+export type RemoteRpcResult = ConnectionRpcResult<unknown>
 
 /** Failure carrying a stable code the Client localizes, plus technical detail. */
 export class HostError extends Error {
@@ -27,14 +52,16 @@ export class HostError extends Error {
   detail: string
   refresh: boolean
   accessRefresh: boolean
+  remote?: RemoteRpcError
 
-  constructor(code: string, detail = '', flags: { refresh?: boolean; accessRefresh?: boolean } = {}) {
+  constructor(code: string, detail = '', flags: { refresh?: boolean; accessRefresh?: boolean; remote?: RemoteRpcError } = {}) {
     super(detail === '' ? code : `${code}: ${detail}`)
     this.name = 'HostError'
     this.code = code
     this.detail = detail
     this.refresh = flags.refresh === true
     this.accessRefresh = flags.accessRefresh === true
+    if (flags.remote !== undefined) this.remote = flags.remote
   }
 }
 
@@ -147,7 +174,7 @@ export function joinUrl(base: string, path: string): string {
 }
 
 export function muxUrl(base: string): string {
-  const url = new URL(joinUrl(base, 'api/remote.mux'))
+  const url = new URL(joinUrl(base, REMOTE_STREAM_MUX_PATH.replace(/^\/+/, '')))
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   return url.toString()
 }
@@ -156,12 +183,16 @@ export function sessionDeepLink(base: string, sessionId: string): string {
   return `${base}/#session=${encodeURIComponent(sessionId)}`
 }
 
+function isRecord(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function deadline(parent: AbortSignal | undefined, ms: number): AbortSignal {
   const timeout = AbortSignal.timeout(ms)
   return parent === undefined ? timeout : AbortSignal.any([parent, timeout])
 }
 
-function isAccessChallengeParts(status: number, header: (name: string) => string | undefined): boolean {
+export function isAccessChallengeParts(status: number, header: (name: string) => string | undefined): boolean {
   if (status === 403 && header('cf-mitigated') === 'challenge') return true
   if (status >= 300 && status < 400) {
     const location = header('location') ?? ''
@@ -213,10 +244,11 @@ export async function connectApi(
   auth: RemoteAuth,
   signal: AbortSignal | undefined,
   fetchImpl: typeof fetch = fetch,
+  interactions: 'none' | 'answer' = 'none',
 ): Promise<ApiCookie> {
   const url = new URL(joinUrl(base, 'connect'))
   url.searchParams.set('token', auth.dshToken)
-  url.searchParams.set('interactions', 'none')
+  url.searchParams.set('interactions', interactions)
   let response: Response
   try {
     response = await fetchImpl(url, {
@@ -249,7 +281,7 @@ export async function connectApi(
   throw new HostError(response.status === 403 ? 'forbidden' : 'http', `HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 160).trim()}`}`)
 }
 
-export async function apiCall(
+export async function rpcCall(
   base: string,
   auth: RemoteAuth,
   cookie: string,
@@ -257,14 +289,15 @@ export async function apiCall(
   args: object,
   signal: AbortSignal | undefined,
   fetchImpl: typeof fetch = fetch,
-): Promise<unknown> {
-  const rpcId = randomUUID()
-  const body = JSON.stringify({
+): Promise<RemoteRpcResult> {
+  const rpcId = randomUUID() as RpcId
+  const request: ClientRequest = {
     type: 'client-request',
     rpcId,
     method: endpoint,
     payload: { args },
-  })
+  }
+  const body = JSON.stringify(request)
   let response: Response
   try {
     response = await fetchImpl(joinUrl(base, `api/${endpoint}`), {
@@ -306,15 +339,41 @@ export async function apiCall(
     || !('rpcId' in envelope) || envelope.rpcId !== rpcId) {
     throw new HostError('protocol', 'unexpected response envelope')
   }
-  const result = 'result' in envelope ? envelope.result : undefined
+  const responseEnvelope = envelope as ServerResponse
+  const result: unknown = responseEnvelope.result
   if (result === null || typeof result !== 'object' || !('ok' in result) || typeof result.ok !== 'boolean') {
     throw new HostError('protocol', 'missing result')
   }
-  if (!result.ok) {
-    const error = ('error' in result && result.error != null ? result.error : {}) as Record<string, any>
-    throw new HostError('remote-error', [error.code, error.message].filter(value => typeof value === 'string' && value !== '').join(': ') || 'remote call failed')
+  const rpcResult = result as ConnectionRpcResult<unknown>
+  if (!rpcResult.ok) {
+    const error = 'error' in result && isRecord(result.error) ? result.error : {}
+    const failure: ConnectionRpcFailure = {
+      code: typeof error.code === 'string' ? error.code : '',
+      message: typeof error.message === 'string' ? error.message : '',
+      details: ('details' in error ? error.details : {}) as object,
+    }
+    return {
+      ok: false,
+      error: failure,
+    }
   }
-  return 'value' in result ? result.value : undefined
+  return { ok: true, value: 'value' in result ? result.value : undefined }
+}
+
+export async function apiCall(
+  base: string,
+  auth: RemoteAuth,
+  cookie: string,
+  endpoint: string,
+  args: object,
+  signal: AbortSignal | undefined,
+  fetchImpl: typeof fetch = fetch,
+): Promise<unknown> {
+  const result = await rpcCall(base, auth, cookie, endpoint, args, signal, fetchImpl)
+  if (!result.ok) {
+    throw new HostError('remote-error', [result.error.code, result.error.message].filter(value => value !== '').join(': ') || 'remote call failed')
+  }
+  return result.value
 }
 
 export async function listSessions(
@@ -396,20 +455,26 @@ export async function followStream(
   })
   socket.on('message', (text) => {
     if (typeof text !== 'string') return
-    let frame
+    let parsed: unknown
     try {
-      frame = JSON.parse(text)
+      parsed = JSON.parse(text)
     } catch {
       return
     }
-    if (frame === null || typeof frame !== 'object' || frame.streamId !== streamId) return
+    if (!isRecord(parsed) || parsed.streamId !== streamId) return
+    const frame = parsed as RemoteStreamServerMessage
     if (frame.type === 'item') {
       emit('item', frame.value)
     } else if (frame.type === 'error') {
-      const error = frame.error ?? {}
+      const error: Record<string, unknown> = isRecord(frame.error)
+        ? frame.error as unknown as Record<string, unknown>
+        : {}
       const code = typeof error.code === 'string' ? error.code : 'remote-error'
       const message = typeof error.message === 'string' ? error.message : ''
-      emit('error', new HostError('remote-error', message === '' ? code : `${code}: ${message}`))
+      const details = ('details' in error ? error.details : {}) as object
+      emit('error', new HostError('remote-error', message === '' ? code : `${code}: ${message}`, {
+        remote: { code, message, details },
+      }))
     } else if (frame.type === 'end') {
       emit('end')
     }
@@ -419,12 +484,13 @@ export async function followStream(
     else signal.addEventListener('abort', onAbort, { once: true })
   }
   try {
-    socket.sendText(JSON.stringify({
+    const openMessage: RemoteStreamClientMessage = {
       type: 'open',
       streamId,
       endpoint,
       payload: { args },
-    }))
+    }
+    socket.sendText(JSON.stringify(openMessage))
   } catch (error) {
     socket.close()
     throw toHostError(error)
@@ -442,8 +508,27 @@ export async function followStream(
     },
     cancel() {
       removeAbort()
-      try { socket.sendText(JSON.stringify({ type: 'cancel', streamId })) } catch { /* socket already closing */ }
+      const cancelMessage: RemoteStreamClientMessage = { type: 'cancel', streamId }
+      try { socket.sendText(JSON.stringify(cancelMessage)) } catch { /* socket already closing */ }
       socket.close()
+    },
+    sendItem(value) {
+      if (socket.closed) throw new HostError('not-connected', 'stream socket is closed')
+      try {
+        const itemMessage: RemoteStreamClientMessage = { type: 'item', streamId, value }
+        socket.sendText(JSON.stringify(itemMessage))
+      } catch (error) {
+        throw toHostError(error)
+      }
+    },
+    sendEnd() {
+      if (socket.closed) throw new HostError('not-connected', 'stream socket is closed')
+      try {
+        const endMessage: RemoteStreamClientMessage = { type: 'end', streamId }
+        socket.sendText(JSON.stringify(endMessage))
+      } catch (error) {
+        throw toHostError(error)
+      }
     },
   }
 }
@@ -464,11 +549,12 @@ export async function followSession(
   sessionId: string,
   signal: AbortSignal | undefined,
 ): Promise<StatusStream> {
+  const request: SessionFollowRequest = {
+    address: { kind: 'session', sessionId: sessionId as SessionId },
+    activate: true,
+    assistantStream: true,
+  }
   return followStream(base, auth, cookie, 'session/follow', {
-    request: {
-      address: { kind: 'session', sessionId },
-      activate: true,
-      assistantStream: true,
-    },
+    request,
   }, signal)
 }

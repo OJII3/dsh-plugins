@@ -7,12 +7,14 @@ import { openWebSocket } from "./ws.js";
 * HTTP API: token exchange through `/connect`, unary `/api` calls for Session
 * lists, and the `/api/remote.mux` WebSocket stream for reading records.
 */
+const REMOTE_STREAM_MUX_PATH = "/api/remote.mux";
 /** Failure carrying a stable code the Client localizes, plus technical detail. */
 var HostError = class extends Error {
 	code;
 	detail;
 	refresh;
 	accessRefresh;
+	remote;
 	constructor(code, detail = "", flags = {}) {
 		super(detail === "" ? code : `${code}: ${detail}`);
 		this.name = "HostError";
@@ -20,6 +22,7 @@ var HostError = class extends Error {
 		this.detail = detail;
 		this.refresh = flags.refresh === true;
 		this.accessRefresh = flags.accessRefresh === true;
+		if (flags.remote !== void 0) this.remote = flags.remote;
 	}
 };
 function toHostError(error) {
@@ -119,12 +122,15 @@ function joinUrl(base, path) {
 	return `${base}/${path}`;
 }
 function muxUrl(base) {
-	const url = new URL(joinUrl(base, "api/remote.mux"));
+	const url = new URL(joinUrl(base, REMOTE_STREAM_MUX_PATH.replace(/^\/+/, "")));
 	url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 	return url.toString();
 }
 function sessionDeepLink(base, sessionId) {
 	return `${base}/#session=${encodeURIComponent(sessionId)}`;
+}
+function isRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function deadline(parent, ms) {
 	const timeout = AbortSignal.timeout(ms);
@@ -176,10 +182,10 @@ function readCookies(headers) {
 		expiresAt
 	};
 }
-async function connectApi(base, auth, signal, fetchImpl = fetch) {
+async function connectApi(base, auth, signal, fetchImpl = fetch, interactions = "none") {
 	const url = new URL(joinUrl(base, "connect"));
 	url.searchParams.set("token", auth.dshToken);
-	url.searchParams.set("interactions", "none");
+	url.searchParams.set("interactions", interactions);
 	let response;
 	try {
 		response = await fetchImpl(url, {
@@ -218,7 +224,7 @@ async function connectApi(base, auth, signal, fetchImpl = fetch) {
 	}
 	throw new HostError(response.status === 403 ? "forbidden" : "http", `HTTP ${response.status}${body === "" ? "" : `: ${body.slice(0, 160).trim()}`}`);
 }
-async function apiCall(base, auth, cookie, endpoint, args, signal, fetchImpl = fetch) {
+async function rpcCall(base, auth, cookie, endpoint, args, signal, fetchImpl = fetch) {
 	const rpcId = randomUUID();
 	const body = JSON.stringify({
 		type: "client-request",
@@ -269,13 +275,28 @@ async function apiCall(base, auth, cookie, endpoint, args, signal, fetchImpl = f
 		throw new HostError("protocol", `response was not JSON: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	if (envelope === null || typeof envelope !== "object" || !("type" in envelope) || envelope.type !== "server-response" || !("rpcId" in envelope) || envelope.rpcId !== rpcId) throw new HostError("protocol", "unexpected response envelope");
-	const result = "result" in envelope ? envelope.result : void 0;
+	const result = envelope.result;
 	if (result === null || typeof result !== "object" || !("ok" in result) || typeof result.ok !== "boolean") throw new HostError("protocol", "missing result");
 	if (!result.ok) {
-		const error = "error" in result && result.error != null ? result.error : {};
-		throw new HostError("remote-error", [error.code, error.message].filter((value) => typeof value === "string" && value !== "").join(": ") || "remote call failed");
+		const error = "error" in result && isRecord(result.error) ? result.error : {};
+		return {
+			ok: false,
+			error: {
+				code: typeof error.code === "string" ? error.code : "",
+				message: typeof error.message === "string" ? error.message : "",
+				details: "details" in error ? error.details : {}
+			}
+		};
 	}
-	return "value" in result ? result.value : void 0;
+	return {
+		ok: true,
+		value: "value" in result ? result.value : void 0
+	};
+}
+async function apiCall(base, auth, cookie, endpoint, args, signal, fetchImpl = fetch) {
+	const result = await rpcCall(base, auth, cookie, endpoint, args, signal, fetchImpl);
+	if (!result.ok) throw new HostError("remote-error", [result.error.code, result.error.message].filter((value) => value !== "").join(": ") || "remote call failed");
+	return result.value;
 }
 async function listSessions(base, auth, cookie, signal, fetchImpl = fetch) {
 	const value = await apiCall(base, auth, cookie, "session/list", { _request: {} }, signal, fetchImpl);
@@ -339,19 +360,25 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 	});
 	socket.on("message", (text) => {
 		if (typeof text !== "string") return;
-		let frame;
+		let parsed;
 		try {
-			frame = JSON.parse(text);
+			parsed = JSON.parse(text);
 		} catch {
 			return;
 		}
-		if (frame === null || typeof frame !== "object" || frame.streamId !== streamId) return;
+		if (!isRecord(parsed) || parsed.streamId !== streamId) return;
+		const frame = parsed;
 		if (frame.type === "item") emit("item", frame.value);
 		else if (frame.type === "error") {
-			const error = frame.error ?? {};
+			const error = isRecord(frame.error) ? frame.error : {};
 			const code = typeof error.code === "string" ? error.code : "remote-error";
 			const message = typeof error.message === "string" ? error.message : "";
-			emit("error", new HostError("remote-error", message === "" ? code : `${code}: ${message}`));
+			const details = "details" in error ? error.details : {};
+			emit("error", new HostError("remote-error", message === "" ? code : `${code}: ${message}`, { remote: {
+				code,
+				message,
+				details
+			} }));
 		} else if (frame.type === "end") emit("end");
 	});
 	if (signal !== void 0) {
@@ -359,12 +386,13 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 		else signal.addEventListener("abort", onAbort, { once: true });
 	}
 	try {
-		socket.sendText(JSON.stringify({
+		const openMessage = {
 			type: "open",
 			streamId,
 			endpoint,
 			payload: { args }
-		}));
+		};
+		socket.sendText(JSON.stringify(openMessage));
 	} catch (error) {
 		socket.close();
 		throw toHostError(error);
@@ -381,13 +409,39 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 		},
 		cancel() {
 			removeAbort();
+			const cancelMessage = {
+				type: "cancel",
+				streamId
+			};
 			try {
-				socket.sendText(JSON.stringify({
-					type: "cancel",
-					streamId
-				}));
+				socket.sendText(JSON.stringify(cancelMessage));
 			} catch {}
 			socket.close();
+		},
+		sendItem(value) {
+			if (socket.closed) throw new HostError("not-connected", "stream socket is closed");
+			try {
+				const itemMessage = {
+					type: "item",
+					streamId,
+					value
+				};
+				socket.sendText(JSON.stringify(itemMessage));
+			} catch (error) {
+				throw toHostError(error);
+			}
+		},
+		sendEnd() {
+			if (socket.closed) throw new HostError("not-connected", "stream socket is closed");
+			try {
+				const endMessage = {
+					type: "end",
+					streamId
+				};
+				socket.sendText(JSON.stringify(endMessage));
+			} catch (error) {
+				throw toHostError(error);
+			}
 		}
 	};
 }
@@ -405,4 +459,4 @@ async function followSession(base, auth, cookie, sessionId, signal) {
 	} }, signal);
 }
 
-export { HostError, apiCall, authorizationHeaders, connectApi, followSession, followSessionStatus, followStream, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, sessionDeepLink, toHostError };
+export { HostError, apiCall, authorizationHeaders, connectApi, followSession, followSessionStatus, followStream, isAccessChallengeParts, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, rpcCall, sessionDeepLink, toHostError };

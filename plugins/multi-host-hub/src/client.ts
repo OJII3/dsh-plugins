@@ -5,6 +5,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type { SessionFollowFrame, SessionSummary, SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/types'
+import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from './virtual-session.js'
 
 const h = React.createElement as (...args: any[]) => any
 const { useCallback, useEffect, useMemo, useRef, useState } = React
@@ -114,7 +118,6 @@ const en = {
   'sessionPanel.stopping': 'Stopping…',
   'sessionPanel.sendFailed': 'Could not send the message.',
   'sessionPanel.stopFailed': 'Could not stop the session.',
-  'sessionPanel.openOnHost': 'Open on host',
   'sessionPanel.tool': 'Tool',
   'sessionPanel.reasoning': 'Reasoning',
   'sessionPanel.olderHidden': 'Older messages are not loaded.',
@@ -232,7 +235,6 @@ const ja: LocaleDictOf<'multi-host-hub'> = {
   'sessionPanel.stopping': '停止中…',
   'sessionPanel.sendFailed': 'メッセージを送信できませんでした。',
   'sessionPanel.stopFailed': 'セッションを停止できませんでした。',
-  'sessionPanel.openOnHost': 'ホストで開く',
   'sessionPanel.tool': 'ツール',
   'sessionPanel.reasoning': '推論',
   'sessionPanel.olderHidden': '古いメッセージは読み込まれていません。',
@@ -340,7 +342,6 @@ const zh: LocaleDictOf<'multi-host-hub'> = {
   'sessionPanel.stopping': '正在停止…',
   'sessionPanel.sendFailed': '无法发送消息。',
   'sessionPanel.stopFailed': '无法停止会话。',
-  'sessionPanel.openOnHost': '在主机上打开',
   'sessionPanel.tool': '工具',
   'sessionPanel.reasoning': '推理',
   'sessionPanel.olderHidden': '较早的消息未加载。',
@@ -1208,17 +1209,6 @@ const SESSION_CSS = String.raw`
   align-items: center;
   gap: 8px;
 }
-.mhsr-link {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--dsw-radius-sm);
-  color: var(--dsw-alias-state-business-primary);
-  font-size: 12px;
-  line-height: 18px;
-  text-decoration: none;
-}
 .mhsr-transcript {
   flex: 1;
   display: flex;
@@ -1370,14 +1360,12 @@ const SESSION_CSS = String.raw`
   box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-state-error-primary);
   color: var(--dsw-alias-state-error-primary);
 }
-.mhsr-button:focus-visible,
-.mhsr-link:focus-visible {
+.mhsr-button:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  .mhsr-button:hover:not(:disabled),
-  .mhsr-link:hover {
+  .mhsr-button:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover);
   }
   .mhsr-button-primary:hover:not(:disabled) {
@@ -1420,17 +1408,13 @@ interface AggregateHost {
   [key: string]: any
 }
 
-interface Session {
+interface Session extends Pick<SessionSummary, 'sessionId' | 'updatedAt' | 'running' | 'blank'> {
   hostId: string
-  sessionId: string
   title?: string | null
   cwd?: string | null
-  updatedAt?: number
-  running?: boolean
+  origin?: SessionSummary['origin'] | null
   unread?: boolean
   failed?: boolean
-  origin?: string | null
-  blank?: boolean
   hostName?: string
   hostUrl?: string
   [key: string]: any
@@ -1449,6 +1433,7 @@ interface NotificationItem {
 }
 
 interface Aggregate {
+  fetchedAt: number | null
   hosts: AggregateHost[]
   sessions: Session[]
   notifications: NotificationItem[]
@@ -1513,6 +1498,7 @@ function normalizeHostList(data: unknown): HostListEntry[] | null {
 function normalizeAggregate(data: unknown): Aggregate | null {
   if (!isObject(data) || !Array.isArray(data.hosts) || !Array.isArray(data.sessions) || !Array.isArray(data.notifications)) return null
   return {
+    fetchedAt: typeof data.fetchedAt === 'number' && Number.isFinite(data.fetchedAt) ? data.fetchedAt : null,
     hosts: data.hosts.filter((host: any) => isObject(host) && typeof host.id === 'string'),
     sessions: data.sessions.filter((session: any) => isObject(session) && typeof session.sessionId === 'string' && typeof session.hostId === 'string'),
     notifications: data.notifications.filter((item: any) => isObject(item) && typeof item.sessionId === 'string' && typeof item.hostId === 'string'),
@@ -1543,11 +1529,6 @@ async function postSessionAction(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ hostId, sessionId, action, ...(extra ?? {}) }),
   })
-}
-
-function sessionUrl(hostUrl: unknown, sessionId: string): string {
-  const base = typeof hostUrl === 'string' ? hostUrl.replace(/\/+$/, '') : ''
-  return `${base}/#session=${encodeURIComponent(sessionId)}`
 }
 
 function projectLabel(cwd: unknown, t: Translate): string {
@@ -1603,7 +1584,7 @@ function compactTime(value: unknown): string {
   }
 }
 
-function mapValue(map: any, key: string): any {
+function mapValue<T>(map: any, key: string): T | undefined {
   if (map === null || map === undefined) return undefined
   if (typeof map.get === 'function') return map.get(key)
   if (typeof map === 'object') return map[key]
@@ -1967,6 +1948,7 @@ function actionButton(kind: string, label: string, name: string, onClick: () => 
 
 function isLocalSessionVisible(summary: any, archived: Set<string>, currentSessionId: string | undefined): boolean {
   if (!isObject(summary)) return false
+  if (typeof summary.id === 'string' && summary.id.startsWith(VIRTUAL_SESSION_PREFIX)) return false
   if (summary.origin === 'subagent' || summary.origin === 'side') return false
   if (summary.blank === true && summary.id !== currentSessionId) return false
   if (archived.has(summary.id)) return false
@@ -2464,7 +2446,7 @@ function LocalWorkspaceRow(props: any) {
 function LocalSessionRow(props: any) {
   const t: Translate = props.t
   const session = props.session
-  const status = props.status
+  const status: SessionStatus | undefined | null = props.status
   const running = status !== undefined && status !== null && typeof status.running === 'boolean' ? status.running : session.running === true
   const pending = status !== undefined && status !== null && status.pendingInteraction !== undefined && status.pendingInteraction !== null
   const unread = status !== undefined && status !== null && status.completionUnread === true
@@ -2572,6 +2554,8 @@ const EMPTY_TRANSCRIPT: TranscriptState = {
   hasMore: false,
 }
 
+type RemoteSessionFollowFrame = SessionFollowFrame | { type: 'error'; error: { code?: string; detail?: string } }
+
 function contentText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
@@ -2593,8 +2577,10 @@ function contentReasoning(content: unknown): string {
   return parts.join('\n')
 }
 
-function buildTranscriptEntry(event: Record<string, any>, seq: number): TranscriptEntry | null {
-  const data = isObject(event.data) ? event.data : {}
+function buildTranscriptEntry(event: SessionWireEvent, seq: number): TranscriptEntry | null {
+  const data: Record<string, any> = isObject(event.data as unknown)
+    ? event.data as unknown as Record<string, any>
+    : {}
   if (event.type === 'user/message') {
     const source = isObject(data.source) ? data.source : null
     if (source === null || source.kind !== 'user') return null
@@ -2634,11 +2620,13 @@ function buildTranscriptEntry(event: Record<string, any>, seq: number): Transcri
   return null
 }
 
-export function applyTranscriptEvent(state: TranscriptState, event: Record<string, any>): TranscriptState {
+export function applyTranscriptEvent(state: TranscriptState, event: SessionWireEvent): TranscriptState {
   const seq = typeof event.seq === 'number' && Number.isFinite(event.seq) ? event.seq : 0
   let next: TranscriptState = state
   if (event.type === 'tool/call') {
-    const data = isObject(event.data) ? event.data : {}
+    const data: Record<string, any> = isObject(event.data as unknown)
+      ? event.data as unknown as Record<string, any>
+      : {}
     const callId = typeof data.callId === 'string' ? data.callId : ''
     const name = typeof data.name === 'string' ? data.name : ''
     if (callId !== '' && name !== '') {
@@ -2658,12 +2646,12 @@ export function applyTranscriptEvent(state: TranscriptState, event: Record<strin
   return next
 }
 
-function recordEvent(record: unknown): Record<string, any> | null {
+function recordEvent(record: unknown): SessionWireEvent | null {
   if (!isObject(record) || record.type !== 'event' || !isObject(record.event)) return null
-  return record.event
+  return record.event as SessionWireEvent
 }
 
-export function applyTranscriptFrame(state: TranscriptState, frame: Record<string, any>): TranscriptState {
+export function applyTranscriptFrame(state: TranscriptState, frame: SessionFollowFrame): TranscriptState {
   if (frame.type === 'snapshot') {
     let next: TranscriptState = {
       entries: [],
@@ -2671,7 +2659,7 @@ export function applyTranscriptFrame(state: TranscriptState, frame: Record<strin
       liveText: '',
       hasMore: frame.hasMore === true,
     }
-    const events: Record<string, any>[] = []
+    const events: SessionWireEvent[] = []
     if (Array.isArray(frame.records)) {
       for (const record of frame.records) {
         const event = recordEvent(record)
@@ -2695,7 +2683,9 @@ export function applyTranscriptFrame(state: TranscriptState, frame: Record<strin
     const inner = frame.frame
     if (inner.type === 'start') return { ...state, liveText: '' }
     if (inner.type === 'chunk') {
-      const chunk = isObject(inner.chunk) ? inner.chunk : null
+      const chunk: Record<string, any> | null = isObject(inner.chunk as unknown)
+        ? inner.chunk as unknown as Record<string, any>
+        : null
       if (chunk !== null && chunk.type === 'text-delta' && typeof chunk.text === 'string') {
         return { ...state, liveText: state.liveText + chunk.text }
       }
@@ -2722,7 +2712,11 @@ function documentIsVisible(): boolean {
   return typeof document.hasFocus === 'function' ? document.hasFocus() : true
 }
 
-function snapshotRunning(frame: Record<string, any>): boolean | null {
+function markReadAttemptKey(hostId: string, sessionId: string, fetchedAt: number | null): string {
+  return `${hostId}:${sessionId}:${fetchedAt === null ? 'null' : String(fetchedAt)}`
+}
+
+function snapshotRunning(frame: Extract<SessionFollowFrame, { type: 'snapshot' }>): boolean | null {
   const assistantStream = isObject(frame.assistantStream) ? frame.assistantStream : null
   if (assistantStream !== null && isObject(assistantStream.activeAttempt)) return true
   let lastType: 'turn/start' | 'turn/end' | null = null
@@ -2836,11 +2830,13 @@ function RemoteSessionPanel(props: { t: Translate; closePanel: () => void; hubSt
     const controller = new AbortController()
     let active = true
     let failed = false
-    const handleFrame = (frame: any): void => {
+    const handleFrame = (frame: RemoteSessionFollowFrame): void => {
       if (!isObject(frame)) return
       if (frame.type === 'error') {
         failed = true
-        const error = isObject(frame.error) ? frame.error : {}
+        const error: Record<string, unknown> = isObject(frame.error)
+          ? frame.error as unknown as Record<string, unknown>
+          : {}
         setStreamError({
           code: typeof error.code === 'string' ? error.code : 'remote-error',
           detail: typeof error.detail === 'string' ? error.detail : '',
@@ -3011,14 +3007,6 @@ function RemoteSessionPanel(props: { t: Translate; closePanel: () => void; hubSt
       h('h1', { className: 'mhsr-title', title }, title),
       host.name !== '' ? h('span', { className: 'mhsr-host' }, host.name) : null),
     h('div', { className: 'mhsr-header-actions' },
-      host.url !== '' && sessionId !== null
-        ? h('a', {
-          className: 'mhsr-link',
-          href: sessionUrl(host.url, sessionId),
-          target: '_blank',
-          rel: 'noopener noreferrer',
-        }, t('sessionPanel.openOnHost'))
-        : null,
       h('button', { type: 'button', className: 'mhsr-button', onClick: closePanel }, t('backToConversation'))))
 
   if (remote === null) {
@@ -3126,6 +3114,7 @@ function WorkspaceSidebar(props: any) {
   const workspacesService = props.workspaces
   const openHosts = typeof props.openHosts === 'function' ? props.openHosts : () => {}
   const openRemoteSession = typeof props.openRemoteSession === 'function' ? props.openRemoteSession : () => {}
+  const markRemoteRead = typeof props.markRemoteRead === 'function' ? props.markRemoteRead : () => {}
   const useSessions = props.useSessions
   const useWorkspaces = props.useWorkspaces
   const useSessionStatus = props.useSessionStatus
@@ -3141,19 +3130,30 @@ function WorkspaceSidebar(props: any) {
     : undefined
   const sessionsSnapshot = useSessions((state: any) => state)
   const workspacesSnapshot = useWorkspaces((state: any) => state)
-  const statuses = useSessionStatus((state: any) => state)
+  const statuses = useSessionStatus((state: SessionStatusSnapshot) => state)
   const activePanelId = usePanelInfo((info: any) => (info !== null && info !== undefined && info.activePanelId !== undefined ? info.activePanelId : null))
   const panelActive = activePanelId !== null
   const remotePanelActive = activePanelId === REMOTE_PANEL_ID
   const remoteSession = hubData.remoteSession ?? null
   const activeRemoteHostId = remotePanelActive && remoteSession !== null ? remoteSession.hostId : null
   const activeRemoteSessionId = remotePanelActive && remoteSession !== null ? remoteSession.sessionId : null
-  const isActiveRemote = (session: Session): boolean => activeRemoteHostId !== null
-    && activeRemoteSessionId !== null
-    && session.hostId === activeRemoteHostId
-    && session.sessionId === activeRemoteSessionId
   const directoryFlowAvailable = useDirectoryFlowAvailable((value: boolean) => value) !== false
   const canAddWorkspace = directoryFlowAvailable && typeof renderFactorySlot === 'function'
+
+  const refreshSessionsRef = useRef(typeof props.refreshSessions === 'function' ? props.refreshSessions : null)
+  refreshSessionsRef.current = typeof props.refreshSessions === 'function' ? props.refreshSessions : null
+  const aggregateFetchedAt = hubData.aggregate !== null ? hubData.aggregate.fetchedAt : null
+  useEffect(() => {
+    if (aggregateFetchedAt === null) return
+    const refresh = refreshSessionsRef.current
+    if (refresh === null) return
+    try {
+      const pending = refresh()
+      if (pending !== null && pending !== undefined && typeof pending.catch === 'function') pending.catch(() => {})
+    } catch {
+      // Catalog refresh is best effort.
+    }
+  }, [aggregateFetchedAt])
 
   const [expandedLocal, setExpandedLocal] = useState<Record<string, boolean>>({})
   const [expandedRemote, setExpandedRemote] = useState<Record<string, boolean>>({})
@@ -3188,14 +3188,62 @@ function WorkspaceSidebar(props: any) {
   const currentRowId = currentSession !== undefined && typeof currentSession.id === 'string'
     ? currentSession.id
     : undefined
+  let currentRemoteSession: any = undefined
+  if (currentRowId !== undefined && hubData.aggregate !== null && Array.isArray(hubData.aggregate.sessions)) {
+    for (const session of hubData.aggregate.sessions) {
+      if (!isObject(session) || typeof session.hostId !== 'string' || typeof session.sessionId !== 'string') continue
+      const virtual = virtualSessionId(session.hostId, session.sessionId)
+      if (virtual !== '' && virtual === currentRowId) {
+        currentRemoteSession = session
+        break
+      }
+    }
+  }
+  const currentRemoteUnread = currentRemoteSession !== undefined
+    && (currentRemoteSession.unread === true || currentRemoteSession.failed === true)
+  const currentRemoteHostId = currentRemoteSession !== undefined ? currentRemoteSession.hostId as string : ''
+  const currentRemoteSessionId = currentRemoteSession !== undefined ? currentRemoteSession.sessionId as string : ''
+  const markRemoteReadRef = useRef(markRemoteRead)
+  markRemoteReadRef.current = markRemoteRead
+  useEffect(() => {
+    if (panelActive) return undefined
+    if (!currentRemoteUnread || currentRemoteHostId === '' || currentRemoteSessionId === '') return undefined
+    if (currentRowId === undefined || parseVirtualSessionId(currentRowId) === null) return undefined
+    const attemptKey = markReadAttemptKey(currentRemoteHostId, currentRemoteSessionId, aggregateFetchedAt)
+    const attempt = (): void => {
+      if (!documentIsVisible()) return
+      const fn = markRemoteReadRef.current
+      if (typeof fn === 'function') fn(currentRemoteHostId, currentRemoteSessionId, false, attemptKey)
+    }
+    attempt()
+    const onVisibility = (): void => { attempt() }
+    const onFocus = (): void => { attempt() }
+    const hasDocumentListeners = typeof document !== 'undefined' && typeof document.addEventListener === 'function'
+    const hasWindowListeners = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+    if (hasDocumentListeners) document.addEventListener('visibilitychange', onVisibility)
+    if (hasWindowListeners) window.addEventListener('focus', onFocus)
+    return () => {
+      if (hasDocumentListeners) document.removeEventListener('visibilitychange', onVisibility)
+      if (hasWindowListeners) window.removeEventListener('focus', onFocus)
+    }
+  }, [panelActive, currentRemoteUnread, currentRemoteHostId, currentRemoteSessionId, currentRowId, aggregateFetchedAt])
+  const isActiveRemote = (session: Session): boolean => {
+    if (activeRemoteHostId !== null
+      && activeRemoteSessionId !== null
+      && session.hostId === activeRemoteHostId
+      && session.sessionId === activeRemoteSessionId) return true
+    if (currentRowId === undefined) return false
+    const virtual = virtualSessionId(session.hostId, session.sessionId)
+    return virtual !== '' && currentRowId === virtual
+  }
   const selectedId = panelActive ? undefined : currentRowId
   const archived = new Set<string>(
     isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.archivedSessionIds)
       ? workspacesSnapshot.archivedSessionIds.filter((id: any) => typeof id === 'string')
       : [],
   )
-  const workspaceItems: any[] = isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.items)
-    ? workspacesSnapshot.items.filter((item: any) => isObject(item) && typeof item.workspaceId === 'string')
+  const workspaceItems: WorkspaceView[] = isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.items)
+    ? workspacesSnapshot.items.filter((item: any): item is WorkspaceView => isObject(item) && typeof item.workspaceId === 'string')
     : []
   let currentWorkspaceId: string | null = null
   if (currentRowId !== undefined) {
@@ -3398,7 +3446,7 @@ function WorkspaceSidebar(props: any) {
     t,
     session,
     selected: session.id === selectedId,
-    status: mapValue(statuses, session.id),
+    status: mapValue<SessionStatus>(statuses, session.id),
     onOpen: openSession,
   })
   const renderRemoteSession = (session: Session) => {
@@ -3558,7 +3606,7 @@ function WorkspaceSidebar(props: any) {
     : null)
 }
 
-export const inject = ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus']
+export const inject = ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus', 'sessions']
 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, ja, zh }), 'multi-host-hub: dictionaries')
@@ -3566,6 +3614,57 @@ export function apply(ctx: Context): void {
   const hubStore = createHubStore()
   const uiWorkspace = readService(ctx, 'uiWorkspace')
   const workspaces = readService(ctx, 'workspaces')
+  const sessions = readService(ctx, 'sessions')
+  const refreshSessions = () => {
+    if (sessions === undefined || sessions === null || typeof sessions.refresh !== 'function') return undefined
+    try {
+      return sessions.refresh()
+    } catch {
+      return undefined
+    }
+  }
+  const markReadAttempts = new Map<string, string>()
+  const markReadInFlight = new Map<string, Promise<void>>()
+  const refreshHubQuietly = (): void => {
+    if (!hubStore || typeof hubStore.refresh !== 'function') return
+    try {
+      const pending = hubStore.refresh(true)
+      if (pending !== null && pending !== undefined && typeof pending.catch === 'function') pending.catch(() => {})
+    } catch {
+      // Aggregate refresh is best effort.
+    }
+  }
+  const markRemoteRead = (hostId: string, sessionId: string, refresh = false, attemptKey?: string): void => {
+    if (typeof hostId !== 'string' || hostId === '' || typeof sessionId !== 'string' || sessionId === '') return
+    const sessionKey = `${hostId}:${sessionId}`
+    const existing = markReadInFlight.get(sessionKey)
+    if (attemptKey !== undefined && markReadAttempts.get(sessionKey) === attemptKey) {
+      if (refresh === true) {
+        if (existing !== undefined) void existing.then(refreshHubQuietly)
+        else refreshHubQuietly()
+      }
+      return
+    }
+    if (existing !== undefined) {
+      if (refresh === true) void existing.then(refreshHubQuietly)
+      return
+    }
+    if (attemptKey !== undefined) markReadAttempts.set(sessionKey, attemptKey)
+    let task: Promise<void> | null = null
+    task = (async () => {
+      try {
+        const result = await postSessionAction(hostId, sessionId, 'markRead')
+        if (result.ok && isObject(result.data) && result.data.ok === true && refresh === true) {
+          refreshHubQuietly()
+        }
+      } catch {
+        // Read-state updates are best effort.
+      } finally {
+        if (task !== null && markReadInFlight.get(sessionKey) === task) markReadInFlight.delete(sessionKey)
+      }
+    })()
+    markReadInFlight.set(sessionKey, task)
+  }
   const directoryFlowAvailable = {
     getSnapshot: () => (ctx.slots as any).entries('sidebar.workspaces.directoryFlow').length > 0,
     subscribe: (listener: () => void) => (ctx.slots as any).subscribe('sidebar.workspaces.directoryFlow', listener),
@@ -3589,32 +3688,71 @@ export function apply(ctx: Context): void {
     label: () => t('panel'),
     locale: NS,
   }, HubIcon))
-  ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({
-    name: 'sidebar.workspaces',
-    priority: -1,
-    locale: NS,
-    inject: () => ({
-      hubStore,
-      uiWorkspace,
-      workspaces,
-      openHosts: () => {
-        try {
-          ctx.layout.selectPanel(PANEL_ID as any)
-        } catch {
-          // The layout service may already be disposed during page teardown.
-        }
-      },
-      openRemoteSession: (hostId: string, sessionId: string) => {
-        hubStore.openRemoteSession(hostId, sessionId)
-        try {
-          ctx.layout.selectPanel(REMOTE_PANEL_ID as any)
-        } catch {
-          // The layout service may already be disposed during page teardown.
-        }
-      },
-      hooks: { directoryFlowAvailable },
-    }),
-  }, WorkspaceSidebar))
+  const transportInstalled = (): boolean => typeof globalThis !== 'undefined'
+    && (globalThis as { __DSH_MULTI_HOST_TRANSPORT__?: unknown }).__DSH_MULTI_HOST_TRANSPORT__ === true
+  if (!transportInstalled()) {
+    ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({
+      name: 'sidebar.workspaces',
+      priority: -1,
+      locale: NS,
+      inject: () => ({
+        hubStore,
+        uiWorkspace,
+        workspaces,
+        refreshSessions,
+        markRemoteRead,
+        openHosts: () => {
+          try {
+            ctx.layout.selectPanel(PANEL_ID as any)
+          } catch {
+            // The layout service may already be disposed during page teardown.
+          }
+        },
+        openRemoteSession: async (hostId: string, sessionId: string) => {
+          const virtualId = virtualSessionId(hostId, sessionId)
+          if (virtualId !== '' && transportInstalled() && uiWorkspace && typeof uiWorkspace.openSession === 'function') {
+            try {
+              const list = sessions !== undefined && sessions !== null
+                && sessions.list !== undefined && sessions.list !== null
+                && typeof sessions.list.getSnapshot === 'function'
+                ? sessions.list.getSnapshot()
+                : null
+              const alreadyListed = list !== null && (
+                (Array.isArray(list.ids) && list.ids.includes(virtualId))
+                || (isObject(list.byId) && Object.prototype.hasOwnProperty.call(list.byId, virtualId))
+              )
+              if (!alreadyListed) {
+                const pending = refreshSessions()
+                if (pending !== null && pending !== undefined && typeof pending.then === 'function') {
+                  try {
+                    await pending
+                  } catch {
+                    // A catalog refresh failure still allows the open attempt.
+                  }
+                }
+              }
+              uiWorkspace.openSession(virtualId)
+              const snapshot = typeof hubStore.getSnapshot === 'function' ? hubStore.getSnapshot() : null
+              const fetchedAt = snapshot !== null && snapshot !== undefined && snapshot.aggregate !== null
+                ? snapshot.aggregate.fetchedAt
+                : null
+              markRemoteRead(hostId, sessionId, true, markReadAttemptKey(hostId, sessionId, fetchedAt))
+              return
+            } catch {
+              // Fall back to the custom session panel.
+            }
+          }
+          hubStore.openRemoteSession(hostId, sessionId)
+          try {
+            ctx.layout.selectPanel(REMOTE_PANEL_ID as any)
+          } catch {
+            // The layout service may already be disposed during page teardown.
+          }
+        },
+        hooks: { directoryFlowAvailable },
+      }),
+    }, WorkspaceSidebar))
+  }
   ctx.effect(() => () => {
     try {
       const panel = ctx.layout.panelInfo.getSnapshot()
