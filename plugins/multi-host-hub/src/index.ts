@@ -47,6 +47,18 @@ export async function apply(ctx: HostContext): Promise<void> {
     requestBody: 'buffered',
     fetch: request => hub.handleOAuthCallback(request),
   }), 'multi-host-hub: oauth callback route')
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/multi-host-hub/session',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: request => hub.handleSession(request),
+  }), 'multi-host-hub: session route')
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/multi-host-hub/session/follow',
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: request => hub.handleSessionFollow(request),
+  }), 'multi-host-hub: session follow route')
   ctx.effect(() => () => { hub.dispose() }, 'multi-host-hub: monitors')
   ctx.on('credentials/record-updated', (key) => {
     const recordKey = String(key)

@@ -282,7 +282,7 @@ async function listSessions(base, auth, cookie, signal, fetchImpl = fetch) {
 	if (value === null || typeof value !== "object" || !("items" in value) || !Array.isArray(value.items)) throw new HostError("protocol", "session/list returned no items");
 	return value.items;
 }
-async function followSessionStatus(base, auth, cookie, signal) {
+async function followStream(base, auth, cookie, endpoint, args, signal) {
 	let socket;
 	try {
 		socket = await openWebSocket(muxUrl(base), {
@@ -294,15 +294,26 @@ async function followSessionStatus(base, auth, cookie, signal) {
 			signal
 		});
 	} catch (error) {
-		if (error !== null && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number" && "responseHeaders" in error && error.responseHeaders !== null && typeof error.responseHeaders === "object") {
-			const headers = error.responseHeaders;
+		const record = error !== null && typeof error === "object" ? error : null;
+		const rawStatus = record !== null && typeof record.statusCode === "number" ? record.statusCode : void 0;
+		const message = error instanceof Error ? error.message : String(error);
+		const messageStatus = /HTTP\s+(\d{3})/i.exec(message);
+		const statusCode = rawStatus ?? (messageStatus !== null ? Number(messageStatus[1]) : void 0);
+		if (statusCode !== void 0) {
+			const rawHeaders = record !== null && record.responseHeaders !== null && typeof record.responseHeaders === "object" ? record.responseHeaders : null;
 			const readHeader = (name) => {
-				const value = headers[name.toLowerCase()] ?? headers[name];
+				if (rawHeaders === null) return void 0;
+				const value = rawHeaders[name.toLowerCase()] ?? rawHeaders[name];
 				if (Array.isArray(value)) return value.join(", ");
 				return typeof value === "string" ? value : void 0;
 			};
-			if (isAccessChallengeParts(error.statusCode, readHeader)) throw new HostError("access-required", `HTTP ${error.statusCode}`, { accessRefresh: sentAccessToken(auth) });
+			if (rawHeaders !== null && isAccessChallengeParts(statusCode, readHeader)) throw new HostError("access-required", `HTTP ${statusCode}`, { accessRefresh: sentAccessToken(auth) });
+			if (statusCode === 401) throw new HostError("auth-failed", `HTTP ${statusCode}`);
+			if (statusCode === 403) throw new HostError("forbidden", `HTTP ${statusCode}`);
+			if (statusCode === 404) throw new HostError("not-found", `HTTP ${statusCode}`);
+			throw new HostError("http", `HTTP ${statusCode}`);
 		}
+		if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError" || /timed out/i.test(message))) throw new HostError("timeout", "");
 		throw toHostError(error);
 	}
 	const streamId = randomUUID();
@@ -314,7 +325,18 @@ async function followSessionStatus(base, auth, cookie, signal) {
 			handler(value);
 		} catch {}
 	};
-	socket.on("close", () => emit("close"));
+	const onAbort = () => {
+		try {
+			socket.close();
+		} catch {}
+	};
+	const removeAbort = () => {
+		if (signal !== void 0) signal.removeEventListener("abort", onAbort);
+	};
+	socket.on("close", () => {
+		removeAbort();
+		emit("close");
+	});
 	socket.on("message", (text) => {
 		if (typeof text !== "string") return;
 		let frame;
@@ -332,11 +354,6 @@ async function followSessionStatus(base, auth, cookie, signal) {
 			emit("error", new HostError("remote-error", message === "" ? code : `${code}: ${message}`));
 		} else if (frame.type === "end") emit("end");
 	});
-	const onAbort = () => {
-		try {
-			socket.close();
-		} catch {}
-	};
 	if (signal !== void 0) {
 		if (signal.aborted) onAbort();
 		else signal.addEventListener("abort", onAbort, { once: true });
@@ -345,8 +362,8 @@ async function followSessionStatus(base, auth, cookie, signal) {
 		socket.sendText(JSON.stringify({
 			type: "open",
 			streamId,
-			endpoint: "sessionStatus/follow",
-			payload: { args: {} }
+			endpoint,
+			payload: { args }
 		}));
 	} catch (error) {
 		socket.close();
@@ -363,6 +380,7 @@ async function followSessionStatus(base, auth, cookie, signal) {
 			if (event === "close" && socket.closed) queueMicrotask(() => handler());
 		},
 		cancel() {
+			removeAbort();
 			try {
 				socket.sendText(JSON.stringify({
 					type: "cancel",
@@ -373,5 +391,18 @@ async function followSessionStatus(base, auth, cookie, signal) {
 		}
 	};
 }
+async function followSessionStatus(base, auth, cookie, signal) {
+	return followStream(base, auth, cookie, "sessionStatus/follow", {}, signal);
+}
+async function followSession(base, auth, cookie, sessionId, signal) {
+	return followStream(base, auth, cookie, "session/follow", { request: {
+		address: {
+			kind: "session",
+			sessionId
+		},
+		activate: true,
+		assistantStream: true
+	} }, signal);
+}
 
-export { HostError, apiCall, authorizationHeaders, connectApi, followSessionStatus, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, sessionDeepLink, toHostError };
+export { HostError, apiCall, authorizationHeaders, connectApi, followSession, followSessionStatus, followStream, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, sessionDeepLink, toHostError };

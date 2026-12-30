@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { HostError, connectApi, followSessionStatus, listSessions, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, toHostError } from "./remote.js";
+import { HostError, apiCall, connectApi, followSession, followSessionStatus, listSessions, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, toHostError } from "./remote.js";
 import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, generatePkce, generateState, refreshOAuthToken, registerOAuthClient } from "./oauth.js";
 
 // src/hub.ts
@@ -15,6 +15,10 @@ const MAX_OUTPUT_SESSIONS = 500;
 const MAX_READ_RECORDS = 2e3;
 const AGGREGATE_CACHE_MS = 1500;
 const MAX_REQUEST_BYTES = 16384;
+const MAX_SESSION_REQUEST_BYTES = 262144;
+const MAX_PROMPT_LENGTH = 1e5;
+const MAX_FOLLOW_PENDING_FRAMES = 1e3;
+const READ_THROUGH_TURN = 0x7fffffff;
 const OAUTH_FLOW_TTL_MS = 6e5;
 const OAUTH_REFRESH_MARGIN_MS = 6e4;
 const MAX_PENDING_FLOWS = 50;
@@ -60,6 +64,29 @@ function normalizeLocale(raw) {
 	if (lower.startsWith("ja")) return "ja";
 	if (lower.startsWith("zh")) return "zh";
 	return "en";
+}
+function normalizeHostId(raw) {
+	if (typeof raw !== "string") return null;
+	if (raw === "" || raw.length > 200 || /[\u0000-\u001f\u007f]/.test(raw)) return null;
+	return raw;
+}
+function normalizeSessionId(raw) {
+	if (typeof raw !== "string") return null;
+	if (raw === "" || raw.length > 256 || /[\u0000-\u001f\u007f]/.test(raw)) return null;
+	return raw;
+}
+function sessionFailureStatus(failure) {
+	if (failure instanceof HubError) {
+		if (failure.code === "not-found") return 404;
+		if (failure.code === "too-large") return 413;
+		if (failure.code === "storage") return 500;
+		return 400;
+	}
+	if (failure.code === "access-required" || failure.code === "auth-failed") return 401;
+	if (failure.code === "forbidden") return 403;
+	if (failure.code === "timeout") return 504;
+	if (failure.code === "not-found") return 404;
+	return 502;
 }
 function readPayload(record) {
 	if (!isRecord(record) || record.kind !== "grant" || !isRecord(record.payload)) return null;
@@ -396,6 +423,7 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 	let reconcileChain = Promise.resolve();
 	let aggregateCache = null;
 	let aggregateInFlight = null;
+	const followStreams = /* @__PURE__ */ new Set();
 	function syncOAuthState(id, rawOAuth, hostUrl) {
 		const existing = oauthStates.get(id);
 		if (existing !== void 0) {
@@ -787,6 +815,60 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			const failure = toHostError(error);
 			if (failure.accessRefresh && attempt < 2) {
 				forceAccess = true;
+				continue;
+			}
+			throw failure;
+		}
+		throw new HostError("auth-failed", "");
+	}
+	async function callRemote(hostId, endpoint, args, signal) {
+		await refreshHosts();
+		const host = hosts.find((entry) => entry.id === hostId);
+		if (host === void 0) throw new HubError("not-found");
+		const monitor = monitors.get(hostId);
+		let forceAccess = false;
+		for (let attempt = 0; attempt < 3; attempt += 1) try {
+			const auth = await authFor(host, signal, forceAccess);
+			forceAccess = false;
+			const cookie = monitor !== void 0 ? await cookieFor(monitor, auth, signal) : (await connectApi(host.url, auth, signal, fetchImpl)).cookie;
+			try {
+				return await apiCall(host.url, auth, cookie, endpoint, args, signal, fetchImpl);
+			} catch (error) {
+				const failure = toHostError(error);
+				if (failure.accessRefresh && attempt < 2) {
+					forceAccess = true;
+					continue;
+				}
+				if (failure.refresh && attempt < 2) {
+					if (monitor !== void 0) monitor.httpCookie = null;
+					continue;
+				}
+				throw failure;
+			}
+		} catch (error) {
+			const failure = toHostError(error);
+			if (failure.accessRefresh && attempt < 2) {
+				forceAccess = true;
+				continue;
+			}
+			throw failure;
+		}
+		throw new HostError("auth-failed", "");
+	}
+	async function openRemoteFollow(hostId, sessionId, signal) {
+		await refreshHosts();
+		const host = hosts.find((entry) => entry.id === hostId);
+		if (host === void 0) throw new HubError("not-found");
+		let forceAccess = false;
+		for (let attempt = 0; attempt < 3; attempt += 1) try {
+			const auth = await authFor(host, signal, forceAccess);
+			forceAccess = false;
+			const connection = await connectApi(host.url, auth, signal, fetchImpl);
+			return await followSession(host.url, auth, connection.cookie, sessionId, signal);
+		} catch (error) {
+			const failure = toHostError(error);
+			if ((failure.accessRefresh || failure.refresh) && attempt < 2) {
+				if (failure.accessRefresh) forceAccess = true;
 				continue;
 			}
 			throw failure;
@@ -1208,6 +1290,196 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 			return errorResponse(failure.code, status, failure.detail);
 		}
 	}
+	async function handleSession(request) {
+		if (request.method !== "POST") return errorResponse("bad-request", 405);
+		let text;
+		try {
+			text = await request.text();
+		} catch {
+			return errorResponse("bad-request", 400);
+		}
+		if (text.length > MAX_SESSION_REQUEST_BYTES) return errorResponse("too-large", 413);
+		let input;
+		try {
+			input = JSON.parse(text);
+		} catch {
+			return errorResponse("bad-request", 400);
+		}
+		if (!isRecord(input)) return errorResponse("bad-request", 400);
+		const hostId = normalizeHostId(input.hostId);
+		const sessionId = normalizeSessionId(input.sessionId);
+		if (hostId === null || sessionId === null) return errorResponse("bad-request", 400);
+		const action = input.action;
+		if (action !== "prompt" && action !== "cancel" && action !== "markRead") return errorResponse("bad-request", 400);
+		let endpoint;
+		let args;
+		if (action === "prompt") {
+			if (typeof input.text !== "string" || input.text.length > MAX_PROMPT_LENGTH || input.text.trim() === "") return errorResponse("bad-request", 400);
+			const mode = input.mode === void 0 ? "queue" : input.mode;
+			if (mode !== "queue" && mode !== "steer") return errorResponse("bad-request", 400);
+			endpoint = "session/prompt";
+			args = { request: {
+				requestId: randomUUID(),
+				sessionId,
+				mode,
+				content: [{
+					type: "text",
+					text: input.text
+				}]
+			} };
+		} else if (action === "cancel") {
+			endpoint = "session/cancel";
+			args = { request: { sessionId } };
+		} else {
+			endpoint = "sessionStatus/mark";
+			args = {
+				sessionId,
+				action: {
+					type: "read",
+					throughTurn: READ_THROUGH_TURN
+				}
+			};
+		}
+		const signal = AbortSignal.any([request.signal, AbortSignal.timeout(3e4)]);
+		try {
+			await callRemote(hostId, endpoint, args, signal);
+			invalidateAggregate();
+			return jsonResponse({ ok: true });
+		} catch (error) {
+			const failure = error instanceof HubError ? error : toHostError(error);
+			return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail);
+		}
+	}
+	async function handleSessionFollow(request) {
+		if (request.method !== "GET") return errorResponse("bad-request", 405);
+		let url;
+		try {
+			url = new URL(request.url);
+		} catch {
+			return errorResponse("bad-request", 400);
+		}
+		const hostId = normalizeHostId(url.searchParams.get("hostId"));
+		const sessionId = normalizeSessionId(url.searchParams.get("sessionId"));
+		if (hostId === null || sessionId === null) return errorResponse("bad-request", 400);
+		let stream;
+		try {
+			stream = await openRemoteFollow(hostId, sessionId, request.signal);
+		} catch (error) {
+			const failure = error instanceof HubError ? error : toHostError(error);
+			return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail);
+		}
+		const encoder = new TextEncoder();
+		const encode = (value) => encoder.encode(`${JSON.stringify(value)}\n`);
+		let controllerRef = null;
+		let pending = [];
+		let finished = false;
+		let followHandle = null;
+		const flush = () => {
+			const controller = controllerRef;
+			if (controller === null) return;
+			while (pending.length > 0) {
+				const desired = controller.desiredSize;
+				if (desired === null || desired <= 0) return;
+				const chunk = pending.shift();
+				if (chunk === void 0) return;
+				try {
+					controller.enqueue(chunk);
+				} catch {
+					finish(true);
+					return;
+				}
+			}
+		};
+		function onAbort() {
+			finish(true);
+		}
+		function finish(close) {
+			if (finished) return;
+			finished = true;
+			request.signal.removeEventListener("abort", onAbort);
+			if (followHandle !== null) followStreams.delete(followHandle);
+			try {
+				stream.cancel();
+			} catch {}
+			if (close) {
+				const controller = controllerRef;
+				if (controller !== null) try {
+					while (pending.length > 0) {
+						const chunk = pending.shift();
+						if (chunk !== void 0) controller.enqueue(chunk);
+					}
+					controller.close();
+				} catch {}
+			}
+			pending = [];
+		}
+		const queue = (value) => {
+			if (finished) return;
+			pending.push(encode(value));
+			if (pending.length > MAX_FOLLOW_PENDING_FRAMES) {
+				pending = [encode({
+					type: "error",
+					error: {
+						code: "too-large",
+						detail: "stream backlog"
+					}
+				})];
+				finish(true);
+				return;
+			}
+			flush();
+		};
+		followHandle = { stop: () => finish(true) };
+		followStreams.add(followHandle);
+		if (request.signal.aborted) finish(true);
+		else request.signal.addEventListener("abort", onAbort, { once: true });
+		const body = new ReadableStream({
+			start(controller) {
+				controllerRef = controller;
+				if (finished) {
+					try {
+						controller.close();
+					} catch {}
+					return;
+				}
+				stream.on("item", (value) => {
+					if (value === void 0) return;
+					queue(value);
+				});
+				stream.on("error", (error) => {
+					const failure = toHostError(error);
+					queue({
+						type: "error",
+						error: {
+							code: failure.code,
+							detail: failure.detail
+						}
+					});
+					finish(true);
+				});
+				stream.on("end", () => {
+					finish(true);
+				});
+				stream.on("close", () => {
+					finish(true);
+				});
+			},
+			pull() {
+				flush();
+			},
+			cancel() {
+				finish(false);
+			}
+		});
+		return new Response(body, {
+			status: 200,
+			headers: {
+				"content-type": "application/x-ndjson; charset=utf-8",
+				"cache-control": "no-store",
+				"x-content-type-options": "nosniff"
+			}
+		});
+	}
 	async function handleAggregate() {
 		try {
 			return jsonResponse(await aggregate());
@@ -1268,6 +1540,8 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 	function dispose() {
 		if (disposed) return;
 		disposed = true;
+		for (const handle of [...followStreams]) handle.stop();
+		followStreams.clear();
 		for (const monitor of monitors.values()) monitor.stop();
 		monitors.clear();
 		oauthFlows.clear();
@@ -1284,7 +1558,9 @@ function createHub({ credentials, logger = console, fetchImpl = fetch, now = () 
 		invalidateAggregate,
 		handleHosts,
 		handleAggregate,
-		handleOAuthCallback
+		handleOAuthCallback,
+		handleSession,
+		handleSessionFollow
 	};
 }
 

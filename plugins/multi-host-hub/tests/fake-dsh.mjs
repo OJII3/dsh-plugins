@@ -41,10 +41,15 @@ export async function startFakeDsh(options = {}) {
     readStates: options.readStates ?? [],
     statusError: options.statusError === true,
     changedState: options.changedState ?? null,
+    unaryErrors: options.unaryErrors ?? {},
+    sessionFollow: options.sessionFollow ?? null,
     peers: new Map(),
     connects: 0,
     listCalls: 0,
     streamOpens: 0,
+    followClosed: 0,
+    sessionActions: [],
+    followOpens: [],
     openSockets: new Set(),
     requests: [],
   }
@@ -108,7 +113,8 @@ export async function startFakeDsh(options = {}) {
       response.end()
       return
     }
-    if (request.method === 'POST' && url.pathname === '/api/session/list') {
+    if (request.method === 'POST' && url.pathname.startsWith('/api/')) {
+      const endpoint = url.pathname.slice('/api/'.length)
       const id = cookieId(request.headers.cookie)
       const peer = id === undefined ? undefined : state.peers.get(id)
       if (peer === undefined || peer.revoked) {
@@ -126,16 +132,44 @@ export async function startFakeDsh(options = {}) {
         response.end('bad json')
         return
       }
-      if (message?.type !== 'client-request' || message.method !== 'session/list') {
+      if (message?.type !== 'client-request' || message.method !== endpoint) {
         response.writeHead(400)
         response.end('bad envelope')
         return
       }
-      state.listCalls += 1
+      state.sessionActions.push({
+        endpoint,
+        args: message.payload?.args ?? null,
+        rpcId: message.rpcId,
+        cookie: id,
+      })
+      if (!['session/list', 'session/prompt', 'session/cancel', 'sessionStatus/mark'].includes(endpoint)) {
+        response.writeHead(404, { 'content-type': 'text/plain' })
+        response.end('not found')
+        return
+      }
+      const injectedError = state.unaryErrors[endpoint]
+      if (injectedError !== undefined && injectedError !== null) {
+        const body = {
+          type: 'server-response',
+          rpcId: message.rpcId,
+          result: {
+            ok: false,
+            error: typeof injectedError === 'object'
+              ? injectedError
+              : { code: 'fake-error', message: 'injected failure' },
+          },
+        }
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(body))
+        return
+      }
+      if (endpoint === 'session/list') state.listCalls += 1
+      const value = endpoint === 'session/list' ? { items: state.sessions } : {}
       const body = {
         type: 'server-response',
         rpcId: message.rpcId,
-        result: { ok: true, value: { items: state.sessions } },
+        result: { ok: true, value },
       }
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify(body))
@@ -146,6 +180,12 @@ export async function startFakeDsh(options = {}) {
   })
   server.on('upgrade', (request, socket) => {
     const url = new URL(request.url ?? '/', 'http://fake')
+    state.requests.push({
+      method: request.method,
+      path: url.pathname,
+      authorization: request.headers.authorization ?? null,
+      upgrade: true,
+    })
     const deny = (status) => {
       socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`)
       socket.destroy()
@@ -184,6 +224,7 @@ export async function startFakeDsh(options = {}) {
     state.openSockets.add(socket)
     let buffer = Buffer.alloc(0)
     let closed = false
+    let followOpened = false
     const sendJson = (value) => {
       if (closed || socket.destroyed) return
       try {
@@ -196,6 +237,7 @@ export async function startFakeDsh(options = {}) {
       if (closed) return
       closed = true
       state.openSockets.delete(socket)
+      if (followOpened) state.followClosed += 1
       if (peer.ws) {
         peer.ws = false
         peer.revoked = true
@@ -250,29 +292,87 @@ export async function startFakeDsh(options = {}) {
         } catch {
           continue
         }
-        if (message?.type !== 'open' || message.endpoint !== 'sessionStatus/follow') continue
-        state.streamOpens += 1
-        if (state.statusError) {
+        if (message?.type !== 'open') continue
+        if (message.endpoint === 'sessionStatus/follow') {
+          state.streamOpens += 1
+          state.followOpens.push({ endpoint: message.endpoint, args: message.payload?.args ?? null, streamId: message.streamId })
+          if (state.statusError) {
+            sendJson({
+              type: 'error',
+              streamId: message.streamId,
+              error: { code: 'gateway/unknown-endpoint', message: 'no status service', details: {} },
+            })
+            continue
+          }
           sendJson({
-            type: 'error',
+            type: 'item',
             streamId: message.streamId,
-            error: { code: 'gateway/unknown-endpoint', message: 'no status service', details: {} },
+            value: { type: 'baseline', items: state.readStates },
           })
+          if (state.changedState !== null) {
+            setTimeout(() => {
+              sendJson({
+                type: 'item',
+                streamId: message.streamId,
+                value: { type: 'changed', state: state.changedState },
+              })
+            }, 25).unref?.()
+          }
           continue
         }
-        sendJson({
-          type: 'item',
-          streamId: message.streamId,
-          value: { type: 'baseline', items: state.readStates },
-        })
-        if (state.changedState !== null) {
-          setTimeout(() => {
-            sendJson({
+        if (message.endpoint === 'session/follow') {
+          followOpened = true
+          state.streamOpens += 1
+          state.followOpens.push({ endpoint: message.endpoint, args: message.payload?.args ?? null, streamId: message.streamId })
+          const config = state.sessionFollow ?? {}
+          const snapshot = config.snapshot ?? {
+            type: 'snapshot',
+            header: {},
+            cursor: 0,
+            records: [],
+            hasMore: false,
+            projections: {},
+          }
+          const steps = []
+          steps.push(() => sendJson({ type: 'item', streamId: message.streamId, value: snapshot }))
+          for (const event of config.events ?? []) {
+            steps.push(() => sendJson({
               type: 'item',
               streamId: message.streamId,
-              value: { type: 'changed', state: state.changedState },
-            })
-          }, 25).unref?.()
+              value: { type: 'event', event },
+            }))
+          }
+          for (const frame of config.assistantFrames ?? []) {
+            steps.push(() => sendJson({
+              type: 'item',
+              streamId: message.streamId,
+              value: { type: 'assistant-stream', frame },
+            }))
+          }
+          if (config.error !== undefined && config.error !== null) {
+            steps.push(() => sendJson({ type: 'error', streamId: message.streamId, error: config.error }))
+          } else if (config.end !== false) {
+            steps.push(() => sendJson({ type: 'end', streamId: message.streamId }))
+          }
+          const delayMs = typeof config.delayMs === 'number' && config.delayMs > 0 ? config.delayMs : 0
+          let stepIndex = 0
+          const runStep = () => {
+            if (closed || stepIndex >= steps.length) return
+            if (delayMs > 0) {
+              const step = steps[stepIndex]
+              stepIndex += 1
+              step()
+              if (stepIndex < steps.length && !closed) setTimeout(runStep, delayMs).unref?.()
+              return
+            }
+            while (!closed && stepIndex < steps.length) {
+              const step = steps[stepIndex]
+              stepIndex += 1
+              step()
+            }
+          }
+          runStep()
+          continue
         }
       }
     })

@@ -39,6 +39,7 @@ const h = react.createElement;
 const { useCallback, useEffect, useMemo, useRef, useState } = react;
 const NS = "multi-host-hub";
 const PANEL_ID = "multi-host-hub";
+const REMOTE_PANEL_ID = "multi-host-hub-session";
 const API_ROOT = "/api/multi-host-hub";
 const en = {
 	panel: "Multi-host hub",
@@ -66,7 +67,6 @@ const en = {
 	"workspaces.empty": "No workspaces yet",
 	"workspaces.emptyHint": "Add a workspace to start a session, or manage hosts in the Multi-host hub.",
 	"workspaces.defaultName": "Default workspace",
-	"workspaces.remote": "Remote",
 	"workspaces.ungrouped": "Ungrouped",
 	"workspaces.newSession": "New session",
 	"workspaces.edit": "Edit workspace",
@@ -128,7 +128,25 @@ const en = {
 	"error.forbidden": "The host refused the request. Check its trusted host settings.",
 	"error.http": "The host returned an error.",
 	"error.protocol": "The host returned an unexpected response.",
-	"error.remote-error": "The host reported an error."
+	"error.remote-error": "The host reported an error.",
+	"sessionPanel.loading": "Loading conversation…",
+	"sessionPanel.loadFailed": "Could not load the conversation.",
+	"sessionPanel.reconnect": "Reconnect",
+	"sessionPanel.empty": "No messages yet.",
+	"sessionPanel.noSession": "No remote session selected.",
+	"sessionPanel.placeholder": "Message this session…",
+	"sessionPanel.send": "Send",
+	"sessionPanel.sending": "Sending…",
+	"sessionPanel.stop": "Stop",
+	"sessionPanel.stopping": "Stopping…",
+	"sessionPanel.sendFailed": "Could not send the message.",
+	"sessionPanel.stopFailed": "Could not stop the session.",
+	"sessionPanel.openOnHost": "Open on host",
+	"sessionPanel.tool": "Tool",
+	"sessionPanel.reasoning": "Reasoning",
+	"sessionPanel.olderHidden": "Older messages are not loaded.",
+	"sessionPanel.streamEnded": "The live stream ended.",
+	"sessionPanel.title": "Remote session"
 };
 const ja = {
 	panel: "マルチホストハブ",
@@ -156,7 +174,6 @@ const ja = {
 	"workspaces.empty": "ワークスペースはまだありません",
 	"workspaces.emptyHint": "ワークスペースを追加してセッションを開始するか、マルチホストハブでホストを管理します。",
 	"workspaces.defaultName": "デフォルトワークスペース",
-	"workspaces.remote": "リモート",
 	"workspaces.ungrouped": "未分類",
 	"workspaces.newSession": "新しいセッション",
 	"workspaces.edit": "ワークスペースを編集",
@@ -218,7 +235,25 @@ const ja = {
 	"error.forbidden": "ホストがリクエストを拒否しました。ホストの信頼設定を確認してください。",
 	"error.http": "ホストがエラーを返しました。",
 	"error.protocol": "ホストから予期しない応答が返りました。",
-	"error.remote-error": "ホストがエラーを報告しました。"
+	"error.remote-error": "ホストがエラーを報告しました。",
+	"sessionPanel.loading": "セッションを読み込み中…",
+	"sessionPanel.loadFailed": "会話を読み込めませんでした。",
+	"sessionPanel.reconnect": "再接続",
+	"sessionPanel.empty": "メッセージはまだありません。",
+	"sessionPanel.noSession": "リモートセッションが選択されていません。",
+	"sessionPanel.placeholder": "このセッションにメッセージを送信…",
+	"sessionPanel.send": "送信",
+	"sessionPanel.sending": "送信中…",
+	"sessionPanel.stop": "停止",
+	"sessionPanel.stopping": "停止中…",
+	"sessionPanel.sendFailed": "メッセージを送信できませんでした。",
+	"sessionPanel.stopFailed": "セッションを停止できませんでした。",
+	"sessionPanel.openOnHost": "ホストで開く",
+	"sessionPanel.tool": "ツール",
+	"sessionPanel.reasoning": "推論",
+	"sessionPanel.olderHidden": "古いメッセージは読み込まれていません。",
+	"sessionPanel.streamEnded": "ライブストリームが終了しました。",
+	"sessionPanel.title": "リモートセッション"
 };
 const zh = {
 	panel: "多主机中心",
@@ -246,7 +281,6 @@ const zh = {
 	"workspaces.empty": "尚无工作区",
 	"workspaces.emptyHint": "添加工作区以开始会话，或在多主机中心管理主机。",
 	"workspaces.defaultName": "默认工作区",
-	"workspaces.remote": "远程",
 	"workspaces.ungrouped": "未分组",
 	"workspaces.newSession": "新建会话",
 	"workspaces.edit": "编辑工作区",
@@ -308,7 +342,25 @@ const zh = {
 	"error.forbidden": "主机拒绝了请求。请检查主机的受信任主机设置。",
 	"error.http": "主机返回了错误。",
 	"error.protocol": "主机返回了意外的响应。",
-	"error.remote-error": "主机报告了错误。"
+	"error.remote-error": "主机报告了错误。",
+	"sessionPanel.loading": "正在加载会话…",
+	"sessionPanel.loadFailed": "无法加载对话。",
+	"sessionPanel.reconnect": "重新连接",
+	"sessionPanel.empty": "尚无消息。",
+	"sessionPanel.noSession": "未选择远程会话。",
+	"sessionPanel.placeholder": "向此会话发送消息…",
+	"sessionPanel.send": "发送",
+	"sessionPanel.sending": "正在发送…",
+	"sessionPanel.stop": "停止",
+	"sessionPanel.stopping": "正在停止…",
+	"sessionPanel.sendFailed": "无法发送消息。",
+	"sessionPanel.stopFailed": "无法停止会话。",
+	"sessionPanel.openOnHost": "在主机上打开",
+	"sessionPanel.tool": "工具",
+	"sessionPanel.reasoning": "推理",
+	"sessionPanel.olderHidden": "较早的消息未加载。",
+	"sessionPanel.streamEnded": "实时流已结束。",
+	"sessionPanel.title": "远程会话"
 };
 const CSS = String.raw`
 .mhh-page {
@@ -891,17 +943,6 @@ const SIDEBAR_CSS = String.raw`
   color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
 }
-.mhs-row-host {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--dsw-alias-label-tertiary);
-}
 .mhs-row-time {
   flex: none;
   font-size: 10px;
@@ -1027,14 +1068,7 @@ const SIDEBAR_CSS = String.raw`
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
-.mhs-section-label {
-  margin-top: 12px;
-  padding: 0 calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-}
-.mhs-remote {
+.mhs-notices {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1132,13 +1166,256 @@ const SIDEBAR_CSS = String.raw`
     transition: none;
   }
 }`;
+const SESSION_CSS = String.raw`
+.mhsr-page {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.mhsr-header {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px clamp(16px, 3vw, 28px);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+.mhsr-heading {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mhsr-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.mhsr-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mhsr-header-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mhsr-link {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 12px;
+  line-height: 18px;
+  text-decoration: none;
+}
+.mhsr-transcript {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px clamp(16px, 3vw, 28px);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+.mhsr-notice {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.mhsr-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.mhsr-message {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.mhsr-user {
+  align-items: flex-end;
+}
+.mhsr-user .mhsr-text {
+  max-width: min(100%, 680px);
+  padding: 8px 12px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.mhsr-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mhsr-reasoning {
+  padding-left: 8px;
+  border-left: 2px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mhsr-label {
+  margin-right: 4px;
+  font-weight: 500;
+}
+.mhsr-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mhsr-tool-error {
+  border-color: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary);
+}
+.mhsr-tool-name {
+  font-weight: 500;
+}
+.mhsr-tool-result {
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mhsr-composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px clamp(16px, 3vw, 28px) 16px;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+}
+.mhsr-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 72px;
+  max-height: 240px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  resize: vertical;
+}
+.mhsr-input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+.mhsr-input:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+}
+.mhsr-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.mhsr-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.mhsr-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.mhsr-button-primary {
+  background: var(--dsw-alias-button-primary-fill);
+  box-shadow: none;
+  color: var(--dsw-alias-label-primary-foreground);
+}
+.mhsr-button-danger {
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary);
+}
+.mhsr-button:focus-visible,
+.mhsr-link:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .mhsr-button:hover:not(:disabled),
+  .mhsr-link:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .mhsr-button-primary:hover:not(:disabled) {
+    background: var(--dsw-alias-button-primary-hover);
+  }
+}
+.mhsr-composer-error {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .mhsr-input {
+    font-size: 16px;
+  }
+}`;
 const EMPTY_HUB_SNAPSHOT = {
 	hosts: [],
 	hostsLoaded: false,
 	aggregate: null,
 	loading: true,
 	refreshing: false,
-	loadError: null
+	loadError: null,
+	remoteSession: null
 };
 function isObject(value) {
 	return typeof value === "object" && value !== null;
@@ -1191,6 +1468,18 @@ async function requestJson(path, init) {
 		status: response.status,
 		data
 	};
+}
+async function postSessionAction(hostId, sessionId, action, extra) {
+	return requestJson("/session", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			hostId,
+			sessionId,
+			action,
+			...extra ?? {}
+		})
+	});
 }
 function sessionUrl(hostUrl, sessionId) {
 	return `${typeof hostUrl === "string" ? hostUrl.replace(/\/+$/, "") : ""}/#session=${encodeURIComponent(sessionId)}`;
@@ -1268,21 +1557,20 @@ function hostDisplay(hostById, item) {
 		url: typeof item.hostUrl === "string" ? item.hostUrl : ""
 	};
 }
-function groupRemoteSessions(sessions, hostById, t) {
+function groupRemoteSessions(sessions, t) {
 	const groups = /* @__PURE__ */ new Map();
 	for (const session of sessions) {
 		if (!isObject(session) || typeof session.sessionId !== "string" || typeof session.hostId !== "string") continue;
 		const cwd = typeof session.cwd === "string" && session.cwd !== "" ? session.cwd : null;
-		const key = `${session.hostId}:${cwd ?? ""}`;
+		const label = projectLabel(cwd, t);
+		const key = cwd !== null ? `cwd:${cwd}` : "no-project";
 		let group = groups.get(key);
 		if (group === void 0) {
 			group = {
 				key,
-				hostId: session.hostId,
+				label,
 				cwd,
-				label: projectLabel(cwd, t),
 				sessions: [],
-				host: hostDisplay(hostById, session),
 				latest: 0
 			};
 			groups.set(key, group);
@@ -1412,10 +1700,23 @@ function createHubStore() {
 		inFlight = promise;
 		return promise;
 	};
+	const openRemoteSession = (hostId, sessionId) => {
+		if (typeof hostId !== "string" || hostId === "" || typeof sessionId !== "string" || sessionId === "") return;
+		update({ remoteSession: {
+			hostId,
+			sessionId
+		} });
+	};
+	const closeRemoteSession = () => {
+		if (state.remoteSession === null) return;
+		update({ remoteSession: null });
+	};
 	return {
 		getSnapshot,
 		subscribe,
-		refresh
+		refresh,
+		openRemoteSession,
+		closeRemoteSession
 	};
 }
 function useHubData(store) {
@@ -2146,10 +2447,10 @@ function LocalSessionRow(props) {
 }
 function RemoteWorkspaceRow(props) {
 	const group = props.group;
-	const host = props.host;
 	const expanded = props.expanded === true;
+	const title = group.cwd !== null && typeof group.cwd === "string" && group.cwd !== "" ? group.cwd : group.label;
 	return h("div", {
-		className: "mhs-row mhs-workspace-row mhs-remote-workspace",
+		className: "mhs-row mhs-workspace-row",
 		role: "treeitem",
 		tabIndex: 0,
 		"aria-expanded": expanded,
@@ -2163,47 +2464,35 @@ function RemoteWorkspaceRow(props) {
 		"aria-hidden": true
 	}, expanded ? h(FolderOpenIcon) : h(FolderCloseIcon)), h("span", {
 		className: "mhs-row-title",
-		title: group.label
-	}, group.label), h("span", {
-		className: "mhs-row-host",
-		title: host.name
-	}, host.name));
+		title
+	}, group.label));
 }
 function RemoteSessionRow(props) {
 	const t = props.t;
 	const session = props.session;
 	const host = props.host;
 	const title = displayTitle(session.title, t);
+	const selected = props.selected === true;
 	const dots = [];
 	if (session.running === true) dots.push(statusDot("running", t("session.running")));
 	if (session.unread === true) dots.push(statusDot("unread", t("session.unread")));
 	if (session.failed === true) dots.push(statusDot("failed", t("session.failed")));
-	const label = `${title} (${host.name})`;
-	const content = [
-		h("span", { className: "mhs-status" }, dots),
-		h("span", { className: "mhs-row-title" }, title),
-		h("span", { className: "mhs-row-time" }, compactTime(session.updatedAt))
-	];
-	const url = typeof host.url === "string" ? host.url : "";
-	if (url === "") return h("div", {
-		className: "mhs-row mhs-session-row mhs-remote-session",
+	const hostName = host !== void 0 && host !== null && typeof host.name === "string" && host.name !== "" ? host.name : "";
+	const label = hostName === "" ? title : `${title} (${hostName})`;
+	return h("div", {
+		className: `mhs-row mhs-session-row mhs-remote-session${selected ? " mhs-selected" : ""}`,
 		role: "treeitem",
-		"aria-selected": false,
-		"aria-disabled": true,
-		"aria-label": label,
-		title: label
-	}, ...content);
-	return h("a", {
-		className: "mhs-row mhs-session-row mhs-remote-session",
-		href: sessionUrl(url, session.sessionId),
-		target: "_blank",
-		rel: "noopener noreferrer",
-		role: "treeitem",
-		"aria-selected": false,
+		"aria-selected": selected,
 		tabIndex: 0,
 		"aria-label": label,
-		title: label
-	}, ...content);
+		title: label,
+		onClick: () => {
+			props.onOpen(session.hostId, session.sessionId);
+		},
+		onKeyDown: rowKeyHandler(() => {
+			props.onOpen(session.hostId, session.sessionId);
+		})
+	}, h("span", { className: "mhs-status" }, dots), h("span", { className: "mhs-row-title" }, title), h("span", { className: "mhs-row-time" }, compactTime(session.updatedAt)));
 }
 function PseudoGroupRow(props) {
 	const expanded = props.expanded === true;
@@ -2226,6 +2515,578 @@ function PseudoGroupRow(props) {
 		title: label
 	}, label));
 }
+const EMPTY_TRANSCRIPT = {
+	entries: [],
+	toolNames: {},
+	liveText: "",
+	hasMore: false
+};
+function contentText(content) {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	const parts = [];
+	for (const block of content) {
+		if (!isObject(block)) continue;
+		if (block.type === "text" && typeof block.text === "string") parts.push(block.text);
+	}
+	return parts.join("\n");
+}
+function contentReasoning(content) {
+	if (!Array.isArray(content)) return "";
+	const parts = [];
+	for (const block of content) {
+		if (!isObject(block)) continue;
+		if (block.type === "reasoning" && typeof block.text === "string") parts.push(block.text);
+	}
+	return parts.join("\n");
+}
+function buildTranscriptEntry(event, seq) {
+	const data = isObject(event.data) ? event.data : {};
+	if (event.type === "user/message") {
+		const source = isObject(data.source) ? data.source : null;
+		if (source === null || source.kind !== "user") return null;
+		const text = contentText(data.content);
+		if (text === "") return null;
+		return {
+			seq,
+			kind: "user",
+			text
+		};
+	}
+	if (event.type === "assistant/message") {
+		const content = (isObject(data.message) ? data.message : {}).content;
+		const text = contentText(content);
+		const reasoning = contentReasoning(content);
+		if (text === "" && reasoning === "") return null;
+		return {
+			seq,
+			kind: "assistant",
+			text: text === "" ? void 0 : text,
+			reasoning: reasoning === "" ? void 0 : reasoning
+		};
+	}
+	if (event.type === "tool/result") {
+		const message = isObject(data.message) ? data.message : {};
+		const toolCallId = typeof data.toolCallId === "string" ? data.toolCallId : typeof message.toolCallId === "string" ? message.toolCallId : "";
+		const text = contentText(data.content !== void 0 ? data.content : message.content);
+		const isError = data.isError === true || message.isError === true;
+		return {
+			seq,
+			kind: "tool",
+			text: text === "" ? void 0 : text,
+			toolCallId: toolCallId === "" ? void 0 : toolCallId,
+			isError
+		};
+	}
+	return null;
+}
+function applyTranscriptEvent(state, event) {
+	const seq = typeof event.seq === "number" && Number.isFinite(event.seq) ? event.seq : 0;
+	let next = state;
+	if (event.type === "tool/call") {
+		const data = isObject(event.data) ? event.data : {};
+		const callId = typeof data.callId === "string" ? data.callId : "";
+		const name = typeof data.name === "string" ? data.name : "";
+		if (callId !== "" && name !== "") next = {
+			...next,
+			toolNames: {
+				...next.toolNames,
+				[callId]: name
+			}
+		};
+	}
+	if (event.surfaceOp === "append") {
+		const entry = buildTranscriptEntry(event, seq);
+		if (event.type === "assistant/message") next = {
+			...next,
+			liveText: ""
+		};
+		if (entry !== null) {
+			const entries = next.entries.filter((existing) => existing.seq !== seq);
+			entries.push(entry);
+			entries.sort((left, right) => left.seq - right.seq);
+			next = {
+				...next,
+				entries
+			};
+		}
+	}
+	return next;
+}
+function recordEvent(record) {
+	if (!isObject(record) || record.type !== "event" || !isObject(record.event)) return null;
+	return record.event;
+}
+function applyTranscriptFrame(state, frame) {
+	if (frame.type === "snapshot") {
+		let next = {
+			entries: [],
+			toolNames: {},
+			liveText: "",
+			hasMore: frame.hasMore === true
+		};
+		const events = [];
+		if (Array.isArray(frame.records)) for (const record of frame.records) {
+			const event = recordEvent(record);
+			if (event !== null) events.push(event);
+		}
+		events.sort((left, right) => {
+			return (typeof left.seq === "number" && Number.isFinite(left.seq) ? left.seq : 0) - (typeof right.seq === "number" && Number.isFinite(right.seq) ? right.seq : 0);
+		});
+		for (const event of events) next = applyTranscriptEvent(next, event);
+		return next;
+	}
+	if (frame.type === "event" && isObject(frame.event)) return applyTranscriptEvent(state, frame.event);
+	if (frame.type === "assistant-stream" && isObject(frame.frame)) {
+		const inner = frame.frame;
+		if (inner.type === "start") return {
+			...state,
+			liveText: ""
+		};
+		if (inner.type === "chunk") {
+			const chunk = isObject(inner.chunk) ? inner.chunk : null;
+			if (chunk !== null && chunk.type === "text-delta" && typeof chunk.text === "string") return {
+				...state,
+				liveText: state.liveText + chunk.text
+			};
+			return state;
+		}
+		if (inner.type === "end") return {
+			...state,
+			liveText: ""
+		};
+	}
+	return state;
+}
+function panelErrorMessage(error, t, fallbackKey = "sessionPanel.loadFailed") {
+	if (isObject(error) && typeof error.code === "string" && [
+		"access-required",
+		"auth-failed",
+		"timeout",
+		"unreachable",
+		"forbidden",
+		"http",
+		"protocol",
+		"remote-error"
+	].includes(error.code)) return errorMessage(error, t);
+	const detail = isObject(error) && typeof error.detail === "string" ? error.detail.trim() : "";
+	const base = t(fallbackKey);
+	return detail === "" ? base : `${base} (${detail})`;
+}
+function documentIsVisible() {
+	if (typeof document === "undefined") return true;
+	if (document.visibilityState !== "visible") return false;
+	return typeof document.hasFocus === "function" ? document.hasFocus() : true;
+}
+function snapshotRunning(frame) {
+	const assistantStream = isObject(frame.assistantStream) ? frame.assistantStream : null;
+	if (assistantStream !== null && isObject(assistantStream.activeAttempt)) return true;
+	let lastType = null;
+	let lastSeq = Number.NEGATIVE_INFINITY;
+	if (Array.isArray(frame.records)) for (const record of frame.records) {
+		const event = recordEvent(record);
+		if (event === null || event.type !== "turn/start" && event.type !== "turn/end") continue;
+		const seq = typeof event.seq === "number" && Number.isFinite(event.seq) ? event.seq : 0;
+		if (seq >= lastSeq) {
+			lastSeq = seq;
+			lastType = event.type;
+		}
+	}
+	if (lastType === "turn/start") return true;
+	if (lastType === "turn/end") return false;
+	return null;
+}
+function RemoteSessionPanel(props) {
+	const t = props.t;
+	const closePanel = props.closePanel;
+	const hubStore = props.hubStore;
+	const data = useHubData(hubStore);
+	const remote = data.remoteSession ?? null;
+	const hostId = remote !== null ? remote.hostId : null;
+	const sessionId = remote !== null ? remote.sessionId : null;
+	const aggregate = data.aggregate;
+	const aggregateSessions = aggregate !== null && Array.isArray(aggregate.sessions) ? aggregate.sessions : [];
+	const aggregateHosts = aggregate !== null && Array.isArray(aggregate.hosts) ? aggregate.hosts : [];
+	const session = hostId !== null && sessionId !== null ? aggregateSessions.find((item) => isObject(item) && item.hostId === hostId && item.sessionId === sessionId) : void 0;
+	const hostById = /* @__PURE__ */ new Map();
+	for (const hostEntry of data.hosts) if (isObject(hostEntry) && typeof hostEntry.id === "string" && typeof hostEntry.name === "string" && typeof hostEntry.url === "string") hostById.set(hostEntry.id, hostEntry);
+	for (const hostEntry of aggregateHosts) if (isObject(hostEntry) && typeof hostEntry.id === "string" && !hostById.has(hostEntry.id)) hostById.set(hostEntry.id, hostEntry);
+	const host = hostId !== null ? hostDisplay(hostById, {
+		hostId,
+		hostName: session?.hostName,
+		hostUrl: session?.hostUrl
+	}) : {
+		name: "",
+		url: ""
+	};
+	const title = session !== void 0 ? displayTitle(session.title, t) : t("session.untitled");
+	const aggregateRunning = session !== void 0 && session.running === true;
+	const [transcript, setTranscript] = useState(() => EMPTY_TRANSCRIPT);
+	const [runningOverride, setRunningOverride] = useState(null);
+	const [loading, setLoading] = useState(true);
+	const [streamError, setStreamError] = useState(null);
+	const [streamEnded, setStreamEnded] = useState(false);
+	const [reloadToken, setReloadToken] = useState(0);
+	const [input, setInput] = useState("");
+	const [sending, setSending] = useState(false);
+	const [stopping, setStopping] = useState(false);
+	const [composerError, setComposerError] = useState(null);
+	const running = runningOverride !== null ? runningOverride : aggregateRunning;
+	const transcriptRef = useRef(null);
+	const stickToBottomRef = useRef(true);
+	const markRead = useCallback(() => {
+		if (hostId === null || sessionId === null) return;
+		if (!documentIsVisible()) return;
+		(async () => {
+			try {
+				const result = await postSessionAction(hostId, sessionId, "markRead");
+				if (result.ok && isObject(result.data) && result.data.ok === true) {
+					if (hubStore && typeof hubStore.refresh === "function") await hubStore.refresh(true);
+				}
+			} catch {}
+		})();
+	}, [
+		hostId,
+		sessionId,
+		hubStore
+	]);
+	const markReadRef = useRef(markRead);
+	markReadRef.current = markRead;
+	const sessionKey = hostId !== null && sessionId !== null ? `${hostId}:${sessionId}` : "";
+	useEffect(() => {
+		setTranscript(EMPTY_TRANSCRIPT);
+		setRunningOverride(null);
+		setLoading(hostId !== null && sessionId !== null);
+		setStreamError(null);
+		setStreamEnded(false);
+		setComposerError(null);
+		setSending(false);
+		setStopping(false);
+		setInput("");
+		stickToBottomRef.current = true;
+		if (hostId === null || sessionId === null) return void 0;
+		markReadRef.current();
+	}, [sessionKey]);
+	useEffect(() => {
+		if (hostId === null || sessionId === null) return void 0;
+		const retry = () => {
+			markReadRef.current();
+		};
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", retry);
+		if (typeof window !== "undefined") window.addEventListener("focus", retry);
+		return () => {
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", retry);
+			if (typeof window !== "undefined") window.removeEventListener("focus", retry);
+		};
+	}, [sessionKey]);
+	useEffect(() => {
+		if (hostId === null || sessionId === null) return void 0;
+		const controller = new AbortController();
+		let active = true;
+		let failed = false;
+		const handleFrame = (frame) => {
+			if (!isObject(frame)) return;
+			if (frame.type === "error") {
+				failed = true;
+				const error = isObject(frame.error) ? frame.error : {};
+				setStreamError({
+					code: typeof error.code === "string" ? error.code : "remote-error",
+					detail: typeof error.detail === "string" ? error.detail : ""
+				});
+				setLoading(false);
+				return;
+			}
+			if (frame.type === "snapshot") {
+				setLoading(false);
+				setRunningOverride(snapshotRunning(frame));
+			}
+			if (frame.type === "event" && isObject(frame.event)) {
+				const event = frame.event;
+				if (event.type === "turn/start") setRunningOverride(true);
+				if (event.type === "turn/end") {
+					setRunningOverride(false);
+					markReadRef.current();
+				}
+			}
+			setTranscript((previous) => applyTranscriptFrame(previous, frame));
+		};
+		const run = async () => {
+			try {
+				const query = `hostId=${encodeURIComponent(hostId)}&sessionId=${encodeURIComponent(sessionId)}`;
+				const response = await fetch(`${API_ROOT}/session/follow?${query}`, {
+					method: "GET",
+					headers: { accept: "application/x-ndjson" },
+					cache: "no-store",
+					signal: controller.signal
+				});
+				if (!response.ok) {
+					let error = {
+						code: "http",
+						detail: `HTTP ${response.status}`
+					};
+					try {
+						const body = await response.json();
+						if (isObject(body) && isObject(body.error)) error = {
+							code: typeof body.error.code === "string" ? body.error.code : "http",
+							detail: typeof body.error.detail === "string" ? body.error.detail : ""
+						};
+					} catch {}
+					failed = true;
+					if (active) {
+						setStreamError(error);
+						setLoading(false);
+					}
+					return;
+				}
+				if (response.body === null || response.body === void 0) {
+					failed = true;
+					if (active) {
+						setStreamError({
+							code: "protocol",
+							detail: ""
+						});
+						setLoading(false);
+					}
+					return;
+				}
+				const reader = response.body.getReader();
+				const decoder = new TextDecoder();
+				let buffer = "";
+				for (;;) {
+					const { value, done } = await reader.read();
+					if (done) break;
+					buffer += decoder.decode(value, { stream: true });
+					let newline = buffer.indexOf("\n");
+					while (newline !== -1) {
+						const line = buffer.slice(0, newline).trim();
+						buffer = buffer.slice(newline + 1);
+						if (line !== "" && active) try {
+							handleFrame(JSON.parse(line));
+						} catch {}
+						newline = buffer.indexOf("\n");
+					}
+				}
+				buffer += decoder.decode();
+				const tail = buffer.trim();
+				if (tail !== "" && active) try {
+					handleFrame(JSON.parse(tail));
+				} catch {}
+				if (active) {
+					setLoading(false);
+					if (!failed) setStreamEnded(true);
+				}
+			} catch (error) {
+				if (!active || controller.signal.aborted) return;
+				failed = true;
+				setStreamError({
+					code: error instanceof Error && error.name === "AbortError" ? "timeout" : "unreachable",
+					detail: error instanceof Error ? error.message : String(error)
+				});
+				setLoading(false);
+			}
+		};
+		run();
+		return () => {
+			active = false;
+			controller.abort();
+		};
+	}, [sessionKey, reloadToken]);
+	const onTranscriptScroll = useCallback((event) => {
+		const element = event !== null && event !== void 0 && event.currentTarget !== void 0 && event.currentTarget !== null ? event.currentTarget : event?.target;
+		if (element === null || element === void 0) return;
+		const scrollHeight = typeof element.scrollHeight === "number" ? element.scrollHeight : 0;
+		const scrollTop = typeof element.scrollTop === "number" ? element.scrollTop : 0;
+		const clientHeight = typeof element.clientHeight === "number" ? element.clientHeight : 0;
+		stickToBottomRef.current = scrollHeight - scrollTop - clientHeight <= 32;
+	}, []);
+	useEffect(() => {
+		const element = transcriptRef.current;
+		if (element === null || element === void 0) return;
+		if (!stickToBottomRef.current) return;
+		element.scrollTop = element.scrollHeight;
+	}, [
+		transcript,
+		loading,
+		streamError,
+		streamEnded,
+		sessionKey
+	]);
+	const send = useCallback(async () => {
+		if (sending || stopping || hostId === null || sessionId === null) return;
+		if (input.trim() === "") return;
+		setSending(true);
+		setComposerError(null);
+		try {
+			const result = await postSessionAction(hostId, sessionId, "prompt", {
+				text: input,
+				mode: "queue"
+			});
+			if (!result.ok || !isObject(result.data) || result.data.ok !== true) {
+				const error = isObject(result.data) && isObject(result.data.error) ? result.data.error : null;
+				setComposerError(error !== null ? panelErrorMessage(error, t, "sessionPanel.sendFailed") : t("sessionPanel.sendFailed"));
+				return;
+			}
+			setInput("");
+		} catch {
+			setComposerError(t("sessionPanel.sendFailed"));
+		} finally {
+			setSending(false);
+		}
+	}, [
+		sending,
+		stopping,
+		hostId,
+		sessionId,
+		input,
+		t
+	]);
+	const stop = useCallback(async () => {
+		if (stopping || sending || hostId === null || sessionId === null) return;
+		setStopping(true);
+		setComposerError(null);
+		try {
+			const result = await postSessionAction(hostId, sessionId, "cancel");
+			if (!result.ok || !isObject(result.data) || result.data.ok !== true) {
+				const error = isObject(result.data) && isObject(result.data.error) ? result.data.error : null;
+				setComposerError(error !== null ? panelErrorMessage(error, t, "sessionPanel.stopFailed") : t("sessionPanel.stopFailed"));
+			}
+		} catch {
+			setComposerError(t("sessionPanel.stopFailed"));
+		} finally {
+			setStopping(false);
+		}
+	}, [
+		stopping,
+		sending,
+		hostId,
+		sessionId,
+		t
+	]);
+	const reconnect = useCallback(() => {
+		setStreamError(null);
+		setStreamEnded(false);
+		setLoading(true);
+		setReloadToken((value) => value + 1);
+	}, []);
+	const header = h("header", { className: "mhsr-header" }, h("div", { className: "mhsr-heading" }, h("h1", {
+		className: "mhsr-title",
+		title
+	}, title), host.name !== "" ? h("span", { className: "mhsr-host" }, host.name) : null), h("div", { className: "mhsr-header-actions" }, host.url !== "" && sessionId !== null ? h("a", {
+		className: "mhsr-link",
+		href: sessionUrl(host.url, sessionId),
+		target: "_blank",
+		rel: "noopener noreferrer"
+	}, t("sessionPanel.openOnHost")) : null, h("button", {
+		type: "button",
+		className: "mhsr-button",
+		onClick: closePanel
+	}, t("backToConversation"))));
+	if (remote === null) return h("section", {
+		className: "mhsr-page",
+		"aria-label": t("sessionPanel.title"),
+		"data-multi-host-hub-session": ""
+	}, h("style", null, SESSION_CSS), header, h("div", {
+		className: "mhsr-transcript",
+		role: "log",
+		"aria-live": "polite"
+	}, h("p", { className: "mhsr-notice" }, t("sessionPanel.noSession"))));
+	const rows = [];
+	if (transcript.hasMore) rows.push(h("p", {
+		key: "older",
+		className: "mhsr-notice"
+	}, t("sessionPanel.olderHidden")));
+	for (const entry of transcript.entries) if (entry.kind === "user") rows.push(h("div", {
+		key: `entry:${entry.seq}`,
+		className: "mhsr-message mhsr-user"
+	}, h("div", { className: "mhsr-text" }, entry.text ?? "")));
+	else if (entry.kind === "assistant") rows.push(h("div", {
+		key: `entry:${entry.seq}`,
+		className: "mhsr-message mhsr-assistant"
+	}, entry.reasoning !== void 0 ? h("div", { className: "mhsr-reasoning" }, h("span", { className: "mhsr-label" }, t("sessionPanel.reasoning")), entry.reasoning) : null, entry.text !== void 0 ? h("div", { className: "mhsr-text" }, entry.text) : null));
+	else {
+		const toolName = entry.toolCallId !== void 0 && transcript.toolNames[entry.toolCallId] !== void 0 ? transcript.toolNames[entry.toolCallId] : t("sessionPanel.tool");
+		rows.push(h("div", {
+			key: `entry:${entry.seq}`,
+			className: `mhsr-tool${entry.isError === true ? " mhsr-tool-error" : ""}`
+		}, h("span", { className: "mhsr-tool-name" }, toolName), entry.text !== void 0 ? h("span", { className: "mhsr-tool-result" }, entry.text) : null));
+	}
+	if (transcript.liveText !== "") rows.push(h("div", {
+		key: "live",
+		className: "mhsr-message mhsr-assistant mhsr-live"
+	}, h("div", { className: "mhsr-text" }, transcript.liveText)));
+	if (streamError !== null) rows.push(h("div", {
+		key: "error",
+		className: "mhsr-error",
+		role: "alert"
+	}, h("span", null, panelErrorMessage(streamError, t)), h("button", {
+		type: "button",
+		className: "mhsr-button",
+		onClick: reconnect
+	}, t("sessionPanel.reconnect"))));
+	else if (streamEnded) rows.push(h("div", {
+		key: "ended",
+		className: "mhsr-notice"
+	}, h("span", null, t("sessionPanel.streamEnded")), " ", h("button", {
+		type: "button",
+		className: "mhsr-button",
+		onClick: reconnect
+	}, t("sessionPanel.reconnect"))));
+	else if (loading && transcript.entries.length === 0 && transcript.liveText === "") rows.push(h("p", {
+		key: "loading",
+		className: "mhsr-notice",
+		role: "status"
+	}, t("sessionPanel.loading")));
+	else if (transcript.entries.length === 0 && transcript.liveText === "") rows.push(h("p", {
+		key: "empty",
+		className: "mhsr-notice"
+	}, t("sessionPanel.empty")));
+	const onKeyDown = (event) => {
+		if (event.key !== "Enter" || event.shiftKey) return;
+		const native = event.nativeEvent;
+		if (event.isComposing === true || native !== void 0 && native !== null && native.isComposing === true) return;
+		event.preventDefault();
+		send();
+	};
+	return h("section", {
+		className: "mhsr-page",
+		"aria-label": t("sessionPanel.title"),
+		"data-multi-host-hub-session": ""
+	}, h("style", null, SESSION_CSS), header, h("div", {
+		className: "mhsr-transcript",
+		role: "log",
+		"aria-live": "polite",
+		ref: transcriptRef,
+		onScroll: onTranscriptScroll
+	}, rows), h("div", { className: "mhsr-composer" }, h("textarea", {
+		className: "mhsr-input",
+		value: input,
+		placeholder: t("sessionPanel.placeholder"),
+		"aria-label": t("sessionPanel.placeholder"),
+		rows: 3,
+		disabled: sending,
+		onChange: (event) => {
+			setInput(event.target.value);
+		},
+		onKeyDown
+	}), composerError !== null ? h("p", {
+		className: "mhsr-composer-error",
+		role: "alert"
+	}, composerError) : null, h("div", { className: "mhsr-composer-actions" }, running ? h("button", {
+		type: "button",
+		className: "mhsr-button mhsr-button-danger",
+		disabled: stopping || sending,
+		onClick: () => {
+			stop();
+		}
+	}, stopping ? t("sessionPanel.stopping") : t("sessionPanel.stop")) : null, h("button", {
+		type: "button",
+		className: "mhsr-button mhsr-button-primary",
+		disabled: sending || stopping,
+		onClick: () => {
+			send();
+		}
+	}, sending ? t("sessionPanel.sending") : t("sessionPanel.send")))));
+}
 function WorkspaceSidebar(props) {
 	const wide = props.wide !== false;
 	const t = props.t;
@@ -2233,6 +3094,7 @@ function WorkspaceSidebar(props) {
 	const uiWorkspace = props.uiWorkspace;
 	const workspacesService = props.workspaces;
 	const openHosts = typeof props.openHosts === "function" ? props.openHosts : () => {};
+	const openRemoteSession = typeof props.openRemoteSession === "function" ? props.openRemoteSession : () => {};
 	const useSessions = props.useSessions;
 	const useWorkspaces = props.useWorkspaces;
 	const useSessionStatus = props.useSessionStatus;
@@ -2246,7 +3108,13 @@ function WorkspaceSidebar(props) {
 	const sessionsSnapshot = useSessions((state) => state);
 	const workspacesSnapshot = useWorkspaces((state) => state);
 	const statuses = useSessionStatus((state) => state);
-	const panelActive = usePanelInfo((info) => info.activePanelId !== null);
+	const activePanelId = usePanelInfo((info) => info !== null && info !== void 0 && info.activePanelId !== void 0 ? info.activePanelId : null);
+	const panelActive = activePanelId !== null;
+	const remotePanelActive = activePanelId === REMOTE_PANEL_ID;
+	const remoteSession = hubData.remoteSession ?? null;
+	const activeRemoteHostId = remotePanelActive && remoteSession !== null ? remoteSession.hostId : null;
+	const activeRemoteSessionId = remotePanelActive && remoteSession !== null ? remoteSession.sessionId : null;
+	const isActiveRemote = (session) => activeRemoteHostId !== null && activeRemoteSessionId !== null && session.hostId === activeRemoteHostId && session.sessionId === activeRemoteSessionId;
 	const canAddWorkspace = useDirectoryFlowAvailable((value) => value) !== false && typeof renderFactorySlot === "function";
 	const [expandedLocal, setExpandedLocal] = useState({});
 	const [expandedRemote, setExpandedRemote] = useState({});
@@ -2283,20 +3151,23 @@ function WorkspaceSidebar(props) {
 			break;
 		}
 	}
-	const toggleLocal = useCallback((workspaceId) => {
+	const toggleLocal = useCallback((workspaceId, defaultExpanded) => {
 		setExpandedLocal((previous) => {
-			const current = Object.prototype.hasOwnProperty.call(previous, workspaceId) ? previous[workspaceId] === true : workspaceId === currentWorkspaceId;
+			const current = Object.prototype.hasOwnProperty.call(previous, workspaceId) ? previous[workspaceId] === true : defaultExpanded;
 			return {
 				...previous,
 				[workspaceId]: !current
 			};
 		});
-	}, [currentWorkspaceId]);
-	const toggleRemote = useCallback((key) => {
-		setExpandedRemote((previous) => ({
-			...previous,
-			[key]: !(previous[key] === true)
-		}));
+	}, []);
+	const toggleRemote = useCallback((key, defaultExpanded) => {
+		setExpandedRemote((previous) => {
+			const current = Object.prototype.hasOwnProperty.call(previous, key) ? previous[key] === true : defaultExpanded;
+			return {
+				...previous,
+				[key]: !current
+			};
+		});
 	}, []);
 	const toggleUngrouped = useCallback(() => {
 		setUngroupedExpanded((value) => !value);
@@ -2396,11 +3267,14 @@ function WorkspaceSidebar(props) {
 		setAddBusy(false);
 		setAddError(typeof message === "string" && message !== "" ? message : t("workspaces.addFailed"));
 	}, [t]);
-	const isLocalExpanded = (workspaceId) => {
+	const isLocalExpanded = (workspaceId, defaultExpanded) => {
 		if (Object.prototype.hasOwnProperty.call(expandedLocal, workspaceId)) return expandedLocal[workspaceId] === true;
-		return workspaceId === currentWorkspaceId;
+		return defaultExpanded;
 	};
-	const isRemoteExpanded = (key) => expandedRemote[key] === true;
+	const isRemoteExpanded = (key, defaultExpanded) => {
+		if (Object.prototype.hasOwnProperty.call(expandedRemote, key)) return expandedRemote[key] === true;
+		return defaultExpanded;
+	};
 	const accounted = /* @__PURE__ */ new Set();
 	for (const workspace of workspaceItems) if (Array.isArray(workspace.sessionIds)) {
 		for (const id of workspace.sessionIds) if (typeof id === "string") accounted.add(id);
@@ -2418,7 +3292,7 @@ function WorkspaceSidebar(props) {
 	const hostById = /* @__PURE__ */ new Map();
 	for (const host of hubData.hosts) if (isObject(host) && typeof host.id === "string" && typeof host.name === "string" && typeof host.url === "string") hostById.set(host.id, host);
 	for (const host of aggregateHosts) if (isObject(host) && typeof host.id === "string" && !hostById.has(host.id)) hostById.set(host.id, host);
-	const remoteGroups = groupRemoteSessions(aggregate !== null && Array.isArray(aggregate.sessions) ? aggregate.sessions : [], hostById, t);
+	const remoteGroups = groupRemoteSessions(aggregate !== null && Array.isArray(aggregate.sessions) ? aggregate.sessions : [], t);
 	const hostErrors = [];
 	const hostWarnings = [];
 	for (const host of aggregateHosts) {
@@ -2437,19 +3311,31 @@ function WorkspaceSidebar(props) {
 			}, `${hostName}: ${t("host.notificationsUnavailable")}${detail}`));
 		}
 	}
-	const showNoHosts = hubData.hostsLoaded && hubData.hosts.length === 0 && hubData.loadError === null;
 	const remoteLoading = hubData.loading && aggregate === null;
-	const hasRemoteContent = remoteGroups.length > 0 || hostErrors.length > 0 || hostWarnings.length > 0 || showNoHosts || remoteLoading || hubData.loadError !== null;
 	const localReady = isObject(sessionsSnapshot) && sessionsSnapshot.phase === "ready";
 	const workspacesReady = isObject(workspacesSnapshot) && workspacesSnapshot.phase !== "pending" && workspacesSnapshot.state !== "loading";
 	const localEmpty = workspaceItems.length === 0 && ungrouped.length === 0 && localReady && workspacesReady;
+	const showNoHosts = hubData.hostsLoaded && hubData.hosts.length === 0 && hubData.loadError === null && localEmpty;
+	const hasNotices = hostErrors.length > 0 || hostWarnings.length > 0 || showNoHosts || remoteLoading || hubData.loadError !== null;
+	const remoteGroupTargets = /* @__PURE__ */ new Map();
+	for (const group of remoteGroups) {
+		if (group.cwd === null) continue;
+		const target = workspaceItems.find((workspace) => typeof workspace.path === "string" && workspace.path === group.cwd);
+		if (target !== void 0) remoteGroupTargets.set(group.key, target.workspaceId);
+	}
 	const localGroups = workspaceItems.map((workspace) => {
+		const sessions = visibleLocalSessions(workspace.sessionIds, byId, archived, currentRowId);
+		const containsCurrent = currentRowId !== void 0 && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(currentRowId);
+		const remoteSessions = remoteGroups.filter((group) => remoteGroupTargets.get(group.key) === workspace.workspaceId).flatMap((group) => group.sessions).sort((left, right) => (typeof right.updatedAt === "number" ? right.updatedAt : 0) - (typeof left.updatedAt === "number" ? left.updatedAt : 0));
 		return {
 			workspace,
-			sessions: visibleLocalSessions(workspace.sessionIds, byId, archived, currentRowId),
-			containsCurrent: currentRowId !== void 0 && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(currentRowId)
+			sessions,
+			containsCurrent,
+			remoteSessions,
+			containsActiveRemote: remoteSessions.some(isActiveRemote)
 		};
 	});
+	const unmatchedRemoteGroups = remoteGroups.filter((group) => !remoteGroupTargets.has(group.key));
 	const renderLocalSession = (session) => h(LocalSessionRow, {
 		key: session.id,
 		t,
@@ -2458,9 +3344,21 @@ function WorkspaceSidebar(props) {
 		status: mapValue(statuses, session.id),
 		onOpen: openSession
 	});
-	const localBody = localEmpty ? h("div", { className: "mhs-empty" }, h("p", { className: "mhs-empty-title" }, t("workspaces.empty")), h("p", { className: "mhs-empty-text" }, t("workspaces.emptyHint"))) : h(react.Fragment, null, localGroups.map((group) => {
+	const renderRemoteSession = (session) => {
+		const host = hostDisplay(hostById, session);
+		return h(RemoteSessionRow, {
+			key: `remote:${session.hostId}:${session.sessionId}`,
+			t,
+			session,
+			host,
+			selected: isActiveRemote(session),
+			onOpen: openRemoteSession
+		});
+	};
+	const localBody = localEmpty && unmatchedRemoteGroups.length === 0 ? h("div", { className: "mhs-empty" }, h("p", { className: "mhs-empty-title" }, t("workspaces.empty")), h("p", { className: "mhs-empty-text" }, t("workspaces.emptyHint"))) : h(react.Fragment, null, localGroups.map((group) => {
 		const workspace = group.workspace;
-		const expanded = isLocalExpanded(workspace.workspaceId);
+		const defaultExpanded = workspace.workspaceId === currentWorkspaceId || group.containsActiveRemote;
+		const expanded = isLocalExpanded(workspace.workspaceId, defaultExpanded);
 		const label = workspaceLabel(workspace, t);
 		const isConfirming = confirmDelete === workspace.workspaceId;
 		const workspaceError = deleteError !== null && deleteError.workspaceId === workspace.workspaceId ? deleteError : null;
@@ -2473,10 +3371,10 @@ function WorkspaceSidebar(props) {
 			workspace,
 			expanded,
 			containsCurrent: group.containsCurrent,
-			sessionCount: group.sessions.length,
+			sessionCount: group.sessions.length + group.remoteSessions.length,
 			useWorkspaceAccess: props.useWorkspaceAccess,
 			onToggle: () => {
-				toggleLocal(workspace.workspaceId);
+				toggleLocal(workspace.workspaceId, defaultExpanded);
 			},
 			onStartSession: startNewSession,
 			onEdit: editWorkspace,
@@ -2508,7 +3406,7 @@ function WorkspaceSidebar(props) {
 		}, workspaceError.message) : null, expanded ? h("div", {
 			className: "mhs-session-group",
 			role: "group"
-		}, group.sessions.map(renderLocalSession)) : null);
+		}, group.sessions.map(renderLocalSession), group.remoteSessions.map(renderRemoteSession)) : null);
 	}), ungrouped.length > 0 ? h("div", {
 		key: "ungrouped",
 		className: "mhs-workspace",
@@ -2520,9 +3418,26 @@ function WorkspaceSidebar(props) {
 	}), ungroupedExpanded ? h("div", {
 		className: "mhs-session-group",
 		role: "group"
-	}, ungrouped.map(renderLocalSession)) : null) : null);
-	const remoteBody = hasRemoteContent ? h("div", {
-		className: "mhs-remote",
+	}, ungrouped.map(renderLocalSession)) : null) : null, unmatchedRemoteGroups.map((group) => {
+		const containsActiveRemote = group.sessions.some(isActiveRemote);
+		const expanded = isRemoteExpanded(group.key, containsActiveRemote);
+		return h("div", {
+			key: `remote:${group.key}`,
+			className: "mhs-workspace",
+			role: "none"
+		}, h(RemoteWorkspaceRow, {
+			group,
+			expanded,
+			onToggle: () => {
+				toggleRemote(group.key, containsActiveRemote);
+			}
+		}), expanded ? h("div", {
+			className: "mhs-session-group",
+			role: "group"
+		}, group.sessions.map(renderRemoteSession)) : null);
+	}));
+	const notices = hasNotices ? h("div", {
+		className: "mhs-notices",
 		role: "none"
 	}, hostErrors.length > 0 ? h("ul", { className: "mhs-host-errors" }, hostErrors) : null, hostWarnings.length > 0 ? h("ul", { className: "mhs-host-warnings" }, hostWarnings) : null, hubData.loadError !== null ? h("div", {
 		className: "mhs-inline-error",
@@ -2540,29 +3455,7 @@ function WorkspaceSidebar(props) {
 	}, t("openHosts"))) : null, remoteLoading ? h("p", {
 		className: "mhs-loading",
 		role: "status"
-	}, t("loading")) : null, remoteGroups.length > 0 ? h(react.Fragment, null, h("div", { className: "mhs-section-label" }, t("workspaces.remote")), remoteGroups.map((group) => {
-		const expanded = isRemoteExpanded(group.key);
-		return h("div", {
-			key: `remote:${group.key}`,
-			className: "mhs-workspace",
-			role: "none"
-		}, h(RemoteWorkspaceRow, {
-			group,
-			host: group.host,
-			expanded,
-			onToggle: () => {
-				toggleRemote(group.key);
-			}
-		}), expanded ? h("div", {
-			className: "mhs-session-group",
-			role: "group"
-		}, group.sessions.map((session) => h(RemoteSessionRow, {
-			key: `${group.key}:${session.sessionId}`,
-			t,
-			session,
-			host: group.host
-		}))) : null);
-	})) : null) : null;
+	}, t("loading")) : null) : null;
 	return h("section", {
 		className: `mhs-root${wide ? " mhs-wide" : ""}`,
 		"aria-label": t("workspaces.title"),
@@ -2610,7 +3503,7 @@ function WorkspaceSidebar(props) {
 		className: "mhs-list",
 		role: "tree",
 		"aria-label": t("workspaces.title")
-	}, localBody, remoteBody)) : null);
+	}, notices, localBody)) : null);
 }
 const inject = [
 	"slots",
@@ -2646,6 +3539,17 @@ function apply(ctx) {
 			hubStore
 		})
 	}, HubPage));
+	ctx.slots.inject("main", () => ctx.slots.register({
+		name: "main",
+		key: REMOTE_PANEL_ID,
+		locale: NS,
+		inject: () => ({
+			closePanel: () => {
+				ctx.layout.selectPanel(null);
+			},
+			hubStore
+		})
+	}, RemoteSessionPanel));
 	ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
 		name: "sidebar.panellist",
 		id: PANEL_ID,
@@ -2666,19 +3570,29 @@ function apply(ctx) {
 					ctx.layout.selectPanel(PANEL_ID);
 				} catch {}
 			},
+			openRemoteSession: (hostId, sessionId) => {
+				hubStore.openRemoteSession(hostId, sessionId);
+				try {
+					ctx.layout.selectPanel(REMOTE_PANEL_ID);
+				} catch {}
+			},
 			hooks: { directoryFlowAvailable }
 		})
 	}, WorkspaceSidebar));
 	ctx.effect(() => () => {
 		try {
 			const panel = ctx.layout.panelInfo.getSnapshot();
-			if (panel !== null && panel !== void 0 && panel.activePanelId === PANEL_ID) ctx.layout.selectPanel(null);
+			if (panel !== null && panel !== void 0 && (panel.activePanelId === PANEL_ID || panel.activePanelId === REMOTE_PANEL_ID)) ctx.layout.selectPanel(null);
 		} catch {}
+		hubStore.closeRemoteSession();
 	}, "multi-host-hub: leave panel");
 }
 
 exports.apply = apply;
+exports.applyTranscriptEvent = applyTranscriptEvent;
+exports.applyTranscriptFrame = applyTranscriptFrame;
 exports.inject = inject;
+exports.panelErrorMessage = panelErrorMessage;
     return module.exports;
   },
 });
