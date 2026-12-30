@@ -1,6 +1,14 @@
 import type { HostView, UploadQuery } from './contracts.js'
 import type { RemoteRpcResult } from './errors.js'
 
+/** One remote Session completion observed by the hub monitor. */
+export interface SessionCompletion {
+  hostId: string
+  sessionId: string
+  completedTurn: number
+  failed: boolean
+}
+
 export interface StatusStream {
   on(event: 'item' | 'error' | 'end' | 'close', handler: (value?: unknown) => void): void
   cancel(): void
@@ -22,6 +30,7 @@ export interface MultiHostHub {
   refreshHosts(): Promise<void>
   invalidateAggregate(): void
   onInvalidate(listener: () => void): () => void
+  onSessionCompleted(listener: (completion: SessionCompletion) => void): () => void
   remote(hostId: string): MultiHostRemote | null
   hasEventConnection(hostId: string, connectionId: string): boolean
 }

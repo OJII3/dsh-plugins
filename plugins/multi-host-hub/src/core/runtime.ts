@@ -7,7 +7,7 @@ import { createRoutes } from './routes.js'
 import { createMultiHostHubService } from './service.js'
 import { createSessionFollow } from './session-follow.js'
 import { isRecord } from './util.js'
-import type { CreateHubDeps, HostEntry, HubRuntime, Monitor } from './types.js'
+import type { CreateHubDeps, HostEntry, HubRuntime, Monitor, SessionCompletion } from './types.js'
 
 interface CoreLinks {
   findHost(id: string): HostEntry | undefined
@@ -58,7 +58,17 @@ export function createCore(deps: CreateHubDeps): HubRuntime {
     stopMonitor: id => links.stopMonitor(id),
     invalidate: () => links.invalidate(),
   })
-  const monitor = createMonitor({ fetchImpl, authFor: auth.authFor })
+  const completionListeners = new Set<(completion: SessionCompletion) => void>()
+  const onCompleted = (completion: SessionCompletion): void => {
+    for (const listener of [...completionListeners]) {
+      try {
+        listener(completion)
+      } catch {
+        warn('session completion listener failed')
+      }
+    }
+  }
+  const monitor = createMonitor({ fetchImpl, authFor: auth.authFor, onCompleted })
   const remote = createRemote({
     fetchImpl,
     now,
@@ -116,6 +126,10 @@ export function createCore(deps: CreateHubDeps): HubRuntime {
     refreshHosts: registry.refreshHosts,
     invalidateAggregate: aggregate.invalidate,
     onInvalidate: aggregate.onInvalidate,
+    onSessionCompleted: (listener) => {
+      completionListeners.add(listener)
+      return () => { completionListeners.delete(listener) }
+    },
     listSessions: remote.listSessions,
     callRemoteRaw: remote.callRemoteRaw,
     openRemoteStreamRaw: remote.openRemoteStreamRaw,
@@ -136,6 +150,7 @@ export function createCore(deps: CreateHubDeps): HubRuntime {
     monitor.stopAll()
     auth.dispose()
     aggregate.dispose()
+    completionListeners.clear()
   }
 
   return {

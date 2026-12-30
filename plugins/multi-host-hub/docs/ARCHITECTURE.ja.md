@@ -94,6 +94,12 @@ interface MultiHostHub {
   refreshHosts(): Promise<void>
   invalidateAggregate(): void
   onInvalidate(listener: () => void): () => void
+  onSessionCompleted(listener: (completion: {
+    hostId: string
+    sessionId: string
+    completedTurn: number
+    failed: boolean
+  }) => void): () => void
 
   // リモートアクセス面（transport 行向け）
   remote(hostId: string): MultiHostRemote | null

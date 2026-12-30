@@ -780,6 +780,8 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.ok(hostContext.services.get('multiHostHub'), 'the root row provides the multiHostHub service')
   assert.ok(!hostContext.listenerOptions.some(entry => entry.event === 'webserver/index-inject'), 'the root row does not inject the transport script')
   assert.ok(warnings.some(line => line.includes('invalid stored settings')), 'malformed stored host is skipped with a warning')
+  const completions = []
+  disposers.push(hostContext.services.get('multiHostHub').onSessionCompleted(completion => { completions.push(completion) }))
 
   const empty = await getHosts(routes)
   assert.equal(empty.status, 200)
@@ -971,6 +973,9 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.equal(changedNotification.title, 'Changed task')
   assert.equal(changedNotification.kind, 'completed')
   assert.equal(changedNotification.completedTurn, 5)
+  assert.ok(completions.some(completion =>
+    completion.hostId === hostF && completion.sessionId === 'c1' && completion.completedTurn === 5 && completion.failed === false),
+  'a changed status frame publishes the completed turn through onSessionCompleted')
   assert.ok(fakeB.state.requests.some(entry => entry.path === '/connect' && typeof entry.authorization === 'string' && entry.authorization.startsWith('Bearer oauth:access-')), 'OAuth access token reaches the host')
   assert.equal(fakeA.state.openSockets.size, 1, 'host A keeps one status stream socket')
   assert.equal(fakeB.state.openSockets.size, 1, 'host B keeps one status stream socket')

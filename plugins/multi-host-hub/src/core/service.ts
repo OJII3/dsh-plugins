@@ -22,6 +22,12 @@ export interface ServiceDeps {
   refreshHosts: () => Promise<void>
   invalidateAggregate: () => void
   onInvalidate: (listener: () => void) => () => void
+  onSessionCompleted: (listener: (completion: {
+    hostId: string
+    sessionId: string
+    completedTurn: number
+    failed: boolean
+  }) => void) => () => void
   listSessions: (hostId: string, signal?: AbortSignal) => Promise<unknown[]>
   callRemoteRaw: (hostId: string, endpoint: string, args: object, signal: AbortSignal | undefined) => Promise<RemoteRpcResult>
   openRemoteStreamRaw: (hostId: string, endpoint: string, args: object, signal: AbortSignal | undefined) => Promise<StatusStream>
@@ -105,6 +111,7 @@ export function createMultiHostHubService(deps: ServiceDeps): MultiHostHub {
     refreshHosts: () => deps.refreshHosts(),
     invalidateAggregate: () => deps.invalidateAggregate(),
     onInvalidate: listener => deps.onInvalidate(listener),
+    onSessionCompleted: listener => deps.onSessionCompleted(listener),
     remote: hostId => deps.findHost(hostId) === undefined ? null : createRemote(hostId),
     hasEventConnection: (hostId, connectionId) => deps.hasEventConnection(hostId, connectionId),
   }

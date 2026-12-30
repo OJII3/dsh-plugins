@@ -37,9 +37,18 @@ function createCore(deps) {
 		stopMonitor: (id) => links.stopMonitor(id),
 		invalidate: () => links.invalidate()
 	});
+	const completionListeners = /* @__PURE__ */ new Set();
+	const onCompleted = (completion) => {
+		for (const listener of [...completionListeners]) try {
+			listener(completion);
+		} catch {
+			warn("session completion listener failed");
+		}
+	};
 	const monitor = createMonitor({
 		fetchImpl,
-		authFor: auth.authFor
+		authFor: auth.authFor,
+		onCompleted
 	});
 	const remote = createRemote({
 		fetchImpl,
@@ -96,6 +105,12 @@ function createCore(deps) {
 		refreshHosts: registry.refreshHosts,
 		invalidateAggregate: aggregate.invalidate,
 		onInvalidate: aggregate.onInvalidate,
+		onSessionCompleted: (listener) => {
+			completionListeners.add(listener);
+			return () => {
+				completionListeners.delete(listener);
+			};
+		},
 		listSessions: remote.listSessions,
 		callRemoteRaw: remote.callRemoteRaw,
 		openRemoteStreamRaw: remote.openRemoteStreamRaw,
@@ -114,6 +129,7 @@ function createCore(deps) {
 		monitor.stopAll();
 		auth.dispose();
 		aggregate.dispose();
+		completionListeners.clear();
 	}
 	return {
 		start,
