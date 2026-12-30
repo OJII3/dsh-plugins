@@ -7,6 +7,12 @@ import type { HostEntry, Monitor, ReadState } from './types.js'
 export interface MonitorDeps {
   fetchImpl: typeof fetch
   authFor: (host: HostEntry, signal: AbortSignal | undefined, forceAccess?: boolean) => Promise<{ dshToken: string; accessToken: string }>
+  onCompleted?: (completion: {
+    hostId: string
+    sessionId: string
+    completedTurn: number
+    failed: boolean
+  }) => void
 }
 
 export interface MonitorModule {
@@ -72,7 +78,16 @@ export function createMonitor(deps: MonitorDeps): MonitorModule {
     } else if (value.type === 'changed') {
       const state = normalizeReadState(value.state)
       if (state === null) return
+      const previous = monitor.records.get(state.sessionId)
       monitor.records.set(state.sessionId, state)
+      if (state.completedTurn > (previous?.completedTurn ?? 0)) {
+        deps.onCompleted?.({
+          hostId: monitor.host.id,
+          sessionId: state.sessionId,
+          completedTurn: state.completedTurn,
+          failed: state.failed,
+        })
+      }
       if (monitor.records.size > MAX_READ_RECORDS) {
         const oldest = monitor.records.keys().next()
         if (!oldest.done && oldest.value !== undefined) monitor.records.delete(oldest.value)

@@ -52,7 +52,14 @@ function createMonitor(deps) {
 		} else if (value.type === "changed") {
 			const state = normalizeReadState(value.state);
 			if (state === null) return;
+			const previous = monitor.records.get(state.sessionId);
 			monitor.records.set(state.sessionId, state);
+			if (state.completedTurn > (previous?.completedTurn ?? 0)) deps.onCompleted?.({
+				hostId: monitor.host.id,
+				sessionId: state.sessionId,
+				completedTurn: state.completedTurn,
+				failed: state.failed
+			});
 			if (monitor.records.size > 2e3) {
 				const oldest = monitor.records.keys().next();
 				if (!oldest.done && oldest.value !== void 0) monitor.records.delete(oldest.value);

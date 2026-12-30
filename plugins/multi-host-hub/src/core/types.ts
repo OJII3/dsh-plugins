@@ -2,6 +2,7 @@ import type { SessionReadState } from '@deepseek-ai/dsh-client-ui-session-status
 import type { ApiCookie, HostError, StatusStream } from '../remote.js'
 import type { HostNotificationState } from '../protocol/contracts.js'
 import type { MultiHostHub } from './service.js'
+export type { SessionCompletion } from '../protocol/service.js'
 
 export type {
   AggregateBody,

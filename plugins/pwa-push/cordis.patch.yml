@@ -1,0 +1,6 @@
+- id: ui-session-notifications
+  disabled: true
+
+- insert:
+    - id: pwa-push
+      name: '@ojii3/dsh-plugin-pwa-push'

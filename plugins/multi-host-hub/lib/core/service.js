@@ -74,6 +74,7 @@ function createMultiHostHubService(deps) {
 		refreshHosts: () => deps.refreshHosts(),
 		invalidateAggregate: () => deps.invalidateAggregate(),
 		onInvalidate: (listener) => deps.onInvalidate(listener),
+		onSessionCompleted: (listener) => deps.onSessionCompleted(listener),
 		remote: (hostId) => deps.findHost(hostId) === void 0 ? null : createRemote(hostId),
 		hasEventConnection: (hostId, connectionId) => deps.hasEventConnection(hostId, connectionId)
 	};
