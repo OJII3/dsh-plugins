@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import http from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startFakeDsh } from './fake-dsh.mjs'
@@ -366,12 +367,57 @@ await test('remote helpers validate URLs and tokens', async () => {
   )
 })
 
+await test('Remote follow stream maps WebSocket handshake failures', async () => {
+  const dsh = await startFakeDsh({ token: 'tokWs', sessions: [] })
+  const oauthFake = await startFakeOAuth()
+  const secured = await startFakeDsh({
+    token: 'tokWsO',
+    oauth: { url: oauthFake.url, verify: token => oauthFake.isAccessTokenValid(token) },
+    sessions: [],
+  })
+  const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote.js')).href)
+  const forbidden = http.createServer((request, response) => {
+    response.writeHead(403, { 'content-type': 'text/plain' })
+    response.end('forbidden')
+  })
+  await new Promise(resolve => forbidden.listen(0, '127.0.0.1', resolve))
+  const forbiddenUrl = `http://127.0.0.1:${forbidden.address().port}`
+  try {
+    await assert.rejects(
+      remote.followStream(dsh.url, { dshToken: 'tokWs' }, '', 'session/follow', {}, undefined),
+      error => error?.code === 'auth-failed',
+      '401 handshake maps to auth-failed',
+    )
+    await assert.rejects(
+      remote.followStream(`${dsh.url}/missing`, { dshToken: 'tokWs' }, '', 'session/follow', {}, undefined),
+      error => error?.code === 'not-found',
+      '404 handshake maps to not-found',
+    )
+    await assert.rejects(
+      remote.followStream(forbiddenUrl, { dshToken: 'tokWs' }, '', 'session/follow', {}, undefined),
+      error => error?.code === 'forbidden',
+      '403 handshake maps to forbidden',
+    )
+    await assert.rejects(
+      remote.followStream(secured.url, { dshToken: 'tokWsO' }, '', 'session/follow', {}, undefined),
+      error => error?.code === 'access-required',
+      'Access challenge handshake stays access-required',
+    )
+  } finally {
+    await new Promise(resolve => forbidden.close(resolve))
+    await dsh.close()
+    await secured.close()
+    await oauthFake.close()
+  }
+})
+
 let fakeA
 let fakeB
 let fakeC
 let fakeD
 let fakeOAuth
 let hostContext
+let loadedClientPlugin
 
 await test('Host routes store settings, authenticate with Cloudflare Access OAuth, aggregate sessions and notifications, and clean up', async () => {
   fakeOAuth = await startFakeOAuth()
@@ -426,6 +472,8 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.ok(routes.has('/api/multi-host-hub/hosts'))
   assert.ok(routes.has('/api/multi-host-hub/aggregate'))
   assert.ok(routes.has('/api/multi-host-hub/oauth/callback'))
+  assert.ok(routes.has('/api/multi-host-hub/session'))
+  assert.ok(routes.has('/api/multi-host-hub/session/follow'))
   assert.ok(warnings.some(line => line.includes('invalid stored settings')), 'malformed stored host is skipped with a warning')
 
   const empty = await getHosts(routes)
@@ -683,6 +731,248 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.equal(routes.size, 0, 'disposal unregisters all routes')
   assert.equal(credentials.records.size, 3, 'only malformed fixtures and the other plugin record remain')
   assert.equal(listenersLeft(hostContext), 0)
+})
+
+await test('Host session routes proxy remote follow streams and session actions', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokS',
+    sessions: [
+      { sessionId: 's1', updatedAt: 1000, running: true, blank: false, cwd: '/work/proj', projections: { values: { title: 'Session one' } } },
+    ],
+    readStates: [
+      { sessionId: 's1', completedTurn: 2, failed: false, readTurn: 1, manualUnread: false },
+    ],
+  })
+  const oauthFake = await startFakeOAuth()
+  const secured = await startFakeDsh({
+    token: 'tokO',
+    oauth: { url: oauthFake.url, verify: token => oauthFake.isAccessTokenValid(token) },
+    sessions: [],
+  })
+  const wrong = await startFakeDsh({ token: 'tokW', sessions: [] })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
+  await index.apply(context.ctx)
+  const { routes, disposers } = context
+  const postSession = async (body) => {
+    const response = await request(routes, '/api/multi-host-hub/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    return { status: response.status, data }
+  }
+  const follow = (query, init = {}) => requestUrl(routes, `/api/multi-host-hub/session/follow${query}`, { method: 'GET', ...init })
+  try {
+    assert.ok(routes.has('/api/multi-host-hub/session'))
+    assert.ok(routes.has('/api/multi-host-hub/session/follow'))
+    const save = await postHosts(routes, { action: 'save', name: 'Session host', url: dsh.url, dshToken: 'tokS' })
+    const hostId = save.data.host.id
+    const saveWrong = await postHosts(routes, { action: 'save', name: 'Wrong host', url: wrong.url, dshToken: 'wrong' })
+    const wrongHostId = saveWrong.data.host.id
+    const saveSecured = await postHosts(routes, { action: 'save', name: 'Secured host', url: secured.url, dshToken: 'tokO' })
+    const securedHostId = saveSecured.data.host.id
+    const started = await postHosts(routes, { action: 'oauth-start', id: securedHostId, origin: 'https://hub.example', locale: 'en' })
+    assert.equal(started.status, 200)
+    const callback = await getCallback(routes, oauthFake.approve(started.data.authorizeUrl))
+    assert.equal(callback.status, 200)
+
+    assert.equal((await request(routes, '/api/multi-host-hub/session', { method: 'GET' })).status, 405)
+    assert.equal((await request(routes, '/api/multi-host-hub/session/follow', { method: 'POST' })).status, 405)
+    assert.equal((await postSession('not json')).status, 400)
+    assert.equal((await postSession({ hostId, sessionId: 's1', action: 'explode' })).data.error.code, 'bad-request')
+    assert.equal((await postSession({ hostId, action: 'cancel' })).status, 400)
+    assert.equal((await postSession({ hostId, sessionId: 's1', action: 'prompt', text: '   ' })).status, 400)
+    assert.equal((await postSession({ hostId, sessionId: 's1', action: 'prompt', text: 'x'.repeat(100001) })).status, 400)
+    assert.equal((await postSession({ hostId, sessionId: 's1', action: 'prompt', text: 'hi', mode: 'later' })).status, 400)
+    const missingHost = await postSession({ hostId: 'host-missing', sessionId: 's1', action: 'cancel' })
+    assert.equal(missingHost.status, 404)
+    assert.equal(missingHost.data.error.code, 'not-found')
+    assert.equal((await follow('')).status, 400)
+    assert.equal((await follow(`?hostId=${hostId}`)).status, 400)
+    assert.equal((await follow('?hostId=host-missing&sessionId=s1')).status, 404)
+    const wrongFollow = await follow(`?hostId=${wrongHostId}&sessionId=s1`)
+    assert.equal(wrongFollow.status, 401)
+    assert.equal((await wrongFollow.json()).error.code, 'auth-failed')
+
+    const prompt1 = await postSession({ hostId, sessionId: 's1', action: 'prompt', text: '  hello  ', mode: 'steer' })
+    assert.equal(prompt1.status, 200)
+    assert.deepEqual(prompt1.data, { ok: true })
+    const prompt2 = await postSession({ hostId, sessionId: 's1', action: 'prompt', text: 'queued' })
+    assert.equal(prompt2.data.ok, true)
+    const cancel = await postSession({ hostId, sessionId: 's1', action: 'cancel' })
+    assert.equal(cancel.data.ok, true)
+    const mark = await postSession({ hostId, sessionId: 's1', action: 'markRead' })
+    assert.equal(mark.data.ok, true)
+    const actions = dsh.state.sessionActions
+    const prompts = actions.filter(entry => entry.endpoint === 'session/prompt')
+    assert.equal(prompts.length, 2)
+    assert.equal(prompts[0].args.request.sessionId, 's1')
+    assert.equal(prompts[0].args.request.mode, 'steer')
+    assert.deepEqual(prompts[0].args.request.content, [{ type: 'text', text: '  hello  ' }])
+    assert.match(prompts[0].args.request.requestId, /^[0-9a-f-]{36}$/)
+    assert.equal(prompts[1].args.request.mode, 'queue')
+    assert.notEqual(prompts[1].args.request.requestId, prompts[0].args.request.requestId)
+    const cancelAction = actions.find(entry => entry.endpoint === 'session/cancel')
+    assert.deepEqual(cancelAction.args, { request: { sessionId: 's1' } })
+    const markAction = actions.find(entry => entry.endpoint === 'sessionStatus/mark')
+    assert.deepEqual(markAction.args, { sessionId: 's1', action: { type: 'read', throughTurn: 2147483647 } })
+
+    // Successful session actions invalidate the aggregate cache.
+    await getAggregate(routes)
+    dsh.state.sessions.push({ sessionId: 's2', updatedAt: 2000, running: false, blank: false, cwd: '/work/proj', projections: { values: { title: 'Session two' } } })
+    const markAgain = await postSession({ hostId, sessionId: 's1', action: 'markRead' })
+    assert.equal(markAgain.data.ok, true)
+    const refreshedAggregate = await getAggregate(routes)
+    assert.ok(refreshedAggregate.data.sessions.some(item => item.sessionId === 's2'), 'markRead invalidates the aggregate cache')
+
+    dsh.state.unaryErrors['session/cancel'] = { code: 'denied', message: 'no cancel' }
+    const cancelError = await postSession({ hostId, sessionId: 's1', action: 'cancel' })
+    assert.equal(cancelError.status, 502)
+    assert.equal(cancelError.data.error.code, 'remote-error')
+    assert.ok(cancelError.data.error.detail.includes('denied: no cancel'))
+    delete dsh.state.unaryErrors['session/cancel']
+    const wrongAction = await postSession({ hostId: wrongHostId, sessionId: 's1', action: 'cancel' })
+    assert.equal(wrongAction.status, 401)
+    assert.equal(wrongAction.data.error.code, 'auth-failed')
+
+    dsh.state.sessionFollow = {
+      snapshot: {
+        type: 'snapshot',
+        header: { sessionId: 's1' },
+        cursor: 2,
+        hasMore: true,
+        projections: {},
+        records: [
+          { type: 'event', event: { type: 'user/message', seq: 1, time: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] }, surfaceOp: 'append' } },
+          { type: 'event', event: { type: 'tool/call', seq: 2, time: 2, data: { name: 'read_file', callId: 'c1', arguments: {} } } },
+        ],
+      },
+      events: [
+        { type: 'tool/result', seq: 3, time: 3, data: { toolCallId: 'c1', content: [{ type: 'text', text: 'file body' }] }, surfaceOp: 'append' },
+        { type: 'assistant/message', seq: 4, time: 4, data: { message: { content: [{ type: 'text', text: 'done' }] } }, surfaceOp: 'append' },
+        { type: 'turn/end', seq: 5, time: 5, data: { turn: 1 } },
+      ],
+      assistantFrames: [
+        { type: 'start', attemptId: 'a1', revision: 1, startedAfterSeq: 5, turn: 1, step: 1 },
+        { type: 'chunk', attemptId: 'a1', revision: 1, index: 0, time: 1, chunk: { type: 'text-delta', index: 0, text: 'partial' } },
+        { type: 'end', attemptId: 'a1', revision: 1, index: 0, outcome: 'ok' },
+      ],
+      end: true,
+      delayMs: 1,
+    }
+    const connectsBefore = dsh.state.connects
+    const followResponse = await follow(`?hostId=${hostId}&sessionId=s1`)
+    assert.equal(followResponse.status, 200)
+    assert.equal(followResponse.headers.get('content-type'), 'application/x-ndjson; charset=utf-8')
+    assert.equal(followResponse.headers.get('cache-control'), 'no-store')
+    assert.equal(followResponse.headers.get('x-content-type-options'), 'nosniff')
+    const lines = (await followResponse.text()).trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(lines[0].type, 'snapshot')
+    assert.equal(lines[0].hasMore, true)
+    assert.equal(lines[0].records.length, 2)
+    assert.equal(lines[0].records[0].type, 'event')
+    assert.equal(lines[0].records[0].event.type, 'user/message')
+    assert.equal(lines[0].records[0].event.surfaceOp, 'append')
+    assert.equal(lines[0].records[1].type, 'event')
+    assert.equal(lines[0].records[1].event.type, 'tool/call')
+    assert.ok(lines.some(line => line.type === 'event' && line.event.type === 'tool/result'))
+    assert.ok(lines.some(line => line.type === 'event' && line.event.type === 'turn/end'))
+    assert.ok(lines.some(line => line.type === 'assistant-stream' && line.frame.type === 'chunk'))
+    assert.ok(lines.some(line => line.type === 'assistant-stream' && line.frame.type === 'end'))
+    const followOpen = dsh.state.followOpens.find(entry => entry.endpoint === 'session/follow')
+    assert.deepEqual(followOpen.args, {
+      request: { address: { kind: 'session', sessionId: 's1' }, activate: true, assistantStream: true },
+    })
+    assert.ok(dsh.state.connects > connectsBefore, 'follow exchanges a fresh cookie')
+
+    dsh.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      error: { code: 'boom', message: 'session failed' },
+      end: true,
+    }
+    const errorResponse = await follow(`?hostId=${hostId}&sessionId=s1`)
+    assert.equal(errorResponse.status, 200)
+    const errorLines = (await errorResponse.text()).trim().split('\n').map(line => JSON.parse(line))
+    const errorLine = errorLines[errorLines.length - 1]
+    assert.equal(errorLine.type, 'error')
+    assert.equal(errorLine.error.code, 'remote-error')
+    assert.ok(errorLine.error.detail.includes('boom: session failed'))
+
+    dsh.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      end: false,
+    }
+    const socketsBefore = dsh.state.openSockets.size
+    const abortController = new AbortController()
+    const abortResponse = await follow(`?hostId=${hostId}&sessionId=s1`, { signal: abortController.signal })
+    assert.equal(abortResponse.status, 200)
+    const abortReader = abortResponse.body.getReader()
+    const firstChunk = await abortReader.read()
+    assert.ok(new TextDecoder().decode(firstChunk.value).includes('"snapshot"'))
+    abortController.abort()
+    await waitFor(() => dsh.state.openSockets.size === socketsBefore, 'follow socket closes after request abort')
+
+    const cancelResponse = await follow(`?hostId=${hostId}&sessionId=s1`)
+    const cancelReader = cancelResponse.body.getReader()
+    const cancelChunk = await cancelReader.read()
+    assert.ok(new TextDecoder().decode(cancelChunk.value).includes('"snapshot"'))
+    await cancelReader.cancel()
+    await waitFor(() => dsh.state.openSockets.size === socketsBefore, 'follow socket closes after stream cancel')
+
+    const backlogEvents = Array.from({ length: 1010 }, (_, index) => ({
+      type: 'user/message',
+      seq: 100 + index,
+      time: 100 + index,
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: `message ${index}` }] },
+      surfaceOp: 'append',
+    }))
+    dsh.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      events: backlogEvents,
+      end: false,
+    }
+    const backlogClosedBefore = dsh.state.followClosed
+    const backlogFollowsBefore = dsh.state.followOpens.length
+    const backlogResponse = await follow(`?hostId=${hostId}&sessionId=s1`)
+    assert.equal(backlogResponse.status, 200)
+    await waitFor(() => dsh.state.followOpens.length > backlogFollowsBefore, 'backlog follow opens its socket')
+    await waitFor(() => dsh.state.followClosed > backlogClosedBefore, 'follow socket closes when the backlog overflows')
+    const backlogLines = (await backlogResponse.text()).trim().split('\n').map(line => JSON.parse(line))
+    const backlogError = backlogLines[backlogLines.length - 1]
+    assert.equal(backlogError.type, 'error')
+    assert.equal(backlogError.error.code, 'too-large')
+    assert.equal(backlogError.error.detail, 'stream backlog')
+
+    dsh.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      end: true,
+    }
+    const securedPrompt = await postSession({ hostId: securedHostId, sessionId: 's1', action: 'prompt', text: 'secured' })
+    assert.equal(securedPrompt.status, 200)
+    assert.ok(
+      secured.state.requests.some(entry => entry.path === '/api/session/prompt'
+        && typeof entry.authorization === 'string' && entry.authorization.startsWith('Bearer oauth:access-')),
+      'OAuth bearer reaches unary session action',
+    )
+    const securedFollow = await follow(`?hostId=${securedHostId}&sessionId=s1`)
+    assert.equal(securedFollow.status, 200)
+    await securedFollow.text()
+    assert.ok(
+      secured.state.requests.some(entry => entry.upgrade === true && entry.path === '/api/remote.mux'
+        && typeof entry.authorization === 'string' && entry.authorization.startsWith('Bearer oauth:access-')),
+      'OAuth bearer reaches follow stream',
+    )
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+    await secured.close()
+    await wrong.close()
+    await oauthFake.close()
+  }
 })
 
 function listenersLeft(context) {
@@ -1164,6 +1454,7 @@ await test('Client bundle registers the sidebar entry and main page with complet
     if (id === 'react') return React
     throw new Error(`unexpected require ${id}`)
   })
+  loadedClientPlugin = plugin
   assert.deepEqual(plugin.inject, ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus'])
   assert.equal(typeof plugin.apply, 'function')
 
@@ -1256,19 +1547,22 @@ await test('Client bundle registers the sidebar entry and main page with complet
   ]) {
     assert.ok(key in en, `referenced key exists: ${key}`)
   }
-  for (const removed of ['host.connected', 'host.unavailable']) {
+  for (const removed of ['host.connected', 'host.unavailable', 'workspaces.remote']) {
     assert.ok(!(removed in en), `unused key removed: ${removed}`)
   }
   assert.ok('workspaces.defaultName' in en, 'default workspace label key exists')
 
-  const main = registrations.find(registration => registration.options.name === 'main')
+  const main = registrations.find(registration => registration.options.name === 'main' && registration.options.key === 'multi-host-hub')
+  const remoteMain = registrations.find(registration => registration.options.name === 'main' && registration.options.key === 'multi-host-hub-session')
   const sidebar = registrations.find(registration => registration.options.name === 'sidebar.panellist')
   const workspacesSidebar = registrations.find(registration => registration.options.name === 'sidebar.workspaces')
   assert.ok(main, 'main page registered')
+  assert.ok(remoteMain, 'remote session main panel registered')
   assert.ok(sidebar, 'sidebar entry registered')
   assert.ok(workspacesSidebar, 'sidebar workspace list registered')
   assert.equal(typeof main.options.key, 'string')
   assert.equal(main.options.key, 'multi-host-hub', 'panel key is the plugin name')
+  assert.equal(remoteMain.options.locale, 'multi-host-hub')
   assert.equal(sidebar.options.id, main.options.key, 'launcher and page share one key')
   assert.equal(main.options.locale, 'multi-host-hub')
   assert.equal(sidebar.options.locale, 'multi-host-hub')
@@ -1300,6 +1594,75 @@ await test('Client bundle registers the sidebar entry and main page with complet
 
   injected.closePanel()
   assert.deepEqual(selected, [null], 'close returns to the conversation panel')
+
+  const makePanelStore = snapshot => ({
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    refresh: async () => true,
+  })
+  const panelSnapshot = {
+    hosts: [{ id: 'h1', name: 'Work desktop', url: 'https://host.example', oauth: { connected: false, expiresAt: null } }],
+    hostsLoaded: true,
+    aggregate: {
+      hosts: [{ id: 'h1', name: 'Work desktop', url: 'https://host.example', status: 'ok', notifications: 'ok' }],
+      sessions: [
+        { hostId: 'h1', sessionId: 'r1', title: 'Remote one', cwd: '/remote/project', updatedAt: 4000, running: true, unread: false, failed: false, hostName: 'Work desktop', hostUrl: 'https://host.example' },
+      ],
+      notifications: [],
+    },
+    loading: false,
+    refreshing: false,
+    loadError: null,
+    remoteSession: { hostId: 'h1', sessionId: 'r1' },
+  }
+  const remoteInjected = remoteMain.options.inject()
+  assert.equal(typeof remoteInjected.closePanel, 'function', 'remote panel can close itself')
+  assert.equal(typeof remoteInjected.hubStore, 'object', 'remote panel shares the hub store')
+  let panelClosed = 0
+  const remoteTree = remoteMain.component({
+    t: makeT(en),
+    closePanel: () => { panelClosed += 1 },
+    hubStore: makePanelStore(panelSnapshot),
+  })
+  assert.equal(remoteTree.type, 'section')
+  assert.equal(remoteTree.props.className, 'mhsr-page')
+  assert.equal(remoteTree.props['aria-label'], 'Remote session', 'session panel uses its dedicated aria-label')
+  const remoteStyle = remoteTree.children.find(child => child.type === 'style')
+  assert.ok(remoteStyle && typeof remoteStyle.children[0] === 'string' && remoteStyle.children[0].includes('.mhsr-page'), 'session panel carries its own styles')
+  assert.ok(!/--dsw-alias-\w+\s*:\s*#/.test(remoteStyle.children[0]), 'session panel styles do not redefine theme tokens')
+  const remoteExpanded = expandTree(remoteTree)
+  const remotePanelText = treeText(remoteExpanded)
+  assert.ok(remotePanelText.includes('Remote one'), 'session panel shows the session title')
+  assert.ok(remotePanelText.includes('Work desktop'), 'session panel shows the host name')
+  assert.ok(remotePanelText.includes('Loading conversation…'), 'session panel shows its loading state')
+  assert.ok(remotePanelText.includes('Open on host'), 'session panel offers the host fallback link')
+  const openLink = findOne(remoteExpanded, node => node.type === 'a' && treeText(node) === 'Open on host')
+  assert.equal(openLink.props.href, 'https://host.example/#session=r1')
+  assert.equal(openLink.props.target, '_blank')
+  assert.equal(openLink.props.rel, 'noopener noreferrer')
+  const textarea = findOne(remoteExpanded, node => node.type === 'textarea')
+  assert.ok(textarea, 'session panel has a composer')
+  assert.equal(textarea.props.placeholder, 'Message this session…')
+  assert.equal(textarea.props['aria-label'], 'Message this session…', 'composer textarea has an accessible label')
+  const transcriptNode = findOne(remoteExpanded, node => hasClass(node, 'mhsr-transcript'))
+  assert.ok(transcriptNode, 'session panel renders the transcript region')
+  assert.equal(transcriptNode.props.role, 'log', 'transcript is an accessible log')
+  assert.equal(transcriptNode.props['aria-live'], 'polite', 'transcript announces updates politely')
+  assert.equal(typeof transcriptNode.props.onScroll, 'function', 'transcript tracks scroll position for stick-to-bottom')
+  assert.ok(transcriptNode.props.ref !== undefined && transcriptNode.props.ref !== null, 'transcript exposes a ref for auto-scrolling')
+  assert.ok(findOne(remoteExpanded, node => node.type === 'button' && treeText(node) === 'Send'), 'session panel has a send button')
+  assert.ok(findOne(remoteExpanded, node => node.type === 'button' && treeText(node) === 'Stop'), 'running session shows a stop button')
+  const backButton = findOne(remoteExpanded, node => node.type === 'button' && treeText(node) === 'Back to conversation')
+  assert.ok(backButton, 'session panel has a back button')
+  backButton.props.onClick()
+  assert.equal(panelClosed, 1, 'back button closes the session panel')
+  const noSessionTree = expandTree(remoteMain.component({
+    t: makeT(en),
+    closePanel: () => {},
+    hubStore: makePanelStore({ ...panelSnapshot, remoteSession: null }),
+  }))
+  assert.equal(noSessionTree.find(node => node.type === 'section').props['aria-label'], 'Remote session')
+  assert.ok(treeText(noSessionTree).includes('No remote session selected.'), 'session panel shows an empty selection state')
 
   // The combined sidebar workspace list renders with local and remote workspaces.
   const sidebarInjected = workspacesSidebar.options.inject()
@@ -1350,12 +1713,16 @@ await test('Client bundle registers the sidebar entry and main page with complet
         { hostId: 'h1', sessionId: 'r2', title: 'Remote two', cwd: '/remote/project', updatedAt: 3500, running: false, unread: false, failed: true, hostName: 'Work desktop', hostUrl: 'https://host.example' },
         { hostId: 'h1', sessionId: 'r3', title: 'Other remote', cwd: '/remote/other', updatedAt: 2000, running: false, unread: true, failed: false, hostName: 'Work desktop', hostUrl: 'https://host.example' },
         { hostId: 'h2', sessionId: 'r4', title: 'Home remote', cwd: '/remote/project', updatedAt: 1000, running: false, unread: false, failed: false, hostName: 'Home server', hostUrl: 'https://home.example' },
+        { hostId: 'h1', sessionId: 'r5', title: 'Integrated remote', cwd: '/work/alpha', updatedAt: 2500, running: false, unread: false, failed: false, hostName: 'Work desktop', hostUrl: 'https://host.example' },
+        { hostId: 'h2', sessionId: 'r6', title: 'Elsewhere remote', cwd: '/elsewhere/other', updatedAt: 1500, running: false, unread: false, failed: false, hostName: 'Home server', hostUrl: 'https://home.example' },
+        { hostId: 'h2', sessionId: 'r7', title: 'Alpha remote', cwd: '/remote/alpha', updatedAt: 1800, running: false, unread: false, failed: false, hostName: 'Home server', hostUrl: 'https://home.example' },
       ],
       notifications: [],
     },
     loading: false,
     refreshing: false,
     loadError: null,
+    remoteSession: null,
   }
   const makeHubStore = snapshot => ({
     getSnapshot: () => snapshot,
@@ -1393,10 +1760,18 @@ await test('Client bundle registers the sidebar entry and main page with complet
   assert.equal(typeof sidebarInjected.hubStore.subscribe, 'function', 'sidebar receives the shared hub store subscriber')
   assert.equal(typeof sidebarInjected.hubStore.refresh, 'function', 'sidebar receives the shared hub store refresher')
   assert.equal(typeof sidebarInjected.openHosts, 'function', 'sidebar can open the host management page')
+  assert.equal(typeof sidebarInjected.openRemoteSession, 'function', 'sidebar can open a remote session panel')
   const originalSelectPanel = ctx.layout.selectPanel
   ctx.layout.selectPanel = () => { throw new Error('layout disposed') }
   assert.doesNotThrow(() => sidebarInjected.openHosts(), 'open hosts tolerates a disposed layout service')
+  assert.doesNotThrow(() => sidebarInjected.openRemoteSession('h1', 'r1'), 'open remote session tolerates a disposed layout service')
   ctx.layout.selectPanel = originalSelectPanel
+  selected.length = 0
+  sidebarInjected.openRemoteSession('h1', 'r1')
+  assert.deepEqual(selected, ['multi-host-hub-session'], 'opening a remote session selects its main panel')
+  assert.deepEqual(sidebarInjected.hubStore.getSnapshot().remoteSession, { hostId: 'h1', sessionId: 'r1' }, 'opening a remote session stores the target')
+  sidebarInjected.hubStore.closeRemoteSession()
+  assert.equal(sidebarInjected.hubStore.getSnapshot().remoteSession, null, 'closing a remote session clears the target')
 
   const expanded = expandTree(sidebarTree)
   const localSessionRows = findAll(expanded, node => hasClass(node, 'mhs-session-row') && !hasClass(node, 'mhs-remote-session'))
@@ -1435,14 +1810,53 @@ await test('Client bundle registers the sidebar entry and main page with complet
   const defaultRows = findAll(defaultExpanded, node => hasClass(node, 'mhs-workspace-row') && treeText(node).includes('Default workspace'))
   assert.equal(defaultRows.length, 2, 'default workspace titles are localized')
 
-  const remoteRows = findAll(expanded, node => hasClass(node, 'mhs-remote-workspace'))
-  assert.equal(remoteRows.length, 3, 'remote workspaces are grouped by host and working directory')
-  const remoteTexts = remoteRows.map(row => treeText(row))
-  assert.equal(remoteTexts.filter(text => text.includes('project')).length, 2, 'same directory on different hosts stays separate')
-  assert.equal(remoteTexts.filter(text => text.includes('Work desktop')).length, 2, 'remote rows show their host name')
-  assert.ok(remoteTexts.some(text => text.includes('Home server') && text.includes('project')), 'second host remote workspace shows its host name')
-  assert.ok(remoteTexts.some(text => text.includes('other') && text.includes('Work desktop')), 'other directory forms its own remote row')
-  assert.ok(treeText(expanded).includes('Remote'), 'remote divider label is shown')
+  const remoteTitle = row => {
+    const title = findOne([row], node => hasClass(node, 'mhs-row-title'))
+    return title === undefined ? '' : title.props.title
+  }
+  const remoteWorkspaceRows = findAll(expanded, node => hasClass(node, 'mhs-workspace-row'))
+    .filter(row => remoteTitle(row).startsWith('/'))
+  assert.equal(remoteWorkspaceRows.length, 4, 'only unmatched remote groups form their own rows')
+  assert.deepEqual(
+    remoteWorkspaceRows.map(row => treeText(row)).sort(),
+    ['alpha', 'other', 'other', 'project'],
+    'remote workspace rows show only working-directory labels',
+  )
+  assert.deepEqual(
+    remoteWorkspaceRows.map(row => remoteTitle(row)),
+    ['/remote/project', '/remote/other', '/remote/alpha', '/elsewhere/other'],
+    'unmatched remote groups use the full working directory as their title and sort by latest session',
+  )
+  assert.ok(remoteWorkspaceRows.every(row => !hasClass(row, 'mhs-has-actions') && findOne([row], node => hasClass(node, 'mhs-row-actions')) === undefined), 'remote workspace rows carry no actions')
+  assert.ok(!treeText(expanded).includes('Work desktop') && !treeText(expanded).includes('Home server'), 'visible sidebar text hides host names')
+  assert.equal(findAll(expanded, node => hasClass(node, 'mhs-section-label')).length, 0, 'remote divider label is removed')
+  assert.ok(!treeText(expanded).includes('Remote'), 'no remote divider text is shown')
+  const integratedRows = findAll(expanded, node => hasClass(node, 'mhs-remote-session') && treeText(node).includes('Integrated remote'))
+  assert.equal(integratedRows.length, 1, 'matching remote session is merged into the local workspace')
+  assert.equal(integratedRows[0].type, 'div', 'remote session rows are not new-tab links')
+  assert.ok(String(integratedRows[0].props.title).includes('Work desktop'), 'host name stays in the tooltip')
+  const alphaWorkspace = findAll(expanded, node => hasClass(node, 'mhs-workspace'))
+    .find(node => treeText(node).includes('Alpha session') && treeText(node).includes('Integrated remote'))
+  assert.ok(alphaWorkspace, 'local and remote sessions share one workspace group')
+  assert.ok(!treeText(alphaWorkspace).includes('Alpha remote'), 'a matching basename with a different path does not merge into a local workspace')
+  const rowTitle = row => treeText(findOne([row], node => hasClass(node, 'mhs-row-title')))
+  const alphaSessionRows = findAll(alphaWorkspace ? [alphaWorkspace] : [], node => hasClass(node, 'mhs-session-row'))
+  assert.deepEqual(
+    alphaSessionRows.map(rowTitle),
+    ['Alpha session', 'Untitled session', 'Integrated remote'],
+    'local sessions precede remote sessions in the merged group',
+  )
+  const otherSelectedExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    hubStore: makeHubStore({ ...baseHubSnapshot, remoteSession: { hostId: 'h1', sessionId: 'r3' } }),
+    usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub-session' }),
+  })))
+  const otherWorkspace = findAll(otherSelectedExpanded, node => hasClass(node, 'mhs-workspace'))
+    .find(node => treeText(node).includes('Other remote'))
+  assert.ok(otherWorkspace, 'a remote group with the same label but a different path stays separate')
+  assert.ok(!treeText(otherWorkspace).includes('Other session'), 'a label match does not merge remote sessions into a local workspace')
+  const localOtherWorkspace = findAll(otherSelectedExpanded, node => hasClass(node, 'mhs-workspace'))
+    .find(node => treeText(node).includes('Other') && !treeText(node).includes('Other remote') && !treeText(node).includes('Elsewhere remote'))
+  assert.ok(localOtherWorkspace, 'the local workspace remains its own row')
 
   // With a main panel active, the current session still drives visibility and expansion, but is not highlighted.
   const panelActiveExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
@@ -1450,6 +1864,58 @@ await test('Client bundle registers the sidebar entry and main page with complet
   })))
   assert.equal(findAll(panelActiveExpanded, node => hasClass(node, 'mhs-session-row') && !hasClass(node, 'mhs-remote-session')).length, 3, 'current workspace stays expanded while a panel is active')
   assert.equal(findAll(panelActiveExpanded, node => hasClass(node, 'mhs-selected')).length, 0, 'no local session is highlighted while a panel is active')
+
+  const remoteSelectedSnapshot = {
+    ...baseHubSnapshot,
+    remoteSession: { hostId: 'h1', sessionId: 'r1' },
+  }
+  const remoteOpenCalls = []
+  const remoteSelectedExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    hubStore: makeHubStore(remoteSelectedSnapshot),
+    usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub-session' }),
+    openRemoteSession: (hostId, sessionId) => { remoteOpenCalls.push([hostId, sessionId]) },
+  })))
+  const remoteSelectedRows = findAll(remoteSelectedExpanded, node => hasClass(node, 'mhs-selected'))
+  assert.equal(remoteSelectedRows.length, 1, 'only the active remote session is highlighted')
+  assert.ok(treeText(remoteSelectedRows[0]).includes('Remote one'))
+  assert.equal(findAll(remoteSelectedExpanded, node => hasClass(node, 'mhs-session-row') && !hasClass(node, 'mhs-remote-session')).length, 3, 'local sessions stay visible without highlight')
+  assert.ok(!treeText(remoteSelectedExpanded).includes('Work desktop') && !treeText(remoteSelectedExpanded).includes('Home server'), 'visible remote rows hide host names')
+  const projectRows = findAll(remoteSelectedExpanded, node => hasClass(node, 'mhs-workspace-row'))
+    .filter(row => remoteTitle(row) === '/remote/project')
+  assert.equal(projectRows.length, 1, 'sessions with the same cwd on different hosts share one workspace row')
+  const projectWorkspace = findAll(remoteSelectedExpanded, node => hasClass(node, 'mhs-workspace'))
+    .find(node => treeText(node).includes('Remote one') && treeText(node).includes('Home remote'))
+  assert.ok(projectWorkspace, 'sessions with the same cwd on different hosts share one group')
+  const projectSessionRows = findAll(projectWorkspace ? [projectWorkspace] : [], node => hasClass(node, 'mhs-remote-session'))
+  assert.deepEqual(
+    projectSessionRows.map(rowTitle),
+    ['Remote one', 'Remote two', 'Home remote'],
+    'shared remote groups list sessions from every host, newest first',
+  )
+  remoteSelectedRows[0].props.onClick()
+  assert.deepEqual(remoteOpenCalls, [['h1', 'r1']], 'remote row click opens the session panel')
+
+  const noProjectSnapshot = {
+    ...baseHubSnapshot,
+    aggregate: {
+      ...baseHubSnapshot.aggregate,
+      sessions: [
+        { hostId: 'h1', sessionId: 'np1', title: 'No cwd one', cwd: null, updatedAt: 30, running: false, unread: false, failed: false },
+        { hostId: 'h2', sessionId: 'np2', title: 'No cwd two', cwd: '', updatedAt: 20, running: false, unread: false, failed: false },
+      ],
+    },
+    remoteSession: { hostId: 'h1', sessionId: 'np1' },
+  }
+  const noProjectExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    hubStore: makeHubStore(noProjectSnapshot),
+    usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub-session' }),
+  })))
+  const noProjectRows = findAll(noProjectExpanded, node => hasClass(node, 'mhs-workspace-row'))
+    .filter(row => treeText(row).includes('No project'))
+  assert.equal(noProjectRows.length, 1, 'sessions without a cwd share one no-project group')
+  const noProjectWorkspace = findAll(noProjectExpanded, node => hasClass(node, 'mhs-workspace'))
+    .find(node => treeText(node).includes('No cwd one') && treeText(node).includes('No cwd two'))
+  assert.ok(noProjectWorkspace, 'the no-project group contains sessions from every host')
 
   const blankCurrentSessions = {
     ids: ['b1'],
@@ -1471,7 +1937,7 @@ await test('Client bundle registers the sidebar entry and main page with complet
     useWorkspaces: selector => selector(blankCurrentWorkspaces),
     usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub' }),
   })))
-  const blankRows = findAll(blankExpanded, node => hasClass(node, 'mhs-session-row'))
+  const blankRows = findAll(blankExpanded, node => hasClass(node, 'mhs-session-row') && !hasClass(node, 'mhs-remote-session'))
   assert.equal(blankRows.length, 1, 'current blank session stays visible while a panel is active')
   assert.ok(treeText(blankRows[0]).includes('New session'), 'current blank session shows the new session label')
   assert.equal(findAll(blankExpanded, node => hasClass(node, 'mhs-selected')).length, 0, 'current blank session is not highlighted while a panel is active')
@@ -1512,13 +1978,30 @@ await test('Client bundle registers the sidebar entry and main page with complet
     loading: false,
     refreshing: false,
     loadError: null,
+    remoteSession: null,
   }
-  const noHostsExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+  const noHostsWithLocal = expandTree(workspacesSidebar.component(makeSidebarProps({
     hubStore: makeHubStore(noHostsSnapshot),
     openHosts: () => { openedHosts += 1 },
   })))
+  assert.ok(!treeText(noHostsWithLocal).includes('No hosts registered'), 'no-hosts empty state is hidden while local sessions exist')
+  const emptySessionsSnapshot = { ids: [], byId: {}, phase: 'ready' }
+  const emptyWorkspacesSnapshot = {
+    items: [],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+    state: 'idle',
+    phase: 'ready',
+    error: null,
+  }
+  const noHostsExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
+    hubStore: makeHubStore(noHostsSnapshot),
+    useSessions: selector => selector(emptySessionsSnapshot),
+    useWorkspaces: selector => selector(emptyWorkspacesSnapshot),
+    openHosts: () => { openedHosts += 1 },
+  })))
   const noHostsText = treeText(noHostsExpanded)
-  assert.ok(noHostsText.includes('No hosts registered'), 'no-hosts empty state is shown')
+  assert.ok(noHostsText.includes('No hosts registered'), 'no-hosts empty state is shown when the local list is empty')
   const openHostsButton = findOne(noHostsExpanded, node => node.type === 'button' && treeText(node) === 'Open hosts')
   assert.ok(openHostsButton, 'open hosts button is shown')
   openHostsButton.props.onClick()
@@ -1644,8 +2127,9 @@ await test('Client bundle registers the sidebar entry and main page with complet
 
   // Disposal leaves the panel only when this plugin owns the selected panel.
   panelInfo.activePanelId = 'plugins'
+  selected.length = 0
   for (const cleanup of [...cleanups].reverse()) cleanup()
-  assert.deepEqual(selected, [null], 'disposal leaves a foreign panel untouched')
+  assert.deepEqual(selected, [], 'disposal leaves a foreign panel untouched')
   const secondCtx = {
     ...ctx,
     effect(fn) {
@@ -1667,6 +2151,164 @@ await test('Client bundle registers the sidebar entry and main page with complet
   assert.deepEqual(selected, [null], 'disposal returns to the conversation when this plugin owns the panel')
 })
 
+await test('Client transcript frames use the remote snapshot shape and ignore replacements', async () => {
+  const plugin = loadedClientPlugin
+  assert.ok(plugin, 'client plugin loaded from the bundle')
+  assert.equal(typeof plugin.applyTranscriptFrame, 'function', 'client exports applyTranscriptFrame')
+  assert.equal(typeof plugin.applyTranscriptEvent, 'function', 'client exports applyTranscriptEvent')
+  assert.equal(typeof plugin.panelErrorMessage, 'function', 'client exports panelErrorMessage')
+
+  let dicts
+  const ctx = {
+    effect(fn) {
+      fn()
+      return () => {}
+    },
+    locale: {
+      register(ns, value) {
+        dicts = value
+        return () => {}
+      },
+      bind() {
+        return key => key
+      },
+    },
+    slots: {
+      inject(slot, callback) {
+        return callback()
+      },
+      register() {
+        return () => {}
+      },
+      entries() {
+        return []
+      },
+      subscribe() {
+        return () => {}
+      },
+    },
+    layout: {
+      panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
+      selectPanel() {},
+    },
+  }
+  plugin.apply(ctx)
+  const t = makeT(dicts.en)
+  const empty = { entries: [], toolNames: {}, liveText: '', hasMore: false }
+  const eventRecord = event => ({ type: 'event', event })
+  const userEvent = (seq, text, surfaceOp) => ({
+    type: 'user/message',
+    seq,
+    time: seq,
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+    ...(surfaceOp === undefined ? {} : { surfaceOp }),
+  })
+  const snapshot = {
+    type: 'snapshot',
+    hasMore: true,
+    records: [
+      eventRecord(userEvent(1, 'hello', 'append')),
+      eventRecord({ type: 'tool/call', seq: 2, time: 2, data: { callId: 'c1', name: 'read_file' } }),
+      eventRecord({
+        type: 'tool/result',
+        seq: 3,
+        time: 3,
+        data: { toolCallId: 'c1', content: [{ type: 'text', text: 'file body' }] },
+        surfaceOp: 'append',
+      }),
+      eventRecord({
+        type: 'assistant/message',
+        seq: 4,
+        time: 4,
+        data: { message: { content: [{ type: 'text', text: 'done' }] } },
+        surfaceOp: 'append',
+      }),
+      eventRecord({
+        type: 'assistant/message',
+        seq: 5,
+        time: 5,
+        data: { message: { content: [{ type: 'text', text: 'compacted' }] } },
+        surfaceOp: { op: 'replace', startSeq: 1, endSeq: 4 },
+      }),
+      eventRecord(userEvent(6, 'not appended')),
+    ],
+  }
+  const state = plugin.applyTranscriptFrame(empty, snapshot)
+  assert.deepEqual(state.entries.map(entry => entry.kind), ['user', 'tool', 'assistant'], 'snapshot records produce user, tool, and assistant entries')
+  assert.equal(state.entries[0].text, 'hello')
+  assert.equal(state.entries[1].toolCallId, 'c1')
+  assert.equal(state.entries[1].text, 'file body')
+  assert.equal(state.entries[2].text, 'done')
+  assert.equal(state.toolNames.c1, 'read_file', 'tool/call resolves the tool name for tool/result')
+  assert.equal(state.hasMore, true)
+
+  const appended = plugin.applyTranscriptFrame(state, { type: 'event', event: userEvent(7, 'next', 'append') })
+  assert.equal(appended.entries.length, state.entries.length + 1, 'append events extend the transcript')
+  assert.equal(appended.entries[appended.entries.length - 1].text, 'next')
+
+  const replaceFrame = {
+    type: 'event',
+    event: {
+      type: 'user/message',
+      seq: 10,
+      time: 10,
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'replacement' }] },
+      surfaceOp: { op: 'replace', startSeq: 1, endSeq: 10 },
+    },
+  }
+  const replaced = plugin.applyTranscriptFrame(state, replaceFrame)
+  assert.deepEqual(replaced.entries, state.entries, 'replace events do not remove or replace transcript entries')
+  const liveState = { ...state, liveText: 'partial' }
+  const replacedLive = plugin.applyTranscriptFrame(liveState, {
+    type: 'event',
+    event: {
+      type: 'assistant/message',
+      seq: 11,
+      time: 11,
+      data: { message: { content: [{ type: 'text', text: 'compacted' }] } },
+      surfaceOp: { op: 'replace', startSeq: 1, endSeq: 10 },
+    },
+  })
+  assert.equal(replacedLive.liveText, 'partial', 'replace events leave live text untouched')
+  assert.deepEqual(replacedLive.entries, state.entries)
+
+  let live = plugin.applyTranscriptFrame(empty, { type: 'assistant-stream', frame: { type: 'start' } })
+  assert.equal(live.liveText, '')
+  live = plugin.applyTranscriptFrame(live, { type: 'assistant-stream', frame: { type: 'chunk', chunk: { type: 'text-delta', text: 'par' } } })
+  live = plugin.applyTranscriptFrame(live, { type: 'assistant-stream', frame: { type: 'chunk', chunk: { type: 'text-delta', text: 'tial' } } })
+  assert.equal(live.liveText, 'partial', 'assistant-stream text deltas render live text')
+  const durable = plugin.applyTranscriptFrame(live, {
+    type: 'event',
+    event: {
+      type: 'assistant/message',
+      seq: 8,
+      time: 8,
+      data: { message: { content: [{ type: 'text', text: 'final' }] } },
+      surfaceOp: 'append',
+    },
+  })
+  assert.equal(durable.liveText, '', 'a durable assistant message clears live text')
+  assert.ok(durable.entries.some(entry => entry.kind === 'assistant' && entry.text === 'final'))
+  const direct = plugin.applyTranscriptEvent(
+    { ...empty, liveText: 'draft' },
+    {
+      type: 'assistant/message',
+      seq: 9,
+      time: 9,
+      data: { message: { content: [{ type: 'text', text: 'direct' }] } },
+      surfaceOp: 'append',
+    },
+  )
+  assert.equal(direct.liveText, '', 'applyTranscriptEvent clears live text on durable assistant messages')
+
+  assert.equal(plugin.panelErrorMessage({ code: 'bad-request', detail: 'nope' }, t), `${t('sessionPanel.loadFailed')} (nope)`)
+  assert.equal(plugin.panelErrorMessage({ code: 'bad-request' }, t), t('sessionPanel.loadFailed'))
+  assert.equal(plugin.panelErrorMessage({ code: 'bad-request', detail: 'nope' }, t, 'sessionPanel.sendFailed'), `${t('sessionPanel.sendFailed')} (nope)`)
+  assert.equal(plugin.panelErrorMessage({ code: 'not-found', detail: 'gone' }, t, 'sessionPanel.stopFailed'), `${t('sessionPanel.stopFailed')} (gone)`)
+  assert.equal(plugin.panelErrorMessage({ code: 'auth-failed', detail: 'HTTP 401' }, t, 'sessionPanel.sendFailed'), `${t('error.auth-failed')} (HTTP 401)`)
+  assert.equal(plugin.panelErrorMessage({ code: 'auth-failed' }, t, 'sessionPanel.sendFailed'), t('error.auth-failed'))
+})
+
 await test('styles use host theme tokens only for colors', async () => {
   const source = readFileSync(join(pkgDir, 'lib', 'client.js'), 'utf8')
   const extractCss = (name) => {
@@ -1676,7 +2318,8 @@ await test('styles use host theme tokens only for colors', async () => {
   }
   const css = extractCss('CSS')
   const sidebarCss = extractCss('SIDEBAR_CSS')
-  for (const [name, text] of [['page', css], ['sidebar', sidebarCss]]) {
+  const sessionCss = extractCss('SESSION_CSS')
+  for (const [name, text] of [['page', css], ['sidebar', sidebarCss], ['session', sessionCss]]) {
     const colors = text.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(/g) ?? []
     assert.deepEqual(colors, [], `no literal colors in ${name} styles`)
   }
@@ -1693,10 +2336,22 @@ await test('styles use host theme tokens only for colors', async () => {
   assert.ok(sidebarCss.includes('var(--dsw-focus-ring') || sidebarCss.includes('outline'))
   assert.ok(sidebarCss.includes('@container scroll-state(scrollable: bottom)'))
   assert.ok(sidebarCss.includes('.mhs-status'))
+  assert.ok(!sidebarCss.includes('.mhs-section-label'), 'removed remote divider styles are gone')
+  assert.ok(!sidebarCss.includes('.mhs-row-host'), 'removed host label styles are gone')
   assert.ok(/\.mhs-status\s*\{[^}]*min-width:\s*16px/.test(sidebarCss), 'status slot fits multiple dots')
   assert.ok(/\.mhs-row-chevron\s*\{[^}]*display:\s*none/.test(sidebarCss), 'workspace chevron is hidden until hover or focus')
   assert.ok(!/\.mhs-error\s*\{/.test(sidebarCss), 'unused .mhs-error rule is removed')
   assert.ok(!/\.mhs-session-row\s*\{[^}]*padding-inline-start/.test(sidebarCss), 'session rows do not double-count the status slot indent')
+  assert.ok(sessionCss.includes('var(--dsw-alias-bg-base)'))
+  assert.ok(sessionCss.includes('var(--dsw-alias-label-primary)'))
+  assert.ok(sessionCss.includes('var(--dsw-alias-label-secondary)'))
+  assert.ok(sessionCss.includes('var(--dsw-alias-label-tertiary)'))
+  assert.ok(sessionCss.includes('var(--dsw-alias-state-business-primary)'))
+  assert.ok(sessionCss.includes('var(--dsw-alias-state-error-primary)'))
+  assert.ok(sessionCss.includes('var(--dsw-focus-ring') || sessionCss.includes('outline'))
+  assert.ok(sessionCss.includes('.mhsr-transcript'))
+  assert.ok(sessionCss.includes('.mhsr-composer'))
+  assert.ok(/@media \(pointer: coarse\)\s*\{\s*\.mhsr-input\s*\{[^}]*font-size:\s*16px/.test(sessionCss), 'coarse pointers use a 16px composer font')
   assert.ok(!source.includes('@deepseek-ai/dsh-client-ui-primitives'), 'client bundle imports no Harness client package')
 })
 

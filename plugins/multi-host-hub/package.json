@@ -1,6 +1,6 @@
 {
   "name": "@ojii3/dsh-plugin-multi-host-hub",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Registers multiple DSH hosts, integrates their remote workspaces and sessions into the left sidebar workspace list, and manages hosts in a Multi-host hub page.",
   "keywords": [
     "multi-host",
