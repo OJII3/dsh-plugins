@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-multi-host-hub",
-  "version": "0.6.0",
-  "description": "Registers multiple DSH hosts, integrates their remote workspaces and sessions into the left sidebar workspace list, and manages hosts in a Multi-host hub page.",
+  "version": "0.7.0",
+  "description": "Registers multiple DSH hosts, integrates their remote workspaces and sessions into the left sidebar workspace list, opens remote sessions in the built-in conversation UI through a transport router, and manages hosts in a Multi-host hub page.",
   "keywords": [
     "multi-host",
     "hub",
@@ -40,6 +40,7 @@
     "client": {
       "platform": "web",
       "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-api-workspace-controller",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-session",

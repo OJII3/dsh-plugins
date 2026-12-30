@@ -21,20 +21,33 @@ export interface StatusStream {
   cancel(): void
 }
 
+/** Structured failure returned by a remote unary RPC result. */
+export interface RemoteRpcError {
+  code: string
+  message: string
+  details: unknown
+}
+
+export type RemoteRpcResult =
+  | { ok: true; value: unknown }
+  | { ok: false; error: RemoteRpcError }
+
 /** Failure carrying a stable code the Client localizes, plus technical detail. */
 export class HostError extends Error {
   code: string
   detail: string
   refresh: boolean
   accessRefresh: boolean
+  remote?: RemoteRpcError
 
-  constructor(code: string, detail = '', flags: { refresh?: boolean; accessRefresh?: boolean } = {}) {
+  constructor(code: string, detail = '', flags: { refresh?: boolean; accessRefresh?: boolean; remote?: RemoteRpcError } = {}) {
     super(detail === '' ? code : `${code}: ${detail}`)
     this.name = 'HostError'
     this.code = code
     this.detail = detail
     this.refresh = flags.refresh === true
     this.accessRefresh = flags.accessRefresh === true
+    if (flags.remote !== undefined) this.remote = flags.remote
   }
 }
 
@@ -156,6 +169,10 @@ export function sessionDeepLink(base: string, sessionId: string): string {
   return `${base}/#session=${encodeURIComponent(sessionId)}`
 }
 
+function isRecord(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function deadline(parent: AbortSignal | undefined, ms: number): AbortSignal {
   const timeout = AbortSignal.timeout(ms)
   return parent === undefined ? timeout : AbortSignal.any([parent, timeout])
@@ -213,10 +230,11 @@ export async function connectApi(
   auth: RemoteAuth,
   signal: AbortSignal | undefined,
   fetchImpl: typeof fetch = fetch,
+  interactions: 'none' | 'answer' = 'none',
 ): Promise<ApiCookie> {
   const url = new URL(joinUrl(base, 'connect'))
   url.searchParams.set('token', auth.dshToken)
-  url.searchParams.set('interactions', 'none')
+  url.searchParams.set('interactions', interactions)
   let response: Response
   try {
     response = await fetchImpl(url, {
@@ -249,7 +267,7 @@ export async function connectApi(
   throw new HostError(response.status === 403 ? 'forbidden' : 'http', `HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 160).trim()}`}`)
 }
 
-export async function apiCall(
+export async function rpcCall(
   base: string,
   auth: RemoteAuth,
   cookie: string,
@@ -257,7 +275,7 @@ export async function apiCall(
   args: object,
   signal: AbortSignal | undefined,
   fetchImpl: typeof fetch = fetch,
-): Promise<unknown> {
+): Promise<RemoteRpcResult> {
   const rpcId = randomUUID()
   const body = JSON.stringify({
     type: 'client-request',
@@ -311,10 +329,33 @@ export async function apiCall(
     throw new HostError('protocol', 'missing result')
   }
   if (!result.ok) {
-    const error = ('error' in result && result.error != null ? result.error : {}) as Record<string, any>
-    throw new HostError('remote-error', [error.code, error.message].filter(value => typeof value === 'string' && value !== '').join(': ') || 'remote call failed')
+    const error = 'error' in result && isRecord(result.error) ? result.error : {}
+    return {
+      ok: false,
+      error: {
+        code: typeof error.code === 'string' ? error.code : '',
+        message: typeof error.message === 'string' ? error.message : '',
+        details: 'details' in error ? error.details : {},
+      },
+    }
   }
-  return 'value' in result ? result.value : undefined
+  return { ok: true, value: 'value' in result ? result.value : undefined }
+}
+
+export async function apiCall(
+  base: string,
+  auth: RemoteAuth,
+  cookie: string,
+  endpoint: string,
+  args: object,
+  signal: AbortSignal | undefined,
+  fetchImpl: typeof fetch = fetch,
+): Promise<unknown> {
+  const result = await rpcCall(base, auth, cookie, endpoint, args, signal, fetchImpl)
+  if (!result.ok) {
+    throw new HostError('remote-error', [result.error.code, result.error.message].filter(value => value !== '').join(': ') || 'remote call failed')
+  }
+  return result.value
 }
 
 export async function listSessions(
@@ -406,10 +447,13 @@ export async function followStream(
     if (frame.type === 'item') {
       emit('item', frame.value)
     } else if (frame.type === 'error') {
-      const error = frame.error ?? {}
+      const error = isRecord(frame.error) ? frame.error : {}
       const code = typeof error.code === 'string' ? error.code : 'remote-error'
       const message = typeof error.message === 'string' ? error.message : ''
-      emit('error', new HostError('remote-error', message === '' ? code : `${code}: ${message}`))
+      const details = 'details' in error ? error.details : {}
+      emit('error', new HostError('remote-error', message === '' ? code : `${code}: ${message}`, {
+        remote: { code, message, details },
+      }))
     } else if (frame.type === 'end') {
       emit('end')
     }

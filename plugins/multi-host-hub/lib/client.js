@@ -34,6 +34,39 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 let react = require("react");
 react = __toESM(react, 1);
 
+// src/virtual-session.ts
+/** Virtual Session identities that route a remote Session through the local client transport. */
+const VIRTUAL_SESSION_PREFIX = "mhh:";
+const INVALID_PART = /[\s\u0000-\u001f\u007f:]/;
+function validPart(value, maxLength) {
+	return typeof value === "string" && value !== "" && value.length <= maxLength && !INVALID_PART.test(value);
+}
+function validHostPart(value) {
+	return validPart(value, 200);
+}
+function validSessionPart(value) {
+	return validPart(value, 256);
+}
+/** Build the virtual Session id for a remote host and Session, or `''` for unusable parts. */
+function virtualSessionId(hostId, sessionId) {
+	if (!validHostPart(hostId) || !validSessionPart(sessionId)) return "";
+	return `${VIRTUAL_SESSION_PREFIX}${hostId}:${sessionId}`;
+}
+/** Parse a virtual Session id; `null` for local or malformed ids. */
+function parseVirtualSessionId(id) {
+	if (typeof id !== "string" || !id.startsWith("mhh:")) return null;
+	const rest = id.slice(4);
+	const separator = rest.indexOf(":");
+	if (separator <= 0) return null;
+	const hostId = rest.slice(0, separator);
+	const sessionId = rest.slice(separator + 1);
+	if (!validHostPart(hostId) || !validSessionPart(sessionId)) return null;
+	return {
+		hostId,
+		sessionId
+	};
+}
+
 // src/client.ts
 const h = react.createElement;
 const { useCallback, useEffect, useMemo, useRef, useState } = react;
@@ -1444,6 +1477,7 @@ function normalizeHostList(data) {
 function normalizeAggregate(data) {
 	if (!isObject(data) || !Array.isArray(data.hosts) || !Array.isArray(data.sessions) || !Array.isArray(data.notifications)) return null;
 	return {
+		fetchedAt: typeof data.fetchedAt === "number" && Number.isFinite(data.fetchedAt) ? data.fetchedAt : null,
 		hosts: data.hosts.filter((host) => isObject(host) && typeof host.id === "string"),
 		sessions: data.sessions.filter((session) => isObject(session) && typeof session.sessionId === "string" && typeof session.hostId === "string"),
 		notifications: data.notifications.filter((item) => isObject(item) && typeof item.sessionId === "string" && typeof item.hostId === "string")
@@ -1936,6 +1970,7 @@ function actionButton(kind, label, name, onClick, Icon) {
 }
 function isLocalSessionVisible(summary, archived, currentSessionId) {
 	if (!isObject(summary)) return false;
+	if (typeof summary.id === "string" && summary.id.startsWith("mhh:")) return false;
 	if (summary.origin === "subagent" || summary.origin === "side") return false;
 	if (summary.blank === true && summary.id !== currentSessionId) return false;
 	if (archived.has(summary.id)) return false;
@@ -2678,6 +2713,9 @@ function documentIsVisible() {
 	if (document.visibilityState !== "visible") return false;
 	return typeof document.hasFocus === "function" ? document.hasFocus() : true;
 }
+function markReadAttemptKey(hostId, sessionId, fetchedAt) {
+	return `${hostId}:${sessionId}:${fetchedAt === null ? "null" : String(fetchedAt)}`;
+}
 function snapshotRunning(frame) {
 	const assistantStream = isObject(frame.assistantStream) ? frame.assistantStream : null;
 	if (assistantStream !== null && isObject(assistantStream.activeAttempt)) return true;
@@ -3095,6 +3133,7 @@ function WorkspaceSidebar(props) {
 	const workspacesService = props.workspaces;
 	const openHosts = typeof props.openHosts === "function" ? props.openHosts : () => {};
 	const openRemoteSession = typeof props.openRemoteSession === "function" ? props.openRemoteSession : () => {};
+	const markRemoteRead = typeof props.markRemoteRead === "function" ? props.markRemoteRead : () => {};
 	const useSessions = props.useSessions;
 	const useWorkspaces = props.useWorkspaces;
 	const useSessionStatus = props.useSessionStatus;
@@ -3114,8 +3153,19 @@ function WorkspaceSidebar(props) {
 	const remoteSession = hubData.remoteSession ?? null;
 	const activeRemoteHostId = remotePanelActive && remoteSession !== null ? remoteSession.hostId : null;
 	const activeRemoteSessionId = remotePanelActive && remoteSession !== null ? remoteSession.sessionId : null;
-	const isActiveRemote = (session) => activeRemoteHostId !== null && activeRemoteSessionId !== null && session.hostId === activeRemoteHostId && session.sessionId === activeRemoteSessionId;
 	const canAddWorkspace = useDirectoryFlowAvailable((value) => value) !== false && typeof renderFactorySlot === "function";
+	const refreshSessionsRef = useRef(typeof props.refreshSessions === "function" ? props.refreshSessions : null);
+	refreshSessionsRef.current = typeof props.refreshSessions === "function" ? props.refreshSessions : null;
+	const aggregateFetchedAt = hubData.aggregate !== null ? hubData.aggregate.fetchedAt : null;
+	useEffect(() => {
+		if (aggregateFetchedAt === null) return;
+		const refresh = refreshSessionsRef.current;
+		if (refresh === null) return;
+		try {
+			const pending = refresh();
+			if (pending !== null && pending !== void 0 && typeof pending.catch === "function") pending.catch(() => {});
+		} catch {}
+	}, [aggregateFetchedAt]);
 	const [expandedLocal, setExpandedLocal] = useState({});
 	const [expandedRemote, setExpandedRemote] = useState({});
 	const [ungroupedExpanded, setUngroupedExpanded] = useState(true);
@@ -3141,6 +3191,59 @@ function WorkspaceSidebar(props) {
 		}
 	}
 	const currentRowId = currentSession !== void 0 && typeof currentSession.id === "string" ? currentSession.id : void 0;
+	let currentRemoteSession = void 0;
+	if (currentRowId !== void 0 && hubData.aggregate !== null && Array.isArray(hubData.aggregate.sessions)) for (const session of hubData.aggregate.sessions) {
+		if (!isObject(session) || typeof session.hostId !== "string" || typeof session.sessionId !== "string") continue;
+		const virtual = virtualSessionId(session.hostId, session.sessionId);
+		if (virtual !== "" && virtual === currentRowId) {
+			currentRemoteSession = session;
+			break;
+		}
+	}
+	const currentRemoteUnread = currentRemoteSession !== void 0 && (currentRemoteSession.unread === true || currentRemoteSession.failed === true);
+	const currentRemoteHostId = currentRemoteSession !== void 0 ? currentRemoteSession.hostId : "";
+	const currentRemoteSessionId = currentRemoteSession !== void 0 ? currentRemoteSession.sessionId : "";
+	const markRemoteReadRef = useRef(markRemoteRead);
+	markRemoteReadRef.current = markRemoteRead;
+	useEffect(() => {
+		if (panelActive) return void 0;
+		if (!currentRemoteUnread || currentRemoteHostId === "" || currentRemoteSessionId === "") return void 0;
+		if (currentRowId === void 0 || parseVirtualSessionId(currentRowId) === null) return void 0;
+		const attemptKey = markReadAttemptKey(currentRemoteHostId, currentRemoteSessionId, aggregateFetchedAt);
+		const attempt = () => {
+			if (!documentIsVisible()) return;
+			const fn = markRemoteReadRef.current;
+			if (typeof fn === "function") fn(currentRemoteHostId, currentRemoteSessionId, false, attemptKey);
+		};
+		attempt();
+		const onVisibility = () => {
+			attempt();
+		};
+		const onFocus = () => {
+			attempt();
+		};
+		const hasDocumentListeners = typeof document !== "undefined" && typeof document.addEventListener === "function";
+		const hasWindowListeners = typeof window !== "undefined" && typeof window.addEventListener === "function";
+		if (hasDocumentListeners) document.addEventListener("visibilitychange", onVisibility);
+		if (hasWindowListeners) window.addEventListener("focus", onFocus);
+		return () => {
+			if (hasDocumentListeners) document.removeEventListener("visibilitychange", onVisibility);
+			if (hasWindowListeners) window.removeEventListener("focus", onFocus);
+		};
+	}, [
+		panelActive,
+		currentRemoteUnread,
+		currentRemoteHostId,
+		currentRemoteSessionId,
+		currentRowId,
+		aggregateFetchedAt
+	]);
+	const isActiveRemote = (session) => {
+		if (activeRemoteHostId !== null && activeRemoteSessionId !== null && session.hostId === activeRemoteHostId && session.sessionId === activeRemoteSessionId) return true;
+		if (currentRowId === void 0) return false;
+		const virtual = virtualSessionId(session.hostId, session.sessionId);
+		return virtual !== "" && currentRowId === virtual;
+	};
 	const selectedId = panelActive ? void 0 : currentRowId;
 	const archived = new Set(isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.archivedSessionIds) ? workspacesSnapshot.archivedSessionIds.filter((id) => typeof id === "string") : []);
 	const workspaceItems = isObject(workspacesSnapshot) && Array.isArray(workspacesSnapshot.items) ? workspacesSnapshot.items.filter((item) => isObject(item) && typeof item.workspaceId === "string") : [];
@@ -3512,7 +3615,8 @@ const inject = [
 	"uiWorkspace",
 	"workspaces",
 	"uiSession",
-	"uiSession:sessionStatus"
+	"uiSession:sessionStatus",
+	"sessions"
 ];
 function apply(ctx) {
 	ctx.effect(() => ctx.locale.register(NS, {
@@ -3524,6 +3628,51 @@ function apply(ctx) {
 	const hubStore = createHubStore();
 	const uiWorkspace = readService(ctx, "uiWorkspace");
 	const workspaces = readService(ctx, "workspaces");
+	const sessions = readService(ctx, "sessions");
+	const refreshSessions = () => {
+		if (sessions === void 0 || sessions === null || typeof sessions.refresh !== "function") return void 0;
+		try {
+			return sessions.refresh();
+		} catch {
+			return;
+		}
+	};
+	const markReadAttempts = /* @__PURE__ */ new Map();
+	const markReadInFlight = /* @__PURE__ */ new Map();
+	const refreshHubQuietly = () => {
+		if (!hubStore || typeof hubStore.refresh !== "function") return;
+		try {
+			const pending = hubStore.refresh(true);
+			if (pending !== null && pending !== void 0 && typeof pending.catch === "function") pending.catch(() => {});
+		} catch {}
+	};
+	const markRemoteRead = (hostId, sessionId, refresh = false, attemptKey) => {
+		if (typeof hostId !== "string" || hostId === "" || typeof sessionId !== "string" || sessionId === "") return;
+		const sessionKey = `${hostId}:${sessionId}`;
+		const existing = markReadInFlight.get(sessionKey);
+		if (attemptKey !== void 0 && markReadAttempts.get(sessionKey) === attemptKey) {
+			if (refresh === true) {
+				if (existing !== void 0) existing.then(refreshHubQuietly);
+				else refreshHubQuietly();
+			}
+			return;
+		}
+		if (existing !== void 0) {
+			if (refresh === true) existing.then(refreshHubQuietly);
+			return;
+		}
+		if (attemptKey !== void 0) markReadAttempts.set(sessionKey, attemptKey);
+		let task = null;
+		task = (async () => {
+			try {
+				const result = await postSessionAction(hostId, sessionId, "markRead");
+				if (result.ok && isObject(result.data) && result.data.ok === true && refresh === true) refreshHubQuietly();
+			} catch {} finally {
+				if (task !== null && markReadInFlight.get(sessionKey) === task) markReadInFlight.delete(sessionKey);
+			}
+		})();
+		markReadInFlight.set(sessionKey, task);
+	};
 	const directoryFlowAvailable = {
 		getSnapshot: () => ctx.slots.entries("sidebar.workspaces.directoryFlow").length > 0,
 		subscribe: (listener) => ctx.slots.subscribe("sidebar.workspaces.directoryFlow", listener)
@@ -3565,12 +3714,30 @@ function apply(ctx) {
 			hubStore,
 			uiWorkspace,
 			workspaces,
+			refreshSessions,
+			markRemoteRead,
 			openHosts: () => {
 				try {
 					ctx.layout.selectPanel(PANEL_ID);
 				} catch {}
 			},
-			openRemoteSession: (hostId, sessionId) => {
+			openRemoteSession: async (hostId, sessionId) => {
+				const virtualId = virtualSessionId(hostId, sessionId);
+				const transportInstalled = typeof globalThis !== "undefined" && globalThis.__DSH_MULTI_HOST_TRANSPORT__ === true;
+				if (virtualId !== "" && transportInstalled && uiWorkspace && typeof uiWorkspace.openSession === "function") try {
+					const list = sessions !== void 0 && sessions !== null && sessions.list !== void 0 && sessions.list !== null && typeof sessions.list.getSnapshot === "function" ? sessions.list.getSnapshot() : null;
+					if (!(list !== null && (Array.isArray(list.ids) && list.ids.includes(virtualId) || isObject(list.byId) && Object.prototype.hasOwnProperty.call(list.byId, virtualId)))) {
+						const pending = refreshSessions();
+						if (pending !== null && pending !== void 0 && typeof pending.then === "function") try {
+							await pending;
+						} catch {}
+					}
+					uiWorkspace.openSession(virtualId);
+					const snapshot = typeof hubStore.getSnapshot === "function" ? hubStore.getSnapshot() : null;
+					const fetchedAt = snapshot !== null && snapshot !== void 0 && snapshot.aggregate !== null ? snapshot.aggregate.fetchedAt : null;
+					markRemoteRead(hostId, sessionId, true, markReadAttemptKey(hostId, sessionId, fetchedAt));
+					return;
+				} catch {}
 				hubStore.openRemoteSession(hostId, sessionId);
 				try {
 					ctx.layout.selectPanel(REMOTE_PANEL_ID);

@@ -5,18 +5,18 @@
  * unread read-state notifications for the browse page.
  */
 import { randomUUID } from 'node:crypto'
-import type { ApiCookie, StatusStream } from './remote.js'
+import type { ApiCookie, RemoteRpcResult, StatusStream } from './remote.js'
 import {
   HostError,
-  apiCall,
   connectApi,
-  followSession,
+  followStream,
   followSessionStatus,
   listSessions,
   normalizeBaseUrl,
   normalizeDshToken,
   parseAuthToken,
   parseDshAuthInput,
+  rpcCall,
   toHostError,
 } from './remote.js'
 import {
@@ -99,6 +99,13 @@ interface Monitor {
   stop: () => void
 }
 
+interface EventConnection {
+  hostId: string
+  connectionId: string
+  cookie: string
+  stream: StatusStream
+}
+
 interface StoredPayload {
   name: unknown
   url: unknown
@@ -154,6 +161,17 @@ interface AggregateBody {
   notifications: NotificationItem[]
 }
 
+interface TransportSessionsHost {
+  id: string
+  name: string
+  items: unknown[]
+  error: { code: string; detail: string } | null
+}
+
+interface TransportSessionsBody {
+  hosts: TransportSessionsHost[]
+}
+
 interface CallbackText {
   okTitle: string
   okBody: string
@@ -183,6 +201,7 @@ interface CreateHubDeps {
   logger?: Logger
   fetchImpl?: typeof fetch
   now?: () => number
+  transportSessionsTimeoutMs?: number
 }
 
 export interface HubRuntime {
@@ -195,6 +214,9 @@ export interface HubRuntime {
   handleOAuthCallback(request: Request): Promise<Response>
   handleSession(request: Request): Promise<Response>
   handleSessionFollow(request: Request): Promise<Response>
+  handleTransportSessions(request?: Request): Promise<Response>
+  handleTransportRpc(request: Request): Promise<Response>
+  handleTransportStream(request: Request): Promise<Response>
 }
 
 const MAX_OUTPUT_SESSIONS = 500
@@ -202,13 +224,40 @@ const MAX_READ_RECORDS = 2000
 const AGGREGATE_CACHE_MS = 1500
 const MAX_REQUEST_BYTES = 16384
 const MAX_SESSION_REQUEST_BYTES = 256 * 1024
+const MAX_TRANSPORT_RPC_BYTES = 1024 * 1024
+const MAX_TRANSPORT_STREAM_BYTES = 256 * 1024
 const MAX_PROMPT_LENGTH = 100000
 const MAX_FOLLOW_PENDING_FRAMES = 1000
+const MAX_TRANSPORT_PENDING_FRAMES = 1000
 const READ_THROUGH_TURN = 2147483647
 const OAUTH_FLOW_TTL_MS = 10 * 60 * 1000
 const OAUTH_REFRESH_MARGIN_MS = 60 * 1000
 const MAX_PENDING_FLOWS = 50
 const OAUTH_CALLBACK_PATH = '/api/multi-host-hub/oauth/callback'
+const TRANSPORT_RPC_PREFIXES = [
+  'session/',
+  'sessionStatus/',
+  'commands/',
+  'userQuestions/',
+  'skills/',
+  'fileReferences/',
+  'workspaceFiles/',
+  'officePreview/',
+  'agentPresets/',
+  'goals/',
+  'actionCards/',
+  'worktreeUi/',
+  'sessionReferenceResolver/',
+  'fileUploads/',
+]
+const TRANSPORT_STREAM_PREFIXES = [
+  'session/',
+  'sessionStatus/',
+  'userQuestions/',
+  'workspaceFiles/',
+  'officePreview/',
+  'worktreeUi/',
+]
 
 /** Localized failure carrying a stable code for host mutations and requests. */
 export class HubError extends Error {
@@ -268,6 +317,31 @@ function normalizeSessionId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   if (raw === '' || raw.length > 256 || /[\u0000-\u001f\u007f]/.test(raw)) return null
   return raw
+}
+
+function normalizeConnectionId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  if (raw === '' || raw.length > 200 || /[\u0000-\u001f\u007f]/.test(raw)) return null
+  return raw
+}
+
+function validTransportEndpoint(endpoint: string): boolean {
+  if (endpoint === '' || endpoint.length > 200) return false
+  if (/[\s\u0000-\u001f\u007f?#\\]/.test(endpoint)) return false
+  const segments = endpoint.split('/')
+  return segments.every(segment => segment !== '' && segment !== '.' && segment !== '..' && /^[A-Za-z0-9_$.-]+$/.test(segment))
+}
+
+function isAllowedRpcEndpoint(endpoint: unknown): endpoint is string {
+  if (typeof endpoint !== 'string') return false
+  if (endpoint === '$events/result') return true
+  return TRANSPORT_RPC_PREFIXES.some(prefix => endpoint.startsWith(prefix)) && validTransportEndpoint(endpoint)
+}
+
+function isAllowedStreamEndpoint(endpoint: unknown): endpoint is string {
+  if (typeof endpoint !== 'string') return false
+  if (endpoint === '$events') return true
+  return TRANSPORT_STREAM_PREFIXES.some(prefix => endpoint.startsWith(prefix)) && validTransportEndpoint(endpoint)
 }
 
 function sessionFailureStatus(failure: HubError | HostError): number {
@@ -477,6 +551,22 @@ function errorResponse(code: string, status = 400, detail = ''): Response {
   return jsonResponse({ ok: false, error: { code, detail } }, status)
 }
 
+function filterTransportSessionItems(items: unknown[]): unknown[] {
+  const rows: Record<string, unknown>[] = []
+  for (const raw of items) {
+    if (!isRecord(raw) || typeof raw.sessionId !== 'string' || raw.sessionId === '') continue
+    if (raw.blank === true) continue
+    if (raw.origin === 'subagent' || raw.origin === 'side') continue
+    rows.push(raw)
+  }
+  rows.sort((left, right) => {
+    const l = typeof left.updatedAt === 'number' && Number.isFinite(left.updatedAt) ? left.updatedAt : 0
+    const r = typeof right.updatedAt === 'number' && Number.isFinite(right.updatedAt) ? right.updatedAt : 0
+    return r - l
+  })
+  return rows.slice(0, MAX_OUTPUT_SESSIONS)
+}
+
 function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(/[&<>"']/g, (character) => {
     switch (character) {
@@ -596,10 +686,13 @@ function localeFromRequest(request: Request): Locale {
   return normalizeLocale(request.headers.get('accept-language') ?? '')
 }
 
-export function createHub({ credentials, logger = console, fetchImpl = fetch, now = () => Date.now() }: CreateHubDeps): HubRuntime {
+export function createHub({ credentials, logger = console, fetchImpl = fetch, now = () => Date.now(), transportSessionsTimeoutMs }: CreateHubDeps): HubRuntime {
   if (credentials === undefined || credentials === null) {
     throw new Error('multi-host-hub: credentials service is required')
   }
+  const hostSessionsTimeoutMs = typeof transportSessionsTimeoutMs === 'number' && Number.isFinite(transportSessionsTimeoutMs)
+    ? Math.max(1, transportSessionsTimeoutMs)
+    : 2500
   const warn = (message: string): void => {
     try {
       logger.warn(`multi-host-hub: ${message}`)
@@ -617,7 +710,11 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
   let reconcileChain: Promise<void> = Promise.resolve()
   let aggregateCache: { at: number; body: AggregateBody } | null = null
   let aggregateInFlight: Promise<AggregateBody> | null = null
+  let transportSessionsCache: { at: number; body: TransportSessionsBody } | null = null
+  let transportSessionsInFlight: Promise<TransportSessionsBody> | null = null
   const followStreams = new Set<{ stop: () => void }>()
+  const eventConnections = new Map<string, EventConnection>()
+  const eventOpenGenerations = new Map<string, number>()
 
   function syncOAuthState(id: string, rawOAuth: unknown, hostUrl: string): void {
     const existing = oauthStates.get(id)
@@ -1017,7 +1114,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     throw new HostError('auth-failed', '')
   }
 
-  async function callRemote(hostId: string, endpoint: string, args: object, signal: AbortSignal | undefined): Promise<unknown> {
+  async function callRemoteRaw(hostId: string, endpoint: string, args: object, signal: AbortSignal | undefined): Promise<RemoteRpcResult> {
     await refreshHosts()
     const host = hosts.find(entry => entry.id === hostId)
     if (host === undefined) throw new HubError('not-found')
@@ -1031,7 +1128,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
           ? await cookieFor(monitor, auth, signal)
           : (await connectApi(host.url, auth, signal, fetchImpl)).cookie
         try {
-          return await apiCall(host.url, auth, cookie, endpoint, args, signal, fetchImpl)
+          return await rpcCall(host.url, auth, cookie, endpoint, args, signal, fetchImpl)
         } catch (error) {
           const failure = toHostError(error)
           if (failure.accessRefresh && attempt < 2) {
@@ -1056,7 +1153,22 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     throw new HostError('auth-failed', '')
   }
 
-  async function openRemoteFollow(hostId: string, sessionId: string, signal: AbortSignal | undefined): Promise<StatusStream> {
+  async function callRemote(hostId: string, endpoint: string, args: object, signal: AbortSignal | undefined): Promise<unknown> {
+    const result = await callRemoteRaw(hostId, endpoint, args, signal)
+    if (!result.ok) {
+      const detail = [result.error.code, result.error.message].filter(value => value !== '').join(': ') || 'remote call failed'
+      throw new HostError('remote-error', detail)
+    }
+    return result.value
+  }
+
+  async function openRemoteStreamRaw(
+    hostId: string,
+    endpoint: string,
+    args: object,
+    signal: AbortSignal | undefined,
+    interactions: 'none' | 'answer' = 'none',
+  ): Promise<StatusStream> {
     await refreshHosts()
     const host = hosts.find(entry => entry.id === hostId)
     if (host === undefined) throw new HubError('not-found')
@@ -1065,12 +1177,117 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
       try {
         const auth = await authFor(host, signal, forceAccess)
         forceAccess = false
-        const connection = await connectApi(host.url, auth, signal, fetchImpl)
-        return await followSession(host.url, auth, connection.cookie, sessionId, signal)
+        const connection = await connectApi(host.url, auth, signal, fetchImpl, interactions)
+        return await followStream(host.url, auth, connection.cookie, endpoint, args, signal)
       } catch (error) {
         const failure = toHostError(error)
         if ((failure.accessRefresh || failure.refresh) && attempt < 2) {
           if (failure.accessRefresh) forceAccess = true
+          continue
+        }
+        throw failure
+      }
+    }
+    throw new HostError('auth-failed', '')
+  }
+
+  async function openRemoteFollow(hostId: string, sessionId: string, signal: AbortSignal | undefined): Promise<StatusStream> {
+    return openRemoteStreamRaw(hostId, 'session/follow', {
+      request: {
+        address: { kind: 'session', sessionId },
+        activate: true,
+        assistantStream: true,
+      },
+    }, signal)
+  }
+
+  async function openRemoteEvents(hostId: string, connectionId: string, signal: AbortSignal | undefined): Promise<StatusStream> {
+    const key = `${hostId}:${connectionId}`
+    const generation = (eventOpenGenerations.get(key) ?? 0) + 1
+    eventOpenGenerations.set(key, generation)
+    const existing = eventConnections.get(key)
+    if (existing !== undefined) {
+      eventConnections.delete(key)
+      try { existing.stream.cancel() } catch { /* already closed */ }
+    }
+    await refreshHosts()
+    const host = hosts.find(entry => entry.id === hostId)
+    if (host === undefined) throw new HubError('not-found')
+    let forceAccess = false
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const auth = await authFor(host, signal, forceAccess)
+        forceAccess = false
+        const connection = await connectApi(host.url, auth, signal, fetchImpl, 'answer')
+        const stream = await followStream(host.url, auth, connection.cookie, '$events', {}, signal)
+        if (eventOpenGenerations.get(key) !== generation) {
+          try { stream.cancel() } catch { /* already closed */ }
+          throw new HubError('events-unavailable', 'events connection was superseded')
+        }
+        const previous = eventConnections.get(key)
+        if (previous !== undefined) {
+          eventConnections.delete(key)
+          try { previous.stream.cancel() } catch { /* already closed */ }
+        }
+        const entry: EventConnection = { hostId, connectionId, cookie: connection.cookie, stream }
+        eventConnections.set(key, entry)
+        let cleaned = false
+        const cleanup = (): void => {
+          if (cleaned) return
+          cleaned = true
+          if (eventConnections.get(key) === entry) eventConnections.delete(key)
+          // Defer cancellation so the transport stream handler can still read this frame.
+          queueMicrotask(() => {
+            try { stream.cancel() } catch { /* already closed */ }
+          })
+        }
+        stream.on('end', cleanup)
+        stream.on('close', cleanup)
+        stream.on('error', cleanup)
+        return stream
+      } catch (error) {
+        if (error instanceof HubError) throw error
+        const failure = toHostError(error)
+        if ((failure.accessRefresh || failure.refresh) && attempt < 2) {
+          if (failure.accessRefresh) forceAccess = true
+          continue
+        }
+        throw failure
+      }
+    }
+    throw new HostError('auth-failed', '')
+  }
+
+  async function callRemoteEventsResult(
+    hostId: string,
+    connectionId: string,
+    args: object,
+    signal: AbortSignal | undefined,
+  ): Promise<RemoteRpcResult> {
+    const connection = eventConnections.get(`${hostId}:${connectionId}`)
+    if (connection === undefined) throw new HubError('events-unavailable', 'events connection is not open')
+    await refreshHosts()
+    const host = hosts.find(entry => entry.id === hostId)
+    if (host === undefined) throw new HubError('not-found')
+    let forceAccess = false
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const auth = await authFor(host, signal, forceAccess)
+        forceAccess = false
+        try {
+          return await rpcCall(host.url, auth, connection.cookie, '$events/result', args, signal, fetchImpl)
+        } catch (error) {
+          const failure = toHostError(error)
+          if (failure.accessRefresh && attempt < 2) {
+            forceAccess = true
+            continue
+          }
+          throw failure
+        }
+      } catch (error) {
+        const failure = toHostError(error)
+        if (failure.accessRefresh && attempt < 2) {
+          forceAccess = true
           continue
         }
         throw failure
@@ -1120,6 +1337,7 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
 
   function invalidateAggregate(): void {
     aggregateCache = null
+    transportSessionsCache = null
   }
 
   async function computeAggregate(): Promise<AggregateBody> {
@@ -1650,6 +1868,266 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     }
   }
 
+  async function computeTransportSessions(): Promise<TransportSessionsBody> {
+    const currentHosts = [...hosts]
+    const entries = await Promise.all(currentHosts.map(async (host): Promise<TransportSessionsHost> => {
+      const monitor = monitors.get(host.id)
+      if (monitor === undefined) {
+        return { id: host.id, name: host.name, items: [], error: { code: 'unreachable', detail: 'monitor unavailable' } }
+      }
+      const signal = AbortSignal.any([monitor.abort, AbortSignal.timeout(hostSessionsTimeoutMs)])
+      try {
+        const rows = await sessionsFor(monitor, signal)
+        return { id: host.id, name: host.name, items: filterTransportSessionItems(rows), error: null }
+      } catch (error) {
+        const failure = toHostError(error)
+        return { id: host.id, name: host.name, items: [], error: { code: failure.code, detail: failure.detail } }
+      }
+    }))
+    return { hosts: entries }
+  }
+
+  async function transportSessions(): Promise<TransportSessionsBody> {
+    const cached = transportSessionsCache
+    if (cached !== null && now() - cached.at < AGGREGATE_CACHE_MS) return cached.body
+    if (transportSessionsInFlight !== null) return transportSessionsInFlight
+    let pending: Promise<TransportSessionsBody>
+    pending = computeTransportSessions()
+      .then((body) => {
+        transportSessionsCache = { at: now(), body }
+        return body
+      })
+      .finally(() => {
+        if (transportSessionsInFlight === pending) transportSessionsInFlight = null
+      })
+    transportSessionsInFlight = pending
+    return pending
+  }
+
+  async function handleTransportSessions(request?: Request): Promise<Response> {
+    if (request !== undefined && request.method !== 'GET') return errorResponse('bad-request', 405)
+    try {
+      await refreshHosts()
+      return jsonResponse(await transportSessions())
+    } catch (error) {
+      return errorResponse('storage', 500, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  async function handleTransportRpc(request: Request): Promise<Response> {
+    if (request.method !== 'POST') return errorResponse('bad-request', 405)
+    let text: string
+    try {
+      text = await request.text()
+    } catch {
+      return errorResponse('bad-request', 400)
+    }
+    if (text.length > MAX_TRANSPORT_RPC_BYTES) return errorResponse('too-large', 413)
+    let input: unknown
+    try {
+      input = JSON.parse(text)
+    } catch {
+      return errorResponse('bad-request', 400)
+    }
+    if (!isRecord(input)) return errorResponse('bad-request', 400)
+    const hostId = normalizeHostId(input.hostId)
+    if (hostId === null) return errorResponse('bad-request', 400)
+    if (!isAllowedRpcEndpoint(input.endpoint)) return errorResponse('bad-request', 400)
+    if (!isRecord(input.args)) return errorResponse('bad-request', 400)
+    let connectionId: string | null = null
+    if (input.connectionId !== undefined) {
+      connectionId = normalizeConnectionId(input.connectionId)
+      if (connectionId === null) return errorResponse('bad-request', 400)
+    }
+    const endpoint = input.endpoint
+    if (endpoint === '$events/result' && connectionId === null) return errorResponse('bad-request', 400)
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30000)])
+    try {
+      let result: RemoteRpcResult
+      if (endpoint === '$events/result') {
+        if (!eventConnections.has(`${hostId}:${connectionId}`)) {
+          return jsonResponse({
+            ok: false,
+            error: { code: 'events/unavailable', message: 'events connection is not open', details: {} },
+          })
+        }
+        result = await callRemoteEventsResult(hostId, connectionId as string, input.args, signal)
+      } else {
+        result = await callRemoteRaw(hostId, endpoint, input.args, signal)
+      }
+      if (result.ok) {
+        if (endpoint === 'session/prompt' || endpoint === 'session/cancel' || endpoint === 'sessionStatus/mark') {
+          invalidateAggregate()
+        }
+        return jsonResponse({ ok: true, value: result.value })
+      }
+      return jsonResponse({
+        ok: false,
+        error: {
+          code: result.error.code === '' ? 'remote-error' : result.error.code,
+          message: result.error.message,
+          details: isRecord(result.error.details) ? result.error.details : {},
+        },
+      })
+    } catch (error) {
+      if (endpoint === '$events/result' && error instanceof HubError && error.code === 'events-unavailable') {
+        return jsonResponse({
+          ok: false,
+          error: { code: 'events/unavailable', message: 'events connection is not open', details: {} },
+        })
+      }
+      const failure = error instanceof HubError ? error : toHostError(error)
+      return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail)
+    }
+  }
+
+  async function handleTransportStream(request: Request): Promise<Response> {
+    if (request.method !== 'POST') return errorResponse('bad-request', 405)
+    let text: string
+    try {
+      text = await request.text()
+    } catch {
+      return errorResponse('bad-request', 400)
+    }
+    if (text.length > MAX_TRANSPORT_STREAM_BYTES) return errorResponse('too-large', 413)
+    let input: unknown
+    try {
+      input = JSON.parse(text)
+    } catch {
+      return errorResponse('bad-request', 400)
+    }
+    if (!isRecord(input)) return errorResponse('bad-request', 400)
+    const hostId = normalizeHostId(input.hostId)
+    if (hostId === null) return errorResponse('bad-request', 400)
+    if (!isAllowedStreamEndpoint(input.endpoint)) return errorResponse('bad-request', 400)
+    if (!isRecord(input.args)) return errorResponse('bad-request', 400)
+    let connectionId: string | null = null
+    if (input.connectionId !== undefined) {
+      connectionId = normalizeConnectionId(input.connectionId)
+      if (connectionId === null) return errorResponse('bad-request', 400)
+    }
+    if (input.endpoint === '$events' && connectionId === null) return errorResponse('bad-request', 400)
+    let stream: StatusStream
+    try {
+      stream = input.endpoint === '$events'
+        ? await openRemoteEvents(hostId, connectionId as string, request.signal)
+        : await openRemoteStreamRaw(hostId, input.endpoint, input.args, request.signal)
+    } catch (error) {
+      const failure = error instanceof HubError ? error : toHostError(error)
+      return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail)
+    }
+    const encoder = new TextEncoder()
+    const encode = (value: unknown): Uint8Array => encoder.encode(`${JSON.stringify(value)}\n`)
+    let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null
+    let pending: Uint8Array[] = []
+    let finished = false
+    let terminal = false
+    let followHandle: { stop: () => void } | null = null
+    const flush = (): void => {
+      const controller = controllerRef
+      if (controller === null) return
+      while (pending.length > 0) {
+        const desired = controller.desiredSize
+        if (desired === null || desired <= 0) return
+        const chunk = pending.shift()
+        if (chunk === undefined) return
+        try {
+          controller.enqueue(chunk)
+        } catch {
+          finish(true)
+          return
+        }
+      }
+    }
+    function onAbort(): void { finish(true) }
+    function finish(close: boolean): void {
+      if (finished) return
+      finished = true
+      request.signal.removeEventListener('abort', onAbort)
+      if (followHandle !== null) followStreams.delete(followHandle)
+      try { stream.cancel() } catch { /* already closed */ }
+      if (close) {
+        const controller = controllerRef
+        if (controller !== null) {
+          try {
+            while (pending.length > 0) {
+              const chunk = pending.shift()
+              if (chunk !== undefined) controller.enqueue(chunk)
+            }
+            controller.close()
+          } catch { /* stream already closed */ }
+        }
+      }
+      pending = []
+    }
+    const queue = (value: unknown): void => {
+      if (finished) return
+      pending.push(encode(value))
+      if (pending.length > MAX_TRANSPORT_PENDING_FRAMES) {
+        pending = [encode({ type: 'error', error: { code: 'too-large', message: 'stream backlog', details: {} } })]
+        terminal = true
+        finish(true)
+        return
+      }
+      flush()
+    }
+    followHandle = { stop: () => finish(true) }
+    followStreams.add(followHandle)
+    if (request.signal.aborted) finish(true)
+    else request.signal.addEventListener('abort', onAbort, { once: true })
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controllerRef = controller
+        if (finished) {
+          try { controller.close() } catch { /* already closed */ }
+          return
+        }
+        stream.on('item', (value) => {
+          if (value === undefined) return
+          queue({ type: 'item', value })
+        })
+        stream.on('error', (error) => {
+          const failure = toHostError(error)
+          const remote = failure.remote
+          const errorFrame = remote !== undefined
+            ? { code: remote.code, message: remote.message, details: isRecord(remote.details) ? remote.details : {} }
+            : { code: failure.code, message: failure.detail, details: {} }
+          terminal = true
+          queue({ type: 'error', error: errorFrame })
+          finish(true)
+        })
+        stream.on('end', () => {
+          if (!terminal) {
+            terminal = true
+            queue({ type: 'end' })
+          }
+          finish(true)
+        })
+        stream.on('close', () => {
+          if (!terminal) {
+            terminal = true
+            queue({ type: 'end' })
+          }
+          finish(true)
+        })
+      },
+      pull() {
+        flush()
+      },
+      cancel() {
+        finish(false)
+      },
+    })
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    })
+  }
+
   async function handleOAuthCallback(request: Request): Promise<Response> {
     let url: URL
     try {
@@ -1690,6 +2168,11 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
   function dispose(): void {
     if (disposed) return
     disposed = true
+    for (const connection of [...eventConnections.values()]) {
+      try { connection.stream.cancel() } catch { /* already closed */ }
+    }
+    eventConnections.clear()
+    eventOpenGenerations.clear()
     for (const handle of [...followStreams]) handle.stop()
     followStreams.clear()
     for (const monitor of monitors.values()) monitor.stop()
@@ -1700,6 +2183,8 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     stalePendingAttempts.clear()
     aggregateCache = null
     aggregateInFlight = null
+    transportSessionsCache = null
+    transportSessionsInFlight = null
   }
 
   return {
@@ -1712,5 +2197,8 @@ export function createHub({ credentials, logger = console, fetchImpl = fetch, no
     handleOAuthCallback,
     handleSession,
     handleSessionFollow,
+    handleTransportSessions,
+    handleTransportRpc,
+    handleTransportStream,
   }
 }

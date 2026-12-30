@@ -13,6 +13,7 @@ var HostError = class extends Error {
 	detail;
 	refresh;
 	accessRefresh;
+	remote;
 	constructor(code, detail = "", flags = {}) {
 		super(detail === "" ? code : `${code}: ${detail}`);
 		this.name = "HostError";
@@ -20,6 +21,7 @@ var HostError = class extends Error {
 		this.detail = detail;
 		this.refresh = flags.refresh === true;
 		this.accessRefresh = flags.accessRefresh === true;
+		if (flags.remote !== void 0) this.remote = flags.remote;
 	}
 };
 function toHostError(error) {
@@ -126,6 +128,9 @@ function muxUrl(base) {
 function sessionDeepLink(base, sessionId) {
 	return `${base}/#session=${encodeURIComponent(sessionId)}`;
 }
+function isRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 function deadline(parent, ms) {
 	const timeout = AbortSignal.timeout(ms);
 	return parent === void 0 ? timeout : AbortSignal.any([parent, timeout]);
@@ -176,10 +181,10 @@ function readCookies(headers) {
 		expiresAt
 	};
 }
-async function connectApi(base, auth, signal, fetchImpl = fetch) {
+async function connectApi(base, auth, signal, fetchImpl = fetch, interactions = "none") {
 	const url = new URL(joinUrl(base, "connect"));
 	url.searchParams.set("token", auth.dshToken);
-	url.searchParams.set("interactions", "none");
+	url.searchParams.set("interactions", interactions);
 	let response;
 	try {
 		response = await fetchImpl(url, {
@@ -218,7 +223,7 @@ async function connectApi(base, auth, signal, fetchImpl = fetch) {
 	}
 	throw new HostError(response.status === 403 ? "forbidden" : "http", `HTTP ${response.status}${body === "" ? "" : `: ${body.slice(0, 160).trim()}`}`);
 }
-async function apiCall(base, auth, cookie, endpoint, args, signal, fetchImpl = fetch) {
+async function rpcCall(base, auth, cookie, endpoint, args, signal, fetchImpl = fetch) {
 	const rpcId = randomUUID();
 	const body = JSON.stringify({
 		type: "client-request",
@@ -272,10 +277,25 @@ async function apiCall(base, auth, cookie, endpoint, args, signal, fetchImpl = f
 	const result = "result" in envelope ? envelope.result : void 0;
 	if (result === null || typeof result !== "object" || !("ok" in result) || typeof result.ok !== "boolean") throw new HostError("protocol", "missing result");
 	if (!result.ok) {
-		const error = "error" in result && result.error != null ? result.error : {};
-		throw new HostError("remote-error", [error.code, error.message].filter((value) => typeof value === "string" && value !== "").join(": ") || "remote call failed");
+		const error = "error" in result && isRecord(result.error) ? result.error : {};
+		return {
+			ok: false,
+			error: {
+				code: typeof error.code === "string" ? error.code : "",
+				message: typeof error.message === "string" ? error.message : "",
+				details: "details" in error ? error.details : {}
+			}
+		};
 	}
-	return "value" in result ? result.value : void 0;
+	return {
+		ok: true,
+		value: "value" in result ? result.value : void 0
+	};
+}
+async function apiCall(base, auth, cookie, endpoint, args, signal, fetchImpl = fetch) {
+	const result = await rpcCall(base, auth, cookie, endpoint, args, signal, fetchImpl);
+	if (!result.ok) throw new HostError("remote-error", [result.error.code, result.error.message].filter((value) => value !== "").join(": ") || "remote call failed");
+	return result.value;
 }
 async function listSessions(base, auth, cookie, signal, fetchImpl = fetch) {
 	const value = await apiCall(base, auth, cookie, "session/list", { _request: {} }, signal, fetchImpl);
@@ -348,10 +368,15 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 		if (frame === null || typeof frame !== "object" || frame.streamId !== streamId) return;
 		if (frame.type === "item") emit("item", frame.value);
 		else if (frame.type === "error") {
-			const error = frame.error ?? {};
+			const error = isRecord(frame.error) ? frame.error : {};
 			const code = typeof error.code === "string" ? error.code : "remote-error";
 			const message = typeof error.message === "string" ? error.message : "";
-			emit("error", new HostError("remote-error", message === "" ? code : `${code}: ${message}`));
+			const details = "details" in error ? error.details : {};
+			emit("error", new HostError("remote-error", message === "" ? code : `${code}: ${message}`, { remote: {
+				code,
+				message,
+				details
+			} }));
 		} else if (frame.type === "end") emit("end");
 	});
 	if (signal !== void 0) {
@@ -405,4 +430,4 @@ async function followSession(base, auth, cookie, sessionId, signal) {
 	} }, signal);
 }
 
-export { HostError, apiCall, authorizationHeaders, connectApi, followSession, followSessionStatus, followStream, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, sessionDeepLink, toHostError };
+export { HostError, apiCall, authorizationHeaders, connectApi, followSession, followSessionStatus, followStream, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, rpcCall, sessionDeepLink, toHostError };

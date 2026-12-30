@@ -42,15 +42,25 @@ export async function startFakeDsh(options = {}) {
     statusError: options.statusError === true,
     changedState: options.changedState ?? null,
     unaryErrors: options.unaryErrors ?? {},
+    unaryValues: options.unaryValues ?? {},
     sessionFollow: options.sessionFollow ?? null,
+    eventsFrames: options.eventsFrames ?? [],
+    eventsEnd: options.eventsEnd === true,
+    eventsError: options.eventsError ?? null,
+    sessionListDelayMs: options.sessionListDelayMs ?? 0,
+    connectDelayMs: options.connectDelayMs ?? 0,
     peers: new Map(),
     connects: 0,
+    connectInteractions: [],
     listCalls: 0,
     streamOpens: 0,
     followClosed: 0,
     sessionActions: [],
     followOpens: [],
+    eventOpens: [],
+    eventResults: [],
     openSockets: new Set(),
+    eventSockets: new Set(),
     requests: [],
   }
   const accessChallengeHeaders = () => ({
@@ -103,14 +113,26 @@ export async function startFakeDsh(options = {}) {
         return
       }
       const id = randomUUID()
-      state.peers.set(id, { revoked: false, ws: false })
-      state.connects += 1
-      response.writeHead(302, {
-        'cache-control': 'no-store',
-        location: './api/remote.mux',
-        'set-cookie': `dsh-fake=${id}; Path=/; HttpOnly; Max-Age=3600`,
+      state.peers.set(id, {
+        revoked: false,
+        ws: false,
+        interactions: url.searchParams.get('interactions'),
+        eventClientId: undefined,
+        eventIds: new Set(),
       })
-      response.end()
+      state.connects += 1
+      state.connectInteractions.push(url.searchParams.get('interactions'))
+      const respond = () => {
+        if (response.destroyed || response.writableEnded) return
+        response.writeHead(302, {
+          'cache-control': 'no-store',
+          location: './api/remote.mux',
+          'set-cookie': `dsh-fake=${id}; Path=/; HttpOnly; Max-Age=3600`,
+        })
+        response.end()
+      }
+      if (state.connectDelayMs > 0) setTimeout(respond, state.connectDelayMs).unref?.()
+      else respond()
       return
     }
     if (request.method === 'POST' && url.pathname.startsWith('/api/')) {
@@ -143,9 +165,68 @@ export async function startFakeDsh(options = {}) {
         rpcId: message.rpcId,
         cookie: id,
       })
-      if (!['session/list', 'session/prompt', 'session/cancel', 'sessionStatus/mark'].includes(endpoint)) {
+      if (![
+        'session/list',
+        'session/prompt',
+        'session/cancel',
+        'sessionStatus/mark',
+        'session/events',
+        'session/fork',
+        'session/rename',
+        'session/updateQueue',
+        'session/resumeQueue',
+        'session/selectModel',
+        'session/projections',
+        'session/attachment',
+        'commands/list',
+        'commands/execute',
+        'userQuestions/answer',
+        'userQuestions/holdTimeout',
+        'skills/list',
+        'fileReferences/search',
+        'workspaceFiles/read',
+        'officePreview/open',
+        'agentPresets/list',
+        'goals/list',
+        'actionCards/list',
+        'worktreeUi/list',
+        'sessionReferenceResolver/resolve',
+        'fileUploads/upload',
+        '$events/result',
+      ].includes(endpoint)) {
         response.writeHead(404, { 'content-type': 'text/plain' })
         response.end('not found')
+        return
+      }
+      if (endpoint === '$events/result') {
+        const args = message.payload?.args ?? null
+        const argsRecord = typeof args === 'object' && args !== null && !Array.isArray(args)
+        let failure = null
+        if (!argsRecord || typeof args.clientId !== 'string' || typeof args.eventId !== 'string') {
+          failure = { code: 'gateway/arguments-invalid', message: 'invalid Remote event result', details: {} }
+        } else if (peer.eventClientId === undefined || peer.eventClientId !== args.clientId) {
+          failure = { code: 'gateway/interactions-forbidden', message: 'Remote event result belongs to another Peer', details: {} }
+        } else if (!peer.eventIds.has(args.eventId)) {
+          failure = { code: 'gateway/internal', message: 'Remote event result identifies no pending event', details: {} }
+        }
+        if (failure !== null) {
+          const body = {
+            type: 'server-response',
+            rpcId: message.rpcId,
+            result: { ok: false, error: failure },
+          }
+          response.writeHead(200, { 'content-type': 'application/json' })
+          response.end(JSON.stringify(body))
+          return
+        }
+        state.eventResults.push({ peerId: id, args })
+        const body = {
+          type: 'server-response',
+          rpcId: message.rpcId,
+          result: { ok: true, value: undefined },
+        }
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(body))
         return
       }
       const injectedError = state.unaryErrors[endpoint]
@@ -165,14 +246,32 @@ export async function startFakeDsh(options = {}) {
         return
       }
       if (endpoint === 'session/list') state.listCalls += 1
-      const value = endpoint === 'session/list' ? { items: state.sessions } : {}
+      let value
+      if (Object.prototype.hasOwnProperty.call(state.unaryValues, endpoint)) {
+        const configured = state.unaryValues[endpoint]
+        value = typeof configured === 'function' ? configured(message.payload?.args ?? null) : configured
+      } else if (endpoint === 'session/list') {
+        value = { items: state.sessions }
+      } else if (endpoint === 'session/events') {
+        value = { records: [], hasMore: false }
+      } else {
+        value = {}
+      }
       const body = {
         type: 'server-response',
         rpcId: message.rpcId,
         result: { ok: true, value },
       }
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify(body))
+      const respond = () => {
+        if (response.destroyed || response.writableEnded) return
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(body))
+      }
+      if (endpoint === 'session/list' && state.sessionListDelayMs > 0) {
+        setTimeout(respond, state.sessionListDelayMs).unref?.()
+      } else {
+        respond()
+      }
       return
     }
     response.writeHead(404, { 'content-type': 'text/plain' })
@@ -237,6 +336,7 @@ export async function startFakeDsh(options = {}) {
       if (closed) return
       closed = true
       state.openSockets.delete(socket)
+      state.eventSockets.delete(socket)
       if (followOpened) state.followClosed += 1
       if (peer.ws) {
         peer.ws = false
@@ -372,6 +472,48 @@ export async function startFakeDsh(options = {}) {
             }
           }
           runStep()
+          continue
+        }
+        if (message.endpoint === '$events') {
+          state.eventSockets.add(socket)
+          state.streamOpens += 1
+          state.eventOpens.push({
+            endpoint: message.endpoint,
+            args: message.payload?.args ?? null,
+            streamId: message.streamId,
+            peerId: id,
+          })
+          if (peer.interactions !== 'answer') {
+            sendJson({
+              type: 'error',
+              streamId: message.streamId,
+              error: { code: 'gateway/interactions-forbidden', message: 'forwarded Remote events require interactions=answer', details: {} },
+            })
+            continue
+          }
+          const clientId = randomUUID()
+          peer.eventClientId = clientId
+          peer.eventIds = new Set()
+          state.eventOpens[state.eventOpens.length - 1].clientId = clientId
+          sendJson({
+            type: 'item',
+            streamId: message.streamId,
+            value: { type: 'ready', clientId, host: { home: '/home/fake' } },
+          })
+          for (const frame of state.eventsFrames) {
+            if (closed) break
+            if (frame !== null && typeof frame === 'object' && frame.type === 'waterfall' && typeof frame.eventId === 'string') {
+              peer.eventIds.add(frame.eventId)
+            } else if (frame !== null && typeof frame === 'object' && frame.type === 'cancel' && typeof frame.eventId === 'string') {
+              peer.eventIds.delete(frame.eventId)
+            }
+            sendJson({ type: 'item', streamId: message.streamId, value: frame })
+          }
+          if (state.eventsError !== null && state.eventsError !== undefined) {
+            sendJson({ type: 'error', streamId: message.streamId, error: state.eventsError })
+          } else if (state.eventsEnd) {
+            sendJson({ type: 'end', streamId: message.streamId })
+          }
           continue
         }
       }
