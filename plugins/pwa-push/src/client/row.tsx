@@ -115,7 +115,7 @@ export function PushRow({ t, getSnapshot, subscribe, setEnabled, testNow }: Push
   const disabled = !snapshot.supported || snapshot.requesting || snapshot.permission === 'denied'
   const hints: Array<{ text: string; error: boolean }> = []
   if (!snapshot.supported) {
-    hints.push({ text: t('settings.unsupported'), error: true })
+    if (!snapshot.installHint) hints.push({ text: t('settings.unsupported'), error: true })
   } else if (snapshot.permission === 'denied') {
     hints.push({ text: t('settings.blocked'), error: true })
   } else if (snapshot.state === 'active') {

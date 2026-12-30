@@ -352,11 +352,12 @@ function PushRow({ t, getSnapshot, subscribe, setEnabled, testNow }) {
 	const checked = snapshot.preference && snapshot.permission === "granted";
 	const disabled = !snapshot.supported || snapshot.requesting || snapshot.permission === "denied";
 	const hints = [];
-	if (!snapshot.supported) hints.push({
-		text: t("settings.unsupported"),
-		error: true
-	});
-	else if (snapshot.permission === "denied") hints.push({
+	if (!snapshot.supported) {
+		if (!snapshot.installHint) hints.push({
+			text: t("settings.unsupported"),
+			error: true
+		});
+	} else if (snapshot.permission === "denied") hints.push({
 		text: t("settings.blocked"),
 		error: true
 	});
