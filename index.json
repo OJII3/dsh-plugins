@@ -38,11 +38,11 @@
       "versions": [
         {
           "version": "0.8.0",
-          "publishTimestamp": 1798637571,
+          "publishTimestamp": 1798639896,
           "source": {
             "type": "git",
             "url": "https://github.com/OJII3/dsh-plugins",
-            "commit": "c8c0e60ceb4d9f308f1af737214bbd0d9f8a15ad",
+            "commit": "7f9a318099bd04709478e1bf14b14b01f14ec1fa",
             "path": "plugins/multi-host-hub"
           },
           "engines": {
@@ -130,6 +130,52 @@
           },
           "engines": {
             "dsh": "^0.4.0-alpha.1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@ojii3/dsh-plugin-pwa-push",
+      "title": {
+        "en": "Multi-host push notifications",
+        "ja": "マルチホスト PWA 通知",
+        "zh": "多主机 PWA 推送通知"
+      },
+      "description": {
+        "en": "Syncs this browser's Session notifications Web Push subscription to remote hosts managed by Multi-host hub, so their notifications reach the mobile PWA while the app is closed, and opens remote Sessions from notifications. Uses DSH's built-in Session notifications and Service Worker.",
+        "ja": "マルチホストハブのリモートホストへ、このブラウザのセッション通知 Web Push 購読を同期します。アプリを閉じていてもモバイル PWA に通知が届き、通知からリモートのセッションを開けます。DSH 標準のセッション通知と Service Worker を利用します。",
+        "zh": "将此浏览器的会话通知 Web Push 订阅同步到多主机中心管理的远程主机，使移动 PWA 在应用关闭时也能收到通知，并可从通知打开远程会话。使用 DSH 内置的会话通知和 Service Worker。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cmVjdCB4PSI5LjUiIHk9IjUiIHdpZHRoPSIxNyIgaGVpZ2h0PSIyNiIgcng9IjMuMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIvPgogIDxwYXRoIGQ9Ik0xNCAxMi41aDhNMTQgMTYuNWg4IiBzdHJva2U9IiM3Rjk1RkYiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI0LjUiIHI9IjEuNyIgZmlsbD0iIzRENkJGRSIvPgogIDxwYXRoIGQ9Ik0yNS41IDguMmE3LjIgNy4yIDAgMCAxIDMuNyAzLjkiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0yNS4yIDQuOGExMC43IDEwLjcgMCAwIDEgNi4yIDYiIHN0cm9rZT0iIzdGOTVGRiIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K",
+      "author": "OJII3",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/pwa-push#readme",
+      "repository": {
+        "url": "https://github.com/OJII3/dsh-plugins",
+        "directory": "plugins/pwa-push"
+      },
+      "metadata": {
+        "keywords": [
+          "pwa",
+          "push",
+          "notifications",
+          "mobile",
+          "multi-host",
+          "hub",
+          "web-push"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798639940,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "2c6ffcd37fbade02e1eedce9e9fb01e05d880f91",
+            "path": "plugins/pwa-push"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
           }
         }
       ]
