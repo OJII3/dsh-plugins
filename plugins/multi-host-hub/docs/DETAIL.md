@@ -1,1 +1,1 @@
-![Three DSH hosts connected to one hub that lists sessions and notifications](preview.svg)
+![Three DSH hosts managed in a hub and their remote workspaces integrated into the left sidebar](preview.svg)
