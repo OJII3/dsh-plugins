@@ -1,5 +1,6 @@
 import { MAX_REQUEST_BYTES } from './constants.js'
 import type { AggregateBody } from '../protocol/contracts.js'
+import { HostError } from '../protocol/errors.js'
 import {
   HubError,
   callbackPage,
@@ -8,6 +9,8 @@ import {
   isRecord,
   jsonResponse,
   localeFromRequest,
+  normalizeHostId,
+  sessionFailureStatus,
 } from './util.js'
 import type {
   HostEntry,
@@ -25,12 +28,14 @@ export interface RoutesDeps {
   getOAuthFlow: (state: string) => OAuthFlow | undefined
   oauthView: (id: string) => { connected: boolean; expiresAt: number | null }
   aggregate: () => Promise<AggregateBody>
+  initializeWorkspace: (hostId: string) => Promise<unknown>
 }
 
 export interface RoutesModule {
   handleHosts(request: Request): Promise<Response>
   handleAggregate(): Promise<Response>
   handleOAuthCallback(request: Request): Promise<Response>
+  handleWorkspace(request: Request): Promise<Response>
 }
 
 export function createRoutes(deps: RoutesDeps): RoutesModule {
@@ -126,9 +131,39 @@ export function createRoutes(deps: RoutesDeps): RoutesModule {
     }
   }
 
+  async function handleWorkspace(request: Request): Promise<Response> {
+    if (request.method !== 'POST') return errorResponse('bad-request', 405)
+    let text: string
+    try {
+      text = await request.text()
+    } catch {
+      return errorResponse('bad-request', 400)
+    }
+    if (text.length > MAX_REQUEST_BYTES) return errorResponse('too-large', 413)
+    let input: unknown
+    try {
+      input = JSON.parse(text)
+    } catch {
+      return errorResponse('bad-request', 400)
+    }
+    if (!isRecord(input)) return errorResponse('bad-request', 400)
+    const hostId = normalizeHostId(input.hostId)
+    if (hostId === null) return errorResponse('bad-request', 400)
+    try {
+      const workspace = await deps.initializeWorkspace(hostId)
+      return jsonResponse({ ok: true, workspace: workspace ?? null })
+    } catch (error) {
+      const failure = error instanceof HubError || error instanceof HostError
+        ? error
+        : new HubError('storage', error instanceof Error ? error.message : String(error))
+      return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail)
+    }
+  }
+
   return {
     handleHosts,
     handleAggregate,
     handleOAuthCallback,
+    handleWorkspace,
   }
 }

@@ -45,6 +45,7 @@ const ROUTE_PATHS = {
 	oauthCallback: "/oauth/callback",
 	session: "/session",
 	sessionFollow: "/session/follow",
+	workspace: "/workspace",
 	transportSessions: "/transport/sessions",
 	transportRpc: "/transport/rpc",
 	transportStream: "/transport/stream",
@@ -57,6 +58,7 @@ const AGGREGATE_PATH = `${API_ROOT}${ROUTE_PATHS.aggregate}`;
 const OAUTH_CALLBACK_PATH = `${API_ROOT}${ROUTE_PATHS.oauthCallback}`;
 const SESSION_PATH = `${API_ROOT}${ROUTE_PATHS.session}`;
 const SESSION_FOLLOW_PATH = `${API_ROOT}${ROUTE_PATHS.sessionFollow}`;
+const WORKSPACE_PATH = `${API_ROOT}${ROUTE_PATHS.workspace}`;
 const TRANSPORT_SESSIONS_PATH = `${API_ROOT}${ROUTE_PATHS.transportSessions}`;
 const TRANSPORT_RPC_PATH = `${API_ROOT}${ROUTE_PATHS.transportRpc}`;
 const TRANSPORT_STREAM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStream}`;

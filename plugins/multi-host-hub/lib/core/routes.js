@@ -1,6 +1,6 @@
-import { HubError } from "../protocol/errors.js";
 import { MAX_REQUEST_BYTES } from "./constants.js";
-import { errorResponse, isRecord, jsonResponse } from "../protocol/http.js";
+import { HostError, HubError, sessionFailureStatus } from "../protocol/errors.js";
+import { errorResponse, isRecord, jsonResponse, normalizeHostId } from "../protocol/http.js";
 import { callbackPage, htmlResponse, localeFromRequest } from "./util.js";
 
 // src/core/routes.ts
@@ -114,10 +114,40 @@ function createRoutes(deps) {
 			}), 400);
 		}
 	}
+	async function handleWorkspace(request) {
+		if (request.method !== "POST") return errorResponse("bad-request", 405);
+		let text;
+		try {
+			text = await request.text();
+		} catch {
+			return errorResponse("bad-request", 400);
+		}
+		if (text.length > 16384) return errorResponse("too-large", 413);
+		let input;
+		try {
+			input = JSON.parse(text);
+		} catch {
+			return errorResponse("bad-request", 400);
+		}
+		if (!isRecord(input)) return errorResponse("bad-request", 400);
+		const hostId = normalizeHostId(input.hostId);
+		if (hostId === null) return errorResponse("bad-request", 400);
+		try {
+			const workspace = await deps.initializeWorkspace(hostId);
+			return jsonResponse({
+				ok: true,
+				workspace: workspace ?? null
+			});
+		} catch (error) {
+			const failure = error instanceof HubError || error instanceof HostError ? error : new HubError("storage", error instanceof Error ? error.message : String(error));
+			return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail);
+		}
+	}
 	return {
 		handleHosts,
 		handleAggregate,
-		handleOAuthCallback
+		handleOAuthCallback,
+		handleWorkspace
 	};
 }
 

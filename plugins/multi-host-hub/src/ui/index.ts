@@ -3,8 +3,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import { ROUTE_PATHS } from '../protocol/routes.js'
 import { virtualSessionId } from '../virtual-session.js'
-import { postSessionAction } from './api.js'
+import { postSessionAction, requestJson } from './api.js'
+import { HostPicker } from './host-picker.js'
 import { HubIcon } from './icons.js'
 import { PANEL_ID, NS, REMOTE_PANEL_ID, en, ja, zh } from './locale.js'
 import { HubPage } from './management.js'
@@ -43,6 +45,181 @@ export function apply(ctx: Context): void {
     } catch {
       // Aggregate refresh is best effort.
     }
+  }
+  const waitForWorkspace = (workspaceId: string, timeoutMs = 5000): Promise<boolean> => {
+    const list = workspaces !== undefined && workspaces !== null ? workspaces.list : undefined
+    const has = (): boolean => {
+      try {
+        const snapshot = list !== undefined && list !== null && typeof list.getSnapshot === 'function'
+          ? list.getSnapshot()
+          : null
+        return snapshot !== null
+          && snapshot !== undefined
+          && Array.isArray(snapshot.items)
+          && snapshot.items.some((item: any) => item !== null && item !== undefined && item.workspaceId === workspaceId)
+      } catch {
+        return false
+      }
+    }
+    if (has()) return Promise.resolve(true)
+    if (list === undefined || list === null || typeof list.subscribe !== 'function') return Promise.resolve(false)
+    return new Promise((resolve) => {
+      let settled = false
+      let timer: any = null
+      let unsubscribe: any = null
+      const finish = (value: boolean) => {
+        if (settled) return
+        settled = true
+        if (timer !== null) clearTimeout(timer)
+        if (typeof unsubscribe === 'function') {
+          try {
+            unsubscribe()
+          } catch {
+            // The workspace stream may already be disposed.
+          }
+        }
+        resolve(value)
+      }
+      try {
+        unsubscribe = list.subscribe(() => { if (has()) finish(true) })
+      } catch {
+        finish(false)
+        return
+      }
+      if (has()) {
+        finish(true)
+        return
+      }
+      timer = setTimeout(() => { finish(has()) }, timeoutMs)
+    })
+  }
+  const initializeHostWorkspace = async (hostId: string | null): Promise<string | null> => {
+    if (hostId === null) {
+      if (workspaces === undefined || workspaces === null || typeof workspaces.initializeDefault !== 'function') return null
+      const workspace = await workspaces.initializeDefault()
+      return workspace !== undefined && workspace !== null && typeof workspace.workspaceId === 'string'
+        ? workspace.workspaceId
+        : null
+    }
+    const result = await requestJson(ROUTE_PATHS.workspace, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hostId }),
+    })
+    if (!result.ok || !isObject(result.data) || result.data.ok !== true) return null
+    const workspace = isObject(result.data.workspace) ? result.data.workspace : null
+    const rawId = workspace !== null && typeof workspace.workspaceId === 'string' ? workspace.workspaceId : ''
+    if (rawId === '') return null
+    const virtualId = virtualSessionId(hostId, rawId)
+    if (virtualId === '') return null
+    return (await waitForWorkspace(virtualId)) ? virtualId : null
+  }
+  const moveDraft = (fromSessionId: string | undefined, toSessionId: string): void => {
+    if (fromSessionId === undefined || fromSessionId === toSessionId) return
+    if (sessions === undefined || sessions === null || typeof sessions.scope !== 'function') return
+    const conversation = readService(ctx, 'conversation')
+    if (conversation === undefined || conversation === null) return
+    const input = conversation.input
+    if (input === undefined || input === null || typeof input.for !== 'function') return
+    let fromScope: any
+    let toScope: any
+    try {
+      fromScope = sessions.scope(fromSessionId)
+      toScope = sessions.scope(toSessionId)
+    } catch {
+      return
+    }
+    if (fromScope === undefined || fromScope === null || toScope === undefined || toScope === null) return
+    let from: any
+    let to: any
+    try {
+      from = input.for(fromScope)
+      to = input.for(toScope)
+    } catch {
+      return
+    }
+    if (from === undefined || from === null || to === undefined || to === null) return
+    let state: any
+    try {
+      state = from.state !== undefined && from.state !== null && typeof from.state.getSnapshot === 'function'
+        ? from.state.getSnapshot()
+        : null
+    } catch {
+      state = null
+    }
+    if (state === null || state === undefined) return
+    if (state.phase !== 'plain' && state.phase !== 'claimed') return
+    const attachmentIds = Array.isArray(state.attachmentIds) ? state.attachmentIds : []
+    if (attachmentIds.length > 0) {
+      let accepted = false
+      try {
+        accepted = typeof to.addAttachments === 'function' && to.addAttachments(attachmentIds) === true
+      } catch {
+        accepted = false
+      }
+      if (!accepted) return
+    }
+    if (attachmentIds.length > 0) {
+      try {
+        const binding = typeof sessions.binding === 'function' ? sessions.binding(toSessionId) : undefined
+        let ordinary = true
+        if (binding !== undefined && binding !== null
+          && binding.session !== undefined && binding.session !== null
+          && typeof binding.session.getSnapshot === 'function') {
+          try {
+            ordinary = binding.session.getSnapshot().subagent === null
+          } catch {
+            ordinary = true
+          }
+        }
+        if (typeof conversation.rebindDraftFiles === 'function') {
+          conversation.rebindDraftFiles(toSessionId, attachmentIds, ordinary)
+        }
+      } catch {
+        // Draft attachment rebinding is best effort.
+      }
+    }
+    let draftInput: any = null
+    try {
+      const snapshot = from.draftSnapshot
+      if (snapshot !== null && snapshot !== undefined && typeof snapshot === 'object' && typeof snapshot.text === 'string') {
+        draftInput = snapshot
+      }
+    } catch {
+      draftInput = null
+    }
+    if (draftInput === null) {
+      draftInput = typeof state.draft === 'string' ? state.draft : ''
+    }
+    const draftText = typeof draftInput === 'string' ? draftInput : draftInput.text
+    if (draftText !== '') {
+      try {
+        to.setDraft(draftInput)
+        from.setDraft('')
+      } catch {
+        if (typeof draftInput !== 'string') {
+          try {
+            to.setDraft(draftText)
+            from.setDraft('')
+          } catch {
+            // Draft text transfer is best effort.
+          }
+        }
+      }
+    }
+    if (attachmentIds.length > 0 && typeof from.removeAttachment === 'function') {
+      try {
+        for (const id of attachmentIds) from.removeAttachment(id)
+      } catch {
+        // Draft attachment cleanup is best effort.
+      }
+    }
+  }
+  const openWorkspaceOnHost = async (workspaceId: string, fromSessionId?: string): Promise<void> => {
+    if (uiWorkspace === undefined || uiWorkspace === null || typeof uiWorkspace.openWorkspace !== 'function') {
+      throw new Error('uiWorkspace is unavailable')
+    }
+    await uiWorkspace.openWorkspace(workspaceId, (toSessionId: string) => { moveDraft(fromSessionId, toSessionId) })
   }
   const markRemoteRead = (hostId: string, sessionId: string, refresh = false, attemptKey?: string): void => {
     if (typeof hostId !== 'string' || hostId === '' || typeof sessionId !== 'string' || sessionId === '') return
@@ -163,6 +340,14 @@ export function apply(ctx: Context): void {
     }, WorkspaceSidebar))
   } else {
     void probeTransport(hubStore)
+    const slots = ctx.slots as any
+    slots.inject('conversation.hero.options', () => slots.register({
+      name: 'conversation.hero.options',
+      id: 'multi-host-hub.host',
+      order: 100,
+      locale: NS,
+      inject: () => ({ hubStore, openWorkspaceOnHost, initializeHostWorkspace }),
+    }, HostPicker))
   }
   ctx.effect(() => () => {
     try {

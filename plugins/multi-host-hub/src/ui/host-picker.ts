@@ -1,0 +1,231 @@
+import { parseVirtualSessionId } from '../virtual-session.js'
+import { Fragment, h, useEffect, useRef, useState } from './react.js'
+import { ChevronIcon, HostIcon } from './icons.js'
+import type { Translate } from './locale.js'
+import { useHubData } from './store.js'
+import type { HostListEntry, HubStore } from './store.js'
+import { HOST_PICKER_CSS } from './style.js'
+import { workspaceLabel } from './util.js'
+
+const EMPTY_WORKSPACES: any[] = []
+
+export interface HostWorkspaceGroup {
+  key: string
+  hostId: string | null
+  name: string
+  workspaces: any[]
+}
+
+export function buildHostGroups(hosts: HostListEntry[], workspaces: any[], t: Translate): HostWorkspaceGroup[] {
+  const local: HostWorkspaceGroup = { key: 'local', hostId: null, name: t('hostPicker.local'), workspaces: [] }
+  const groups: HostWorkspaceGroup[] = [local]
+  const byHost = new Map<string, HostWorkspaceGroup>()
+  for (const host of hosts) {
+    if (host === null || host === undefined || typeof host.id !== 'string' || host.id === '') continue
+    if (byHost.has(host.id)) continue
+    const group: HostWorkspaceGroup = {
+      key: host.id,
+      hostId: host.id,
+      name: typeof host.name === 'string' && host.name !== '' ? host.name : host.id,
+      workspaces: [],
+    }
+    groups.push(group)
+    byHost.set(host.id, group)
+  }
+  for (const workspace of workspaces) {
+    if (workspace === null || workspace === undefined || typeof workspace.workspaceId !== 'string') continue
+    const parsed = parseVirtualSessionId(workspace.workspaceId)
+    const group = parsed === null ? local : byHost.get(parsed.hostId)
+    if (group !== undefined) group.workspaces.push(workspace)
+  }
+  return groups
+}
+
+export interface HostPickerProps {
+  t: Translate
+  sessionId?: string
+  useSessionRetainInfo?: (selector: (info: any) => any) => any
+  useWorkspaces?: (selector: (state: any) => any) => any
+  hubStore?: HubStore
+  openWorkspaceOnHost?: (workspaceId: string, fromSessionId?: string) => Promise<void>
+  initializeHostWorkspace?: (hostId: string | null) => Promise<string | null>
+}
+
+export function HostPicker(props: HostPickerProps) {
+  const { t, sessionId, hubStore, openWorkspaceOnHost, initializeHostWorkspace } = props
+  const useSessionRetainInfo = props.useSessionRetainInfo
+  const useWorkspaces = props.useWorkspaces
+  const main = typeof useSessionRetainInfo === 'function'
+    ? useSessionRetainInfo(info => sessionId === undefined || ((info?.retainedBy?.mainView ?? 0) > 0))
+    : true
+  const workspaceItems = typeof useWorkspaces === 'function'
+    ? useWorkspaces(state => (state !== null && state !== undefined && Array.isArray(state.items) ? state.items : EMPTY_WORKSPACES))
+    : EMPTY_WORKSPACES
+  const workspacePhase = typeof useWorkspaces === 'function'
+    ? useWorkspaces(state => (state !== null && state !== undefined && state.phase === 'pending' ? 'pending' : 'ready'))
+    : 'ready'
+  const hub = useHubData(hubStore)
+  const hosts = Array.isArray(hub.hosts) ? hub.hosts : []
+  const [open, setOpen] = useState(false)
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const rootRef = useRef<any>(null)
+
+  useEffect(() => {
+    if (!open) return undefined
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+    const onPointerDown = (event: any) => {
+      const root = rootRef.current
+      if (root !== null && root !== undefined && typeof root.contains === 'function' && root.contains(event.target)) return
+      setOpen(false)
+      setExpanded(null)
+    }
+    const onKeyDown = (event: any) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        setExpanded(null)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  if (!main) return null
+  if (hosts.length === 0) return null
+  if (hub.transportStale === true) return null
+
+  const groups = buildHostGroups(hosts, workspaceItems, t)
+  const currentWorkspace = workspaceItems.find((workspace: any) => workspace !== null
+    && workspace !== undefined
+    && typeof workspace.workspaceId === 'string'
+    && Array.isArray(workspace.sessionIds)
+    && sessionId !== undefined
+    && workspace.sessionIds.includes(sessionId))
+  const parsedCurrent = currentWorkspace === undefined ? null : parseVirtualSessionId(currentWorkspace.workspaceId)
+  const currentHostId = parsedCurrent === null ? null : parsedCurrent.hostId
+  const currentGroup = groups.find(group => group.hostId === currentHostId)
+  const currentName = currentGroup !== undefined
+    ? currentGroup.name
+    : currentHostId !== null ? currentHostId : t('hostPicker.local')
+
+  const close = () => {
+    setOpen(false)
+    setExpanded(null)
+    setError(null)
+  }
+
+  const openTarget = async (workspaceId: string) => {
+    if (busy || typeof openWorkspaceOnHost !== 'function') return
+    setBusy(true)
+    setError(null)
+    try {
+      await openWorkspaceOnHost(workspaceId, sessionId)
+      close()
+    } catch (error) {
+      try { console.warn('multi-host-hub: could not open host workspace:', error) } catch { /* logging is best effort */ }
+      setError(t('hostPicker.error'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const selectHost = (group: HostWorkspaceGroup) => {
+    if (busy) return
+    setError(null)
+    if (group.workspaces.length === 1) {
+      const only = group.workspaces[0]
+      if (only !== undefined && typeof only.workspaceId === 'string') void openTarget(only.workspaceId)
+      return
+    }
+    setExpanded(previous => (previous === group.key ? null : group.key))
+  }
+
+  const createDefault = async (group: HostWorkspaceGroup) => {
+    if (busy || typeof initializeHostWorkspace !== 'function') return
+    setBusy(true)
+    setError(null)
+    try {
+      const workspaceId = await initializeHostWorkspace(group.hostId)
+      if (typeof workspaceId !== 'string' || workspaceId === '') {
+        setError(t('hostPicker.defaultFailed'))
+        return
+      }
+      if (typeof openWorkspaceOnHost === 'function') {
+        await openWorkspaceOnHost(workspaceId, sessionId)
+      }
+      close()
+    } catch (error) {
+      try { console.warn('multi-host-hub: could not create host default workspace:', error) } catch { /* logging is best effort */ }
+      setError(t('hostPicker.defaultFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const errorNode = error !== null
+    ? h('p', { className: 'mhp-error', role: 'alert' }, error)
+    : null
+
+  const groupNodes = groups.map(group => h('div', { key: group.key, className: 'mhp-group' },
+    h('button', {
+      type: 'button',
+      className: `mhp-host-row${group.hostId === currentHostId ? ' mhp-current' : ''}`,
+      'aria-expanded': group.workspaces.length === 1 ? undefined : expanded === group.key,
+      disabled: busy,
+      onClick: () => { selectHost(group) },
+    },
+    h('span', { className: 'mhp-host-name' }, group.name),
+    h('span', { className: 'mhp-host-count' }, String(group.workspaces.length))),
+    h('div', { className: 'mhp-workspaces', hidden: expanded !== group.key },
+      group.workspaces.length === 0
+        ? workspacePhase !== 'ready'
+          ? h('p', { className: 'mhp-empty-text' }, t('loading'))
+          : h('div', { className: 'mhp-empty' },
+            h('p', { className: 'mhp-empty-text' }, t('hostPicker.noWorkspaces')),
+            h('button', {
+              type: 'button',
+              className: 'mhp-action',
+              disabled: busy,
+              onClick: () => { void createDefault(group) },
+            }, t('hostPicker.createDefault')))
+        : group.workspaces.map(workspace => h('button', {
+          key: workspace.workspaceId,
+          type: 'button',
+          className: `mhp-workspace-row${workspace.workspaceId === currentWorkspace?.workspaceId ? ' mhp-current' : ''}`,
+          disabled: busy,
+          title: typeof workspace.path === 'string' ? workspace.path : undefined,
+          onClick: () => { void openTarget(workspace.workspaceId) },
+        },
+        h('span', { className: 'mhp-workspace-title' }, workspaceLabel(workspace, t)),
+        typeof workspace.path === 'string' && workspace.path !== ''
+          ? h('span', { className: 'mhp-workspace-path' }, workspace.path)
+          : null)))))
+
+  return h(Fragment, null,
+    h('style', null, HOST_PICKER_CSS),
+    h('div', { className: 'mhp-root', ref: rootRef },
+      h('button', {
+        type: 'button',
+        className: 'mhp-trigger',
+        'aria-expanded': open,
+        'aria-label': `${t('hostPicker.label')}: ${currentName}`,
+        title: t('hostPicker.menu'),
+        disabled: busy,
+        onClick: () => {
+          setOpen(value => !value)
+          setExpanded(null)
+          setError(null)
+        },
+      },
+      h('span', { className: 'mhp-trigger-icon', 'aria-hidden': true }, h(HostIcon, { size: 14 })),
+      h('span', { className: 'mhp-trigger-label' }, currentName),
+      h('span', { className: 'mhp-trigger-chevron', 'aria-hidden': true }, h(ChevronIcon, { size: 12, open }))),
+      h('section', { className: 'mhp-menu', 'aria-label': t('hostPicker.menu'), hidden: !open },
+        errorNode,
+        groupNodes)))
+}

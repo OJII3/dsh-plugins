@@ -8,6 +8,7 @@ export const ROUTE_PATHS = {
   oauthCallback: '/oauth/callback',
   session: '/session',
   sessionFollow: '/session/follow',
+  workspace: '/workspace',
   transportSessions: '/transport/sessions',
   transportRpc: '/transport/rpc',
   transportStream: '/transport/stream',
@@ -21,6 +22,7 @@ export const AGGREGATE_PATH = `${API_ROOT}${ROUTE_PATHS.aggregate}`
 export const OAUTH_CALLBACK_PATH = `${API_ROOT}${ROUTE_PATHS.oauthCallback}`
 export const SESSION_PATH = `${API_ROOT}${ROUTE_PATHS.session}`
 export const SESSION_FOLLOW_PATH = `${API_ROOT}${ROUTE_PATHS.sessionFollow}`
+export const WORKSPACE_PATH = `${API_ROOT}${ROUTE_PATHS.workspace}`
 export const TRANSPORT_SESSIONS_PATH = `${API_ROOT}${ROUTE_PATHS.transportSessions}`
 export const TRANSPORT_RPC_PATH = `${API_ROOT}${ROUTE_PATHS.transportRpc}`
 export const TRANSPORT_STREAM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStream}`

@@ -132,4 +132,5 @@ export interface HubRuntime {
   handleOAuthCallback(request: Request): Promise<Response>
   handleSession(request: Request): Promise<Response>
   handleSessionFollow(request: Request): Promise<Response>
+  handleWorkspace(request: Request): Promise<Response>
 }
