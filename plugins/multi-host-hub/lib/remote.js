@@ -4,11 +4,6 @@ import { REMOTE_STREAM_MUX_PATH } from "./protocol/wire.js";
 import { HostError, toHostError } from "./protocol/errors.js";
 
 // src/remote.ts
-/**
-* Remote DSH host client used by the multi-host hub. It speaks the host's own
-* HTTP API: token exchange through `/connect`, unary `/api` calls for Session
-* lists, and the `/api/remote.mux` WebSocket stream for reading records.
-*/
 function normalizeBaseUrl(raw) {
 	if (typeof raw !== "string") return { error: "url" };
 	const text = raw.trim();
@@ -332,6 +327,10 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 	const removeAbort = () => {
 		if (signal !== void 0) signal.removeEventListener("abort", onAbort);
 	};
+	const notifyLateClose = (handler) => {
+		if (!socket.closed) return;
+		queueMicrotask(() => handler());
+	};
 	socket.on("close", () => {
 		removeAbort();
 		emit("close");
@@ -383,7 +382,7 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 				listeners.set(event, set);
 			}
 			set.add(handler);
-			if (event === "close" && socket.closed) queueMicrotask(() => handler());
+			if (event === "close") notifyLateClose(handler);
 		},
 		cancel() {
 			removeAbort();

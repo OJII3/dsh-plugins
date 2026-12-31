@@ -128,7 +128,7 @@ function createAggregate(deps) {
 		aggregateInFlight = pending;
 		return pending;
 	}
-	function hostViews() {
+	function monitorHostViews() {
 		return deps.listHosts().map((host) => {
 			const monitor = deps.getMonitor(host.id);
 			const notifications = monitor?.notifications ?? "pending";
@@ -161,7 +161,7 @@ function createAggregate(deps) {
 		invalidate,
 		onInvalidate,
 		aggregate,
-		hostViews,
+		monitorHostViews,
 		dispose
 	};
 }

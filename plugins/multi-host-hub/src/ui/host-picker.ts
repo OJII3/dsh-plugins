@@ -127,7 +127,7 @@ export function HostPicker(props: HostPickerProps) {
       await openWorkspaceOnHost(workspaceId, sessionId)
       close()
     } catch (error) {
-      try { console.warn('multi-host-hub: could not open host workspace:', error) } catch { /* logging is best effort */ }
+      try { console.warn('multi-host-hub: could not open host workspace:', error) } catch {}
       setError(t('hostPicker.error'))
     } finally {
       setBusy(false)
@@ -160,7 +160,7 @@ export function HostPicker(props: HostPickerProps) {
       }
       close()
     } catch (error) {
-      try { console.warn('multi-host-hub: could not create host default workspace:', error) } catch { /* logging is best effort */ }
+      try { console.warn('multi-host-hub: could not create host default workspace:', error) } catch {}
       setError(t('hostPicker.defaultFailed'))
     } finally {
       setBusy(false)

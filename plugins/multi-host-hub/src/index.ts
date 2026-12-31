@@ -22,10 +22,8 @@ interface HostContext {
   get?(name: string): unknown
 }
 
-/** Stable plugin name. */
 export const name = 'multi-host-hub'
 
-/** Host services required by the hub. */
 export const inject = ['connection', 'credentials']
 
 export async function apply(ctx: HostContext): Promise<void> {

@@ -100,7 +100,7 @@ function createCore(deps) {
 		}
 	});
 	const service = createMultiHostHubService({
-		hostViews: aggregate.hostViews,
+		hostViews: aggregate.monitorHostViews,
 		findHost: registry.find,
 		refreshHosts: registry.refreshHosts,
 		invalidateAggregate: aggregate.invalidate,

@@ -1,4 +1,3 @@
-/** Fake DSH host used by the multi-host hub tests: `/connect`, `/api/session/list`, and `/api/remote.mux`. */
 import http from 'node:http'
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -451,9 +450,7 @@ export async function startFakeDsh(options = {}) {
       if (closed || socket.destroyed) return
       try {
         socket.write(encodeServerFrame(0x1, Buffer.from(JSON.stringify(value), 'utf8')))
-      } catch {
-        // The test may close the peer first.
-      }
+      } catch {}
     }
     const runStreamScript = (streamId, endpoint, entries) => {
       let index = 0

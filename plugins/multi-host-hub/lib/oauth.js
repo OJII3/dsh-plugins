@@ -9,7 +9,6 @@ import { createHash, randomBytes } from "node:crypto";
 */
 const REQUEST_TIMEOUT_MS = 15e3;
 const PROBE_TIMEOUT_MS = 1e4;
-/** Failure carrying a stable code the hub maps to a user-facing error. */
 var OAuthError = class extends Error {
 	code;
 	detail;

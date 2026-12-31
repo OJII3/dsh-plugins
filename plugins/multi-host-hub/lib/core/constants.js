@@ -1,7 +1,6 @@
 import { AGGREGATE_CACHE_MS } from "../protocol/contracts.js";
 
 // src/core/constants.ts
-/** Credential-record scope owned by this plugin. */
 const SCOPE = "multi-host-hub";
 const MAX_OUTPUT_SESSIONS = 500;
 const MAX_READ_RECORDS = 2e3;

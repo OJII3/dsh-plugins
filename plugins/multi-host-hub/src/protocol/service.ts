@@ -1,7 +1,6 @@
 import type { HostView, UploadQuery } from './contracts.js'
 import type { RemoteRpcResult } from './errors.js'
 
-/** One remote Session completion observed by the hub monitor. */
 export interface SessionCompletion {
   hostId: string
   sessionId: string

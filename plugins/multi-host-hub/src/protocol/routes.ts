@@ -1,7 +1,5 @@
-/** Shared HTTP paths and transport marker for the multi-host hub. */
 export const API_ROOT = '/api/multi-host-hub'
 
-/** Route suffixes below `API_ROOT`. */
 export const ROUTE_PATHS = {
   hosts: '/hosts',
   aggregate: '/aggregate',
@@ -30,5 +28,4 @@ export const TRANSPORT_STREAM_ITEM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStr
 export const TRANSPORT_STREAM_END_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamEnd}`
 export const TRANSPORT_UPLOAD_PATH = `${API_ROOT}${ROUTE_PATHS.transportUpload}`
 
-/** Global marker set by the injected transport script. */
 export const TRANSPORT_MARKER = '__DSH_MULTI_HOST_TRANSPORT__'

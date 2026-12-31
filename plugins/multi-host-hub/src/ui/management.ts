@@ -240,9 +240,7 @@ function HostsTab(props: {
           setPendingFlow(null)
           void onChanged('oauth')
         }
-      } catch {
-        // Polling continues until the flow resolves or its timeout elapses.
-      }
+      } catch {}
     }, 1500)
     const timeout = setTimeout(() => {
       if (!cancelled) setPendingFlow(null)
@@ -278,20 +276,20 @@ function HostsTab(props: {
         }),
       })
     } catch {
-      try { popup.close() } catch { /* popup already closed */ }
+      try { popup.close() } catch {}
       setOauthError({ code: '', detail: '' })
       return
     }
     if (!result.ok || !isObject(result.data) || result.data.ok !== true || typeof result.data.authorizeUrl !== 'string') {
       const error = isObject(result.data) && isObject(result.data.error) ? result.data.error : {}
-      try { popup.close() } catch { /* popup already closed */ }
+      try { popup.close() } catch {}
       setOauthError({
         code: typeof error.code === 'string' ? error.code : 'oauth-unavailable',
         detail: typeof error.detail === 'string' ? error.detail : '',
       })
       return
     }
-    try { popup.location.href = result.data.authorizeUrl } catch { /* the user can close the blank window */ }
+    try { popup.location.href = result.data.authorizeUrl } catch {}
     setPendingFlow({
       hostId: host.id,
       wasConnected: hostOAuth.connected === true,

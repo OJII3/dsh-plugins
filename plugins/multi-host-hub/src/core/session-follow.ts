@@ -129,7 +129,7 @@ export function createSessionFollow(deps: SessionFollowDeps): SessionFollowModul
       finished = true
       request.signal.removeEventListener('abort', onAbort)
       if (followHandle !== null) followStreams.delete(followHandle)
-      try { stream.cancel() } catch { /* already closed */ }
+      try { stream.cancel() } catch {}
       if (close) {
         const controller = controllerRef
         if (controller !== null) {
@@ -139,7 +139,7 @@ export function createSessionFollow(deps: SessionFollowDeps): SessionFollowModul
               if (chunk !== undefined) controller.enqueue(chunk)
             }
             controller.close()
-          } catch { /* stream already closed */ }
+          } catch {}
         }
       }
       pending = []
@@ -162,7 +162,7 @@ export function createSessionFollow(deps: SessionFollowDeps): SessionFollowModul
       start(controller) {
         controllerRef = controller
         if (finished) {
-          try { controller.close() } catch { /* already closed */ }
+          try { controller.close() } catch {}
           return
         }
         stream.on('item', (value) => {

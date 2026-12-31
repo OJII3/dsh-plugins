@@ -1,4 +1,3 @@
-/** Fake Cloudflare Access Managed OAuth authorization server for the hub tests. */
 import http from 'node:http'
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -25,11 +24,6 @@ function tokenError(response, status, error, description) {
   sendJson(response, status, { error, error_description: description })
 }
 
-/**
- * Start a fake Cloudflare Access authorization server.
- * @param {{ allowedRedirectUris?: string[] | null, expiresIn?: number }} [options] - optional registration allowlist and token lifetime.
- * @returns {Promise<object>} fake OAuth server handle.
- */
 export async function startFakeOAuth(options = {}) {
   const state = {
     clients: new Map(),
@@ -143,7 +137,6 @@ export async function startFakeOAuth(options = {}) {
   return {
     url: baseUrl,
     state,
-    /** Approve one authorization URL and return the redirect callback URL. */
     approve(authorizeUrl) {
       const url = new URL(authorizeUrl)
       const params = Object.fromEntries(url.searchParams)
@@ -165,7 +158,6 @@ export async function startFakeOAuth(options = {}) {
       callback.searchParams.set('state', params.state ?? '')
       return callback.toString()
     },
-    /** Deny one authorization URL and return the redirect callback URL. */
     deny(authorizeUrl) {
       const url = new URL(authorizeUrl)
       const params = Object.fromEntries(url.searchParams)
@@ -176,20 +168,16 @@ export async function startFakeOAuth(options = {}) {
       callback.searchParams.set('state', params.state ?? '')
       return callback.toString()
     },
-    /** Whether the OAuth server currently accepts an access token. */
     isAccessTokenValid(token) {
       const record = state.accessTokens.get(token)
       return record !== undefined && record.expiresAt > Date.now()
     },
-    /** Revoke all access tokens while leaving refresh tokens valid. */
     invalidateAccessTokens() {
       state.accessTokens.clear()
     },
-    /** Revoke all refresh tokens so the next refresh requires interactive sign-in. */
     invalidateRefreshTokens() {
       state.refreshTokens.clear()
     },
-    /** Stop the fake OAuth server. */
     async close() {
       const closed = new Promise((resolve) => server.close(resolve))
       server.closeAllConnections?.()

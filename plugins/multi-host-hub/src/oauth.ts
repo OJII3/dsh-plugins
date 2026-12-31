@@ -30,7 +30,6 @@ export interface OAuthMetadata {
   registrationEndpoint: string
 }
 
-/** Failure carrying a stable code the hub maps to a user-facing error. */
 export class OAuthError extends Error {
   code: OAuthErrorCode
   detail: string
@@ -108,7 +107,7 @@ export async function discoverOAuth(
     throw new OAuthError('oauth-unavailable', networkDetail(error), '', true)
   }
   let probeBody = ''
-  try { probeBody = await probe.text() } catch { /* diagnostics only */ }
+  try { probeBody = await probe.text() } catch {}
   if (probe.status >= 300 && probe.status < 400) {
     const location = probe.headers.get('location') ?? ''
     if (/cloudflareaccess\.com/i.test(location)) {
@@ -122,7 +121,7 @@ export async function discoverOAuth(
     try {
       const parsed = JSON.parse(probeBody)
       if (typeof parsed?.resource_metadata === 'string') resourceMetadataUrl = parsed.resource_metadata
-    } catch { /* not a JSON challenge */ }
+    } catch {}
   }
   if (resourceMetadataUrl === null) {
     resourceMetadataUrl = `${origin}/.well-known/cloudflare-access-protected-resource`

@@ -17,7 +17,7 @@ export interface AggregateModule {
   invalidate(): void
   onInvalidate(listener: () => void): () => void
   aggregate(): Promise<AggregateBody>
-  hostViews(): HostView[]
+  monitorHostViews(): HostView[]
   dispose(): void
 }
 
@@ -32,9 +32,7 @@ export function createAggregate(deps: AggregateDeps): AggregateModule {
     for (const listener of [...listeners]) {
       try {
         listener()
-      } catch {
-        // A subscriber failure stays with the subscriber.
-      }
+      } catch {}
     }
   }
 
@@ -136,8 +134,7 @@ export function createAggregate(deps: AggregateDeps): AggregateModule {
     return pending
   }
 
-  function hostViews(): HostView[] {
-    // service.hosts() reports monitor/notification state; computeAggregate reports the session list fetch state.
+  function monitorHostViews(): HostView[] {
     return deps.listHosts().map((host) => {
       const monitor = deps.getMonitor(host.id)
       const notifications = monitor?.notifications ?? 'pending'
@@ -170,7 +167,7 @@ export function createAggregate(deps: AggregateDeps): AggregateModule {
     invalidate,
     onInvalidate,
     aggregate,
-    hostViews,
+    monitorHostViews,
     dispose,
   }
 }

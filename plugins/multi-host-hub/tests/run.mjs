@@ -1,4 +1,3 @@
-/** Checks for the multi-host hub plugin package: metadata, remote helpers, Host routes, and Client registration. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
@@ -597,7 +596,6 @@ await test('remote helpers validate URLs and tokens', async () => {
   ]) {
     assert.ok('error' in remote.parseDshAuthInput(bad), `rejects auth input ${JSON.stringify(bad)}`)
   }
-  // Legacy stored records still parse their combined token field; the stored Access pair is accepted and ignored.
   assert.deepEqual(remote.parseAuthToken('dsh-token'), { dshToken: 'dsh-token', accessId: '', accessSecret: '' })
   assert.deepEqual(remote.parseAuthToken('dsh-token client.access:secret'), { dshToken: 'dsh-token', accessId: 'client.access', accessSecret: 'secret' })
   assert.deepEqual(remote.parseAuthToken('client.access:secret dsh-token'), { dshToken: 'dsh-token', accessId: 'client.access', accessSecret: 'secret' })
@@ -787,7 +785,6 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.equal(empty.status, 200)
   assert.deepEqual(empty.data.hosts, [])
 
-  // Validation failures.
   const invalidName = await postHosts(routes, { action: 'save', name: ' ', url: fakeA.url, dshToken: 'tokA' })
   assert.equal(invalidName.status, 400)
   assert.equal(invalidName.data.error.code, 'invalid-name')
@@ -838,7 +835,6 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
     assert.match(key, /^multi-host-hub\/host-[a-z0-9-]+$/)
   }
 
-  // Before sign-in the Access-protected host reports access-required and contributes no sessions.
   const pending = await waitFor(async () => {
     const { data } = await getAggregate(routes)
     const a = data.hosts.find(host => host.id === hostA)
@@ -856,7 +852,6 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.ok(fakeB.state.requests.some(entry => entry.authorization === null), 'pre-auth host requests carry no bearer token')
   assert.ok(!JSON.stringify(pending).includes('oauth:access-'), 'aggregate response hides Access tokens')
 
-  // Start OAuth only for hosts that expose Managed OAuth metadata and with a valid hub origin.
   const noOAuth = await postHosts(routes, { action: 'oauth-start', id: hostA, origin: 'https://hub.example' })
   assert.equal(noOAuth.status, 400)
   assert.equal(noOAuth.data.error.code, 'oauth-unavailable')
@@ -982,7 +977,6 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   const connectsA = fakeA.state.connects
   assert.ok(connectsA >= 2, 'HTTP cookie and stream cookie are exchanged separately')
 
-  // When Access rejects the current access token, the hub refreshes it with the stored refresh token.
   fakeOAuth.invalidateAccessTokens()
   const renameA = await postHosts(routes, { action: 'save', id: hostA, name: 'Renamed desktop', url: fakeA.url })
   assert.equal(renameA.data.ok, true)
@@ -1002,7 +996,6 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.ok(refreshedStoredB.payload.oauth.accessToken.startsWith('oauth:access-'), 'refreshed access token persists')
   assert.ok(!JSON.stringify((await getHosts(routes)).data).includes('oauth:refresh-'), 'refresh tokens stay server-side')
 
-  // Re-authentication reuses the registered OAuth client, and a denied sign-in leaves the existing connection intact.
   const startedAgain = await postHosts(routes, { action: 'oauth-start', id: hostB, origin: 'https://hub.example', locale: 'en' })
   assert.equal(startedAgain.data.ok, true)
   assert.equal(fakeOAuth.state.registrations, 1, 're-authentication reuses the registered client')
@@ -1014,12 +1007,10 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   const stillConnected = await getHosts(routes)
   assert.equal(stillConnected.data.hosts.find(host => host.id === hostB).oauth.connected, true)
 
-  // An unknown or expired callback state is rejected with the localized callback page.
   const expired = await getCallback(routes, 'https://hub.example/api/multi-host-hub/oauth/callback?code=x&state=unknown')
   assert.equal(expired.status, 400)
   assert.ok(expired.body.includes('Cloudflare Access sign-in failed'))
 
-  // Removing a host deletes its record, stops its monitor, and updates the aggregate.
   const remove = await postHosts(routes, { action: 'delete', id: hostA })
   assert.equal(remove.data.ok, true)
   assert.ok(!credentials.records.has(`multi-host-hub/${hostA}`))
@@ -1031,7 +1022,6 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.deepEqual(afterDelete.sessions.map(session => session.sessionId), ['b1', 'c1', 'd1'])
   assert.ok(afterDelete.notifications.every(item => item.hostId !== hostA))
 
-  // Deleting the remaining hosts and disposing the plugin removes routes and closes sockets.
   for (const id of [hostB, hostC, hostE, hostF]) {
     const removed = await postHosts(routes, { action: 'delete', id })
     assert.equal(removed.data.ok, true)
@@ -1072,7 +1062,7 @@ await test('Host session routes proxy remote follow streams and session actions'
       body: typeof body === 'string' ? body : JSON.stringify(body),
     })
     let data = null
-    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    try { data = await response.json() } catch {}
     return { status: response.status, data }
   }
   const follow = (query, init = {}) => requestUrl(routes, `/api/multi-host-hub/session/follow${query}`, { method: 'GET', ...init })
@@ -1131,7 +1121,6 @@ await test('Host session routes proxy remote follow streams and session actions'
     const markAction = actions.find(entry => entry.endpoint === 'sessionStatus/mark')
     assert.deepEqual(markAction.args, { sessionId: 's1', action: { type: 'read', throughTurn: 2147483647 } })
 
-    // Successful session actions invalidate the aggregate cache.
     await getAggregate(routes)
     dsh.state.sessions.push({ sessionId: 's2', updatedAt: 2000, running: false, blank: false, cwd: '/work/proj', projections: { values: { title: 'Session two' } } })
     const markAgain = await postSession({ hostId, sessionId: 's1', action: 'markRead' })
@@ -1365,7 +1354,7 @@ await test('Host transport routes expose sessions, unary RPC, and structured str
       body: typeof body === 'string' ? body : JSON.stringify(body),
     })
     let data = null
-    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    try { data = await response.json() } catch {}
     return { status: response.status, data }
   }
   const postStream = async (body, init = {}) => request(routes, '/api/multi-host-hub/transport/stream', {
@@ -1757,7 +1746,7 @@ await test('Host transport routes uplink frames and streams file uploads', async
       body: typeof body === 'string' ? body : JSON.stringify(body),
     })
     let data = null
-    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    try { data = await response.json() } catch {}
     return { status: response.status, data }
   }
   const postStream = async (body) => request(routes, '/api/multi-host-hub/transport/stream', {
@@ -2030,12 +2019,12 @@ await test('Host transport keeps one $events connection for concurrent duplicate
     assert.deepEqual(statuses, [200, 400], 'the superseded concurrent open is rejected')
     for (const response of [firstResponse, secondResponse]) {
       if (response.status === 200) continue
-      try { await response.body?.cancel() } catch { /* already closed */ }
+      try { await response.body?.cancel() } catch {}
     }
     await waitFor(() => dsh.state.eventSockets.size === 1, 'only one remote events socket remains open')
     assert.equal(dsh.state.eventOpens.length, 2, 'both concurrent opens reached the remote host')
     const winner = firstResponse.status === 200 ? firstResponse : secondResponse
-    try { await winner.body?.cancel() } catch { /* already closed */ }
+    try { await winner.body?.cancel() } catch {}
   } finally {
     for (const dispose of disposers.reverse()) await dispose()
     await dsh.close()
@@ -2064,7 +2053,7 @@ await test('Host transport routes proxy remote $events streams and results', asy
       body: JSON.stringify(body),
     })
     let data = null
-    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    try { data = await response.json() } catch {}
     return { status: response.status, data }
   }
   const postStream = async (body, init = {}) => request(routes, '/api/multi-host-hub/transport/stream', {
@@ -2253,7 +2242,7 @@ await test('Transport $events/result keeps the deleted-host and unopened-connect
       body: JSON.stringify(body),
     })
     let data = null
-    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    try { data = await response.json() } catch {}
     return { status: response.status, data }
   }
   const postStream = body => request(routes, '/api/multi-host-hub/transport/stream', {
@@ -2329,7 +2318,7 @@ await test('Transport row registers relay routes, injects the owner script, and 
       body: typeof body === 'string' ? body : JSON.stringify(body),
     })
     let data = null
-    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    try { data = await response.json() } catch {}
     return { status: response.status, data }
   }
   const postStream = (body) => request(routes, '/api/multi-host-hub/transport/stream', {
@@ -2476,7 +2465,7 @@ await test('Transport row caches sessions, clears the cache, and cancels relay s
       body: JSON.stringify(body),
     })
     let data = null
-    try { data = await response.json() } catch { /* error bodies are JSON */ }
+    try { data = await response.json() } catch {}
     return { status: response.status, data }
   }
   const postStream = body => request(routes, '/api/multi-host-hub/transport/stream', {
@@ -3101,7 +3090,7 @@ await test('Transport router composes session lists, routes virtual RPCs, and wr
         if (signal !== undefined && signal !== null) {
           signal.addEventListener('abort', () => {
             aborted = true
-            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
           }, { once: true })
         }
       },
@@ -3304,7 +3293,7 @@ await test('Transport router merges remote $events frames and routes event resul
         if (signal !== undefined && signal !== null) {
           const onAbort = () => {
             aborted = true
-            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
           }
           if (signal.aborted) onAbort()
           else signal.addEventListener('abort', onAbort, { once: true })
@@ -3324,7 +3313,7 @@ await test('Transport router merges remote $events frames and routes event resul
       },
       close() {
         if (controllerRef === null) return
-        try { controllerRef.close() } catch { /* already closed */ }
+        try { controllerRef.close() } catch {}
       },
     }
   }
@@ -3607,7 +3596,7 @@ await test('Transport router follows host changes and reconnects remote $events 
         if (signal !== undefined && signal !== null) {
           const onAbort = () => {
             aborted = true
-            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
           }
           if (signal.aborted) onAbort()
           else signal.addEventListener('abort', onAbort, { once: true })
@@ -3757,7 +3746,7 @@ await test('Transport router bounds and aborts $events host refreshes', async ()
           const signal = init?.signal
           if (signal === undefined || signal === null) return
           const onAbort = () => {
-            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
           }
           if (signal.aborted) onAbort()
           else signal.addEventListener('abort', onAbort, { once: true })
@@ -3863,7 +3852,7 @@ await test('Transport router composes host-wide streams and routes workspace cal
         if (signal !== undefined && signal !== null) {
           const onAbort = () => {
             aborted = true
-            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
           }
           if (signal.aborted) onAbort()
           else signal.addEventListener('abort', onAbort, { once: true })
@@ -3883,7 +3872,7 @@ await test('Transport router composes host-wide streams and routes workspace cal
       },
       close() {
         if (controllerRef === null) return
-        try { controllerRef.close() } catch { /* already closed */ }
+        try { controllerRef.close() } catch {}
       },
     }
   }
@@ -3980,7 +3969,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
     body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
   })
 
-  // session/control baseline composition, virtualization, and late baseline conversion.
   openLocal('c1', 'session/control')
   assert.deepEqual(JSON.parse(real.sent.at(-1)), { type: 'open', streamId: 'c1', endpoint: 'session/control', payload: { args: {} } }, 'control open is forwarded to the local mux')
   await waitFor(() => latestStream('session/control', 'host-1') && latestStream('session/control', 'host-2'), 'control streams open for every host')
@@ -4026,7 +4014,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   localItem('c1', { type: 'projection', sessionId: 'local-s', seq: 6, changes: [{ key: 'title', val: 'Local2' }] })
   await waitFor(() => valuesFor('c1').some(value => value.type === 'projection' && value.sessionId === 'local-s'), 'local control projection passes through unchanged')
 
-  // A remote baseline that arrives after the timeout becomes projection frames.
   openLocal('c2', 'session/control')
   await waitFor(() => streamsForKey('session/control:host-1').length === 2 && streamsForKey('session/control:host-2').length === 2, 'second control generation opens remote streams')
   const c2Host1 = streamsForKey('session/control:host-1').at(-1).stream
@@ -4041,7 +4028,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   assert.equal(lateProjection.seq, 3)
   assert.equal(lateProjection.changes.find(change => change.key === 'subagentCatalog').val[0].id, 'mhh:host-2:child-3')
 
-  // Pending composed increments are bounded and dropped when the baseline times out.
   openLocal('c3', 'session/control')
   await waitFor(() => streamsForKey('session/control:host-1').length === 3 && streamsForKey('session/control:host-2').length === 3, 'third control generation opens remote streams')
   for (let index = 0; index < 1200; index += 1) {
@@ -4065,7 +4051,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   await waitFor(() => valuesFor('c4').some(value => value.type === 'baseline'), 'timed-out control baseline still flushes later')
   assert.equal(valuesFor('c4').filter(value => value.type === 'projection').length, 0, 'pending increments are discarded when the baseline times out')
 
-  // sessionStatus/follow baseline merge and changed virtualization.
   openLocal('st1', 'sessionStatus/follow')
   await waitFor(() => latestStream('sessionStatus/follow', 'host-1') && latestStream('sessionStatus/follow', 'host-2'), 'status streams open for every host')
   const statusItem = (sessionId, completedTurn) => ({ sessionId, completedTurn, failed: false, readTurn: completedTurn, manualUnread: false })
@@ -4082,7 +4067,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   localItem('st1', { type: 'changed', state: statusItem('local-s', 5) })
   await waitFor(() => valuesFor('st1').some(value => value.type === 'changed' && value.state.sessionId === 'local-s'), 'local status change passes through unchanged')
 
-  // Delayed status baseline becomes changed frames.
   openLocal('st2', 'sessionStatus/follow')
   await waitFor(() => streamsForKey('sessionStatus/follow:host-1').length === 2 && streamsForKey('sessionStatus/follow:host-2').length === 2, 'second status generation opens remote streams')
   const st2Host1 = streamsForKey('sessionStatus/follow:host-1').at(-1).stream
@@ -4094,7 +4078,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   await waitFor(() => valuesFor('st2').filter(value => value.type === 'changed').length === 2, 'late status baseline becomes changed frames')
   assert.deepEqual(valuesFor('st2').filter(value => value.type === 'changed').map(value => value.state.sessionId), ['mhh:host-2:s2', 'mhh:host-2:s3'])
 
-  // workspace/follow baseline merge, increment virtualization, and workspace routing.
   openLocal('w1', 'workspace/follow')
   await waitFor(() => latestStream('workspace/follow', 'host-1') && latestStream('workspace/follow', 'host-2'), 'workspace streams open for every host')
   const workspaceView = (workspaceId, environmentId, path, title, sessionIds) => ({
@@ -4176,7 +4159,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   localItem('w1', { type: 'upsert', workspace: workspaceView('lw2', 'le2', '/local/b', 'Local2', ['ls2']) })
   await waitFor(() => valuesFor('w1').some(value => value.type === 'upsert' && value.workspace.workspaceId === 'lw2'), 'local workspace increment passes through unchanged')
 
-  // workspace/checkResources routes by workspace path; ambiguous paths use the first host.
   rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: { unavailable: [] } }), {
     status: 200,
     headers: { 'content-type': 'application/json' },
@@ -4200,7 +4182,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   assert.equal(checkLocal.rpc.length, 0, 'local paths stay on the local host')
   assert.equal(checkLocal.local.length, 1)
 
-  // workspace/* unary calls with virtual ids route to the owning host and virtualize the response.
   rpcResponder = async () => new Response(JSON.stringify({
     ok: true,
     value: {
@@ -4223,7 +4204,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   assert.equal(renamedData.result.value.workspace.defaultEnvironmentId, 'mhh:host-1:e1')
   assert.deepEqual(renamedData.result.value.workspace.sessionIds, ['mhh:host-1:s1'])
 
-  // A late workspace baseline becomes one replace increment with the merged state in source order.
   openLocal('w2', 'workspace/follow')
   await waitFor(() => streamsForKey('workspace/follow:host-1').length === 2 && streamsForKey('workspace/follow:host-2').length === 2, 'second workspace generation opens remote streams')
   const w2Host1 = streamsForKey('workspace/follow:host-1').at(-1).stream
@@ -4253,7 +4233,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   assert.deepEqual(lateReplace.value.archivedSessionIds, ['mhh:host-2:ys1'])
   assert.deepEqual(lateReplace.value.pinnedSessionIds, ['mhh:host-2:ys1'])
 
-  // session/searchStream merges matches, filters seen per host, and composes one done frame.
   openLocal('q1', 'session/searchStream', {
     request: { query: 'needle', seen: ['mhh:host-1:s1', 'mhh:host-2:t1', 'local-seen'] },
   })
@@ -4284,7 +4263,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   assert.equal(messages.filter(message => message.streamId === 'q1' && message.type === 'end').length, 1, 'only one search end is sent')
   assert.equal(valuesFor('q1').filter(value => value.type === 'done').length, 1, 'only one search done is sent')
 
-  // A failed remote search stream counts as done and does not reconnect.
   const searchCallsBefore = streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length
   openLocal('q2', 'session/searchStream', { request: { query: 'other' } })
   await waitFor(() => streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length === searchCallsBefore + 2, 'second search opens remote streams')
@@ -4302,7 +4280,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   await delay(80)
   assert.equal(streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length, searchCallsBefore + 2, 'failed search streams do not reconnect')
 
-  // Local cancel aborts every remote search fetch.
   openLocal('q3', 'session/searchStream', { request: { query: 'cancel' } })
   await waitFor(() => streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length === searchCallsBefore + 4, 'third search opens remote streams')
   const q3Calls = streamCalls.filter(call => call.body.endpoint === 'session/searchStream').slice(searchCallsBefore + 2)
@@ -4310,7 +4287,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
   await waitFor(() => q3Calls.every(call => call.stream.isAborted()), 'search cancel aborts remote fetches')
   assert.deepEqual(JSON.parse(real.sent.at(-1)), { type: 'cancel', streamId: 'q3' })
 
-  // Multiple frames in one chunk are processed in order, progress is passed through, and a source stops after done.
   const q4Before = streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length
   openLocal('q4', 'session/searchStream', { request: { query: 'chunked' } })
   await waitFor(() => streamCalls.filter(call => call.body.endpoint === 'session/searchStream').length === q4Before + 2, 'fourth search opens remote streams')
@@ -4332,7 +4308,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
     'progress is passed through from an available local source',
   )
 
-  // A follow router verifies host add/remove tracking, reconnects, and path map cleanup.
   const followRouter = transport.createTransportRouter({
     fetch: fakeFetch,
     WebSocket: FakeWebSocket,
@@ -4374,7 +4349,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
     })
     await waitFor(() => followValues('f1').some(value => value.type === 'projection' && value.sessionId === 'mhh:host-2:t1'), 'added host baseline becomes projections')
 
-    // Workspace follow emits replace increments, prefers local paths, and releases paths on cancel/close.
     const checkPath = async (path) => {
       const rpcBefore = rpcCalls.length
       const localBefore = localCalls.length
@@ -4416,7 +4390,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
     const remotePath = await checkPath('/remote/follow')
     assert.equal(remotePath.hostId, 'host-1', 'remote workspace paths route to the owning host')
 
-    // A reconnect baseline that omits a workspace replaces the merged state without individual removes.
     const host1WorkspaceCalls = streamsForKey('workspace/follow:host-1').length
     fwHost1Stream.push({ type: 'end' })
     await waitFor(() => streamsForKey('workspace/follow:host-1').length === host1WorkspaceCalls + 1, 'ended workspace stream reconnects')
@@ -4436,7 +4409,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
       'reconnect baseline restores the workspace',
     )
 
-    // Removing a host emits a replace without remove/environmentRemoved so re-adding it can resurrect workspaces.
     hostsPayload = { hosts: [{ id: 'host-2' }] }
     await waitFor(() => reconnectedHost1.isAborted(), 'removed host workspace stream aborts')
     await waitFor(
@@ -4448,7 +4420,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
     assert.equal(afterRemove.rpcDelta, 0, 'removed host workspace paths leave the path map')
     assert.equal(afterRemove.localDelta, 1)
 
-    // Re-adding the host resurrects its workspace through a replace increment.
     const host1CallsBeforeReadd = streamsForKey('workspace/follow:host-1').length
     hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
     await waitFor(() => streamsForKey('workspace/follow:host-1').length === host1CallsBeforeReadd + 1, 're-added host opens a workspace stream')
@@ -4463,7 +4434,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
     const afterReadd = await checkPath('/remote/follow')
     assert.equal(afterReadd.hostId, 'host-1', 're-added host paths route again')
 
-    // Cancelling the composed workspace stream releases its paths.
     assert.equal((await checkPath('/remote/follow2')).hostId, 'host-2')
     followSocket.send(JSON.stringify({ type: 'cancel', streamId: 'fw' }))
     await waitFor(() => !followValues('fw') || JSON.parse(followReal.sent.at(-1)).streamId === 'fw', 'workspace cancel reaches the local mux')
@@ -4471,7 +4441,6 @@ await test('Transport router composes host-wide streams and routes workspace cal
     assert.equal(afterCancel.rpcDelta, 0, 'cancelled stream paths are released')
     assert.equal(afterCancel.localDelta, 1)
 
-    // Closing the socket also releases paths owned by its composed streams.
     const host2CallsBeforeClose = streamsForKey('workspace/follow:host-2').length
     followSocket.send(JSON.stringify({ type: 'open', streamId: 'fw-close', endpoint: 'workspace/follow', payload: { args: {} } }))
     await waitFor(() => streamsForKey('workspace/follow:host-2').length === host2CallsBeforeClose + 1, 'close test workspace streams open')
@@ -4507,7 +4476,7 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
         if (signal !== undefined && signal !== null) {
           const onAbort = () => {
             aborted = true
-            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
           }
           if (signal.aborted) onAbort()
           else signal.addEventListener('abort', onAbort, { once: true })
@@ -4523,7 +4492,7 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
       },
       close() {
         if (controllerRef === null) return
-        try { controllerRef.close() } catch { /* already closed */ }
+        try { controllerRef.close() } catch {}
       },
     }
   }
@@ -4629,7 +4598,6 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
     body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
   })
 
-  // terminal/attach uplinks reach the hub in order and are serialized per stream.
   openLocal('term-1', 'terminal/attach', { agentId: 'mhh:host-1:s1', id: 't1' })
   await waitFor(() => latestStream('terminal/attach', 'host-1') !== undefined, 'terminal attach stream opens')
   const termCall = streamCalls.find(call => call.body.endpoint === 'terminal/attach')
@@ -4663,7 +4631,6 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
   assert.deepEqual(uplinkCalls[2].body, { hostId: 'host-1', connectionId: termCall.body.connectionId })
   assert.ok(!real.sent.some(frame => frame.includes('term-1')), 'remote stream opens and uplinks do not reach the real mux')
 
-  // A cancel drops uplinks that have not started yet.
   openLocal('term-2', 'terminal/attach', { agentId: 'mhh:host-1:s1', id: 't2' })
   await waitFor(() => streamsForKey('terminal/attach:host-1').length === 2, 'the second terminal attach stream opens')
   const term2Call = streamsForKey('terminal/attach:host-1').at(-1)
@@ -4673,7 +4640,6 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
   assert.equal(uplinkCalls.some(call => call.body.connectionId === term2Call.body.connectionId), false, 'cancelled streams drop pending uplinks')
   assert.ok(term2Call.stream.isAborted(), 'cancelled terminal streams abort their remote fetch')
 
-  // Subagent calls and follow addresses route with raw child ids and virtualize responses.
   rpcResponder = async (body) => new Response(JSON.stringify({
     ok: true,
     value: body.endpoint === 'subagents/prompt'
@@ -4733,7 +4699,6 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
   assert.equal(subSnapshot.header.parentSessionId, 'mhh:host-1:parent-1')
   assert.equal(subSnapshot.header.childSessionId, 'mhh:host-1:child-1')
 
-  // job, toolResults, sessionAutoResume, and feedback calls route by virtual session ids.
   openLocal('job-list', 'job/list', { request: { sessionId: 'mhh:host-1:s1' } })
   await waitFor(() => latestStream('job/list', 'host-1') !== undefined, 'job list stream opens')
   assert.equal(streamCalls.find(call => call.body.endpoint === 'job/list').body.args.request.sessionId, 's1')
@@ -4811,7 +4776,6 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
   assert.equal(rpcCalls.at(-1).args.request.sessionId, 's1')
   assert.equal(localCalls.length, 0, 'routed calls never reach the local host')
 
-  // Generic routing only treats id-like argument keys as virtual ids, never content.
   const localBeforeContent = localCalls.length
   const rpcBeforeContent = rpcCalls.length
   await router.fetch('api/session/custom', rpcRequest('foo1', 'session/custom', { foo: 'mhh:host-1:s1' }))
@@ -4839,7 +4803,6 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
   assert.equal(mixedContentData.result.ok, true, 'another host in prompt content does not trigger mixed-host rejection')
   assert.equal(rpcCalls.at(-1).hostId, 'host-1')
 
-  // sessionAutoResume/decide splits virtual ids per host and keeps local ids local.
   rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: null }), {
     status: 200,
     headers: { 'content-type': 'application/json' },
@@ -4902,7 +4865,7 @@ await test('Transport router proxies uploads and composes office preview events'
         if (signal !== undefined && signal !== null) {
           const onAbort = () => {
             aborted = true
-            try { controller.error(new DOMException('aborted', 'AbortError')) } catch { /* already closed */ }
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
           }
           if (signal.aborted) onAbort()
           else signal.addEventListener('abort', onAbort, { once: true })
@@ -4918,7 +4881,7 @@ await test('Transport router proxies uploads and composes office preview events'
       },
       close() {
         if (controllerRef === null) return
-        try { controllerRef.close() } catch { /* already closed */ }
+        try { controllerRef.close() } catch {}
       },
     }
   }
@@ -5023,7 +4986,6 @@ await test('Transport router proxies uploads and composes office preview events'
     body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
   })
 
-  // officePreview/events composes every host without a baseline and virtualizes document ids.
   openLocal('op-events', 'officePreview/events')
   assert.deepEqual(JSON.parse(real.sent.at(-1)), {
     type: 'open',
@@ -5067,7 +5029,6 @@ await test('Transport router proxies uploads and composes office preview events'
   hostsPayload = { hosts: [{ id: 'host-1' }] }
   await waitFor(() => latestStream('officePreview/events', 'host-2').isAborted(), 'a removed host office events stream aborts')
 
-  // sessionAutoResume/watch composes each host's latest view without a baseline.
   hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
   openLocal('auto-watch', 'sessionAutoResume/watch')
   assert.deepEqual(JSON.parse(real.sent.at(-1)), {
@@ -5132,7 +5093,6 @@ await test('Transport router proxies uploads and composes office preview events'
     'removing a host drops its auto-resume items',
   )
 
-  // officePreview/open virtualizes documentId in stream frames and routes by workspaceFileScopeId.
   openLocal('op-open', 'officePreview/open', {
     workspaceFileScopeId: 'mhh:host-1:s1',
     request: { address: 'addr', owner: 'tab', revision: 1, path: 'doc.docx' },
@@ -5151,7 +5111,6 @@ await test('Transport router proxies uploads and composes office preview events'
   assert.equal(valuesFor('op-open')[0].kind, 'stage')
   assert.equal(valuesFor('op-open')[1].document.documentId, 'mhh:host-1:doc-1')
 
-  // officePreview/command routes virtual document ids to raw ids and virtualizes the response.
   rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: { documentId: 'doc-1' } }), {
     status: 200,
     headers: { 'content-type': 'application/json' },
@@ -5166,7 +5125,6 @@ await test('Transport router proxies uploads and composes office preview events'
   assert.equal(rpcCalls.at(-1).args.documentId, 'doc-1')
   assert.equal(commandData.result.value.documentId, 'mhh:host-1:doc-1')
 
-  // officePreview/availability combines the local answer with every remote host.
   hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
   localAvailability = false
   rpcResponder = async (body) => new Response(JSON.stringify({
@@ -5210,7 +5168,6 @@ await test('Transport router proxies uploads and composes office preview events'
   assert.equal(rpcCalls.length, rpcBeforeHostFailure, 'a failed host list makes no remote availability calls')
   hostsFail = false
 
-  // __DSH_FILE_UPLOAD__.fetch forwards virtual session uploads through the hub and leaves local uploads alone.
   const uploadSignal = new AbortController().signal
   const uploadInit = {
     method: 'POST',
@@ -5317,7 +5274,6 @@ await test('Host save accepts a DSH sign-in URL as the token source', async () =
     assert.equal(matching.status, 200)
     assert.equal(matching.data.ok, true)
 
-    // A stored OAuth connection is discarded when the host URL changes.
     credentials.records.get(`multi-host-hub/${hostId}`).payload.oauth = {
       clientId: 'client-url',
       tokenEndpoint: 'https://team.example/oauth/token',
@@ -5669,7 +5625,6 @@ await test('stale and malformed pending OAuth state is cleared when hosts load',
 })
 
 await test('removing and re-adding a host restores the sidebar configuration only through persisted records', async () => {
-  // A second apply uses the same credentials store; deleting a host record removes it from the next load.
   const credentials = createCredentials(new Map())
   const first = createHostContext(credentials)
   const index = await import(pathToFileURL(join(pkgDir, 'lib', 'index.js')).href)
@@ -5954,7 +5909,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
   assert.equal(noSessionTree.find(node => node.type === 'section').props['aria-label'], 'Remote session')
   assert.ok(treeText(noSessionTree).includes('No remote session selected.'), 'session panel shows an empty selection state')
 
-  // The combined sidebar workspace list renders with local and remote workspaces.
   const sidebarInjected = workspacesSidebar.options.inject()
   assert.equal(typeof sidebarInjected.hooks.directoryFlowAvailable.getSnapshot, 'function', 'sidebar receives a directory flow availability observable')
   assert.equal(sidebarInjected.hooks.directoryFlowAvailable.getSnapshot(), false, 'directory flow is unavailable while no occupant is registered')
@@ -6148,7 +6102,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
     .find(node => treeText(node).includes('Other') && !treeText(node).includes('Other remote') && !treeText(node).includes('Elsewhere remote'))
   assert.ok(localOtherWorkspace, 'the local workspace remains its own row')
 
-  // With a main panel active, the current session still drives visibility and expansion, but is not highlighted.
   const panelActiveExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
     usePanelInfo: selector => selector({ activePanelId: 'multi-host-hub' }),
   })))
@@ -6232,7 +6185,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
   assert.ok(treeText(blankRows[0]).includes('New session'), 'current blank session shows the new session label')
   assert.equal(findAll(blankExpanded, node => hasClass(node, 'mhs-selected')).length, 0, 'current blank session is not highlighted while a panel is active')
 
-  // Host errors and notification warnings are shown compactly; missing notification details add no fallback text.
   const errorHubSnapshot = {
     hosts: [
       { id: 'h1', name: 'Broken host', url: 'https://broken.example', oauth: { connected: false, expiresAt: null } },
@@ -6259,7 +6211,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
   assert.ok(errorText.includes('Quiet host: Notifications unavailable — The host did not respond in time.'), 'notification error detail is appended when present')
   assert.equal(findAll(errorExpanded, node => hasClass(node, 'mhs-host-error')).length, 1, 'host error list item is present')
 
-  // No hosts configured shows the empty state and opens the hosts page.
   let openedHosts = 0
   const noHostsSnapshot = {
     hosts: [],
@@ -6297,13 +6248,11 @@ await test('Client bundle registers the sidebar entry and main page with complet
   openHostsButton.props.onClick()
   assert.equal(openedHosts, 1, 'open hosts button selects the hub panel')
 
-  // Rail mode hides the list area but keeps the header controls.
   const railExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({ wide: false })))
   assert.equal(findAll(railExpanded, node => node.props && node.props['data-sidebar-list-area'] !== undefined).length, 0, 'rail mode omits the workspace list area')
   assert.ok(findOne(railExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Add workspace'), 'rail mode keeps the add workspace button')
   assert.ok(findOne(railExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Refresh'), 'rail mode keeps the refresh button')
 
-  // Directory-flow availability hides the add button and the directory factory when absent.
   let factoryCalls = 0
   const factoryAvailableExpanded = expandTree(workspacesSidebar.component(makeSidebarProps({
     useDirectoryFlowAvailable: selector => selector(true),
@@ -6328,7 +6277,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
   assert.equal(findOne(factoryHiddenExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Add workspace'), undefined, 'add workspace button is hidden when the directory flow is unavailable')
   assert.ok(findOne(factoryHiddenExpanded, node => node.type === 'button' && node.props['aria-label'] === 'Refresh'), 'refresh button remains when the directory flow is unavailable')
 
-  // Shared hub store refresh behavior.
   const { hubStore: sharedHubStore } = main.options.inject()
   const originalFetch = globalThis.fetch
   const jsonResponse = (status, data) => ({
@@ -6361,7 +6309,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
     assert.equal(snapshot.loadError, null)
     assert.equal(fetchCalls.length, 2, 'one refresh fetches hosts and aggregate')
 
-    // Two concurrent quiet refreshes share one in-flight request.
     let pending = []
     let quietFetchCount = 0
     globalThis.fetch = (url) => new Promise(resolve => {
@@ -6379,7 +6326,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
     assert.equal(await quietOne, true, 'shared quiet refresh resolves true')
     assert.equal(sharedHubStore.getSnapshot().hosts.length, 0)
 
-    // A non-quiet refresh supersedes an in-flight quiet refresh.
     pending = []
     let raceFetchCount = 0
     globalThis.fetch = (url) => new Promise(resolve => {
@@ -6396,7 +6342,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
     assert.equal(await quietSuperseded, false, 'superseded quiet refresh resolves false')
     assert.equal(await freshRefresh, true, 'latest non-quiet refresh resolves true')
 
-    // Normalization failures and HTTP failures report distinct errors.
     globalThis.fetch = async (url) => {
       const text = String(url)
       if (text.endsWith('/hosts')) return jsonResponse(200, { hosts: 'not-an-array' })
@@ -6415,7 +6360,6 @@ await test('Client bundle registers the sidebar entry and main page with complet
     globalThis.fetch = originalFetch
   }
 
-  // Disposal leaves the panel only when this plugin owns the selected panel.
   panelInfo.activePanelId = 'plugins'
   selected.length = 0
   for (const cleanup of [...cleanups].reverse()) cleanup()

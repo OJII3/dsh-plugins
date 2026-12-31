@@ -1,4 +1,3 @@
-/** Fetch and upload interception for the browser transport router. */
 import { ROUTE_PATHS } from '../../protocol/routes.js'
 import {
   FILE_UPLOAD_PATH,
@@ -132,9 +131,7 @@ export function createFetchRouter(context: TransportContext): {
       let data: unknown = null
       try {
         data = await response.json()
-      } catch {
-        // The status is enough when the hub body is not JSON.
-      }
+      } catch {}
       const hubError = isRecord(data) && isRecord(data.error) ? data.error : null
       const detail = hubError === null
         ? ''
@@ -233,9 +230,7 @@ export function createFetchRouter(context: TransportContext): {
             }
           }
         }
-      } catch {
-        // A failed host list falls back to the local answer.
-      }
+      } catch {}
       return Promise.all(hostIds.map(async (hostId) => {
         try {
           const rpcSignal = combineSignalWithTimeout(init?.signal, sessionsTimeoutMs)

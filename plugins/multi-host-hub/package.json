@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-multi-host-hub",
   "version": "0.8.0",
-  "description": "Registers multiple DSH hosts and integrates their remote workspaces and sessions into the built-in DSH Web UI through a transport router, with a Multi-host hub page for managing hosts. Installs as a root Loader row for the hub core and UI plus a ./transport subpath row for the transport relay and script injection; the transport row's Config sets transportSessionsMaxPerHost (default 10000) and transportSessionsTimeoutMs (default 2500).",
+  "description": "Registers multiple DSH hosts and integrates their remote workspaces and sessions into the built-in DSH Web UI, with a Multi-host hub page for managing hosts.",
   "keywords": [
     "multi-host",
     "hub",

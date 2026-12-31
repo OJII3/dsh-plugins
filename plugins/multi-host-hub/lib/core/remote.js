@@ -174,15 +174,18 @@ function createRemote(deps) {
 			};
 			eventConnections.set(key, entry);
 			let cleaned = false;
-			const cleanup = () => {
-				if (cleaned) return;
-				cleaned = true;
-				if (eventConnections.get(key) === entry) eventConnections.delete(key);
+			const cancelAfterCurrentFrame = () => {
 				queueMicrotask(() => {
 					try {
 						stream.cancel();
 					} catch {}
 				});
+			};
+			const cleanup = () => {
+				if (cleaned) return;
+				cleaned = true;
+				if (eventConnections.get(key) === entry) eventConnections.delete(key);
+				cancelAfterCurrentFrame();
 			};
 			stream.on("end", cleanup);
 			stream.on("close", cleanup);
@@ -234,7 +237,7 @@ function createRemote(deps) {
 		const host = await resolveHost(hostId);
 		const monitor = deps.getMonitor(hostId);
 		const signal = request.signal;
-		const bodyReplayable = request.body === null;
+		const bodylessRequest = request.body === null;
 		let forceAccess = false;
 		for (let attempt = 0; attempt < 3; attempt += 1) {
 			let auth;
@@ -282,11 +285,11 @@ function createRemote(deps) {
 				try {
 					await response.body?.cancel();
 				} catch {}
-				if (bodyReplayable && attempt < 2) {
+				if (bodylessRequest && attempt < 2) {
 					forceAccess = true;
 					continue;
 				}
-				const suffix = bodyReplayable ? "" : " (streaming upload body cannot be replayed)";
+				const suffix = bodylessRequest ? "" : " (streaming upload body cannot be replayed)";
 				throw new HostError("access-required", `HTTP ${response.status}${suffix}`);
 			}
 			if (response.status === 401) {
@@ -294,8 +297,8 @@ function createRemote(deps) {
 					await response.body?.cancel();
 				} catch {}
 				if (monitor !== void 0) monitor.httpCookie = null;
-				if (bodyReplayable && attempt < 2) continue;
-				throw new HostError("auth-failed", `HTTP 401${bodyReplayable ? "" : " (streaming upload body cannot be replayed)"}`);
+				if (bodylessRequest && attempt < 2) continue;
+				throw new HostError("auth-failed", `HTTP 401${bodylessRequest ? "" : " (streaming upload body cannot be replayed)"}`);
 			}
 			const responseHeaders = new Headers(response.headers);
 			responseHeaders.delete("set-cookie");

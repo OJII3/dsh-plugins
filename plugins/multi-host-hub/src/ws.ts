@@ -1,7 +1,6 @@
 /**
  * Minimal RFC 6455 WebSocket client for authenticated Host-to-Host requests.
- * Only text messages, ping, pong, and close frames are needed by the multi-host
- * hub; permessage-deflate is never offered, so the peer keeps frames uncompressed.
+ * permessage-deflate is never offered, so the peer keeps frames uncompressed.
  */
 import http from 'node:http'
 import https from 'node:https'
@@ -104,7 +103,6 @@ export function openWebSocket(target: URL | string, options: OpenWebSocketOption
   })
 }
 
-/** One connected client socket that emits text messages and close events. */
 export class ClientWebSocket {
   socket: Duplex
   buffer: Buffer
@@ -152,14 +150,10 @@ export class ClientWebSocket {
     if (this.closed) return
     try {
       this.writeFrame(OPCODE.close, Buffer.alloc(0))
-    } catch {
-      // The peer may already have dropped the transport; closing is still complete.
-    }
+    } catch {}
     try {
       this.socket.end()
-    } catch {
-      // A destroyed socket needs no further end.
-    }
+    } catch {}
     this.finish()
   }
 
@@ -177,9 +171,7 @@ export class ClientWebSocket {
     for (const handler of [...set]) {
       try {
         handler(...args)
-      } catch {
-        // A subscriber's failure belongs to the subscriber; transport cleanup continues.
-      }
+      } catch {}
     }
   }
 
@@ -257,23 +249,17 @@ export class ClientWebSocket {
     if (opcode === OPCODE.ping) {
       try {
         this.writeFrame(OPCODE.pong, payload)
-      } catch {
-        // The connection is already going away.
-      }
+      } catch {}
       return
     }
     if (opcode === OPCODE.pong) return
     if (opcode === OPCODE.close) {
       try {
         this.writeFrame(OPCODE.close, Buffer.alloc(0))
-      } catch {
-        // The peer closed first.
-      }
+      } catch {}
       try {
         this.socket.end()
-      } catch {
-        // Already ended.
-      }
+      } catch {}
       this.finish()
       return
     }

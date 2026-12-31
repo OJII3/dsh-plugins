@@ -1,4 +1,3 @@
-/** Credential-record scope owned by this plugin. */
 export const SCOPE = 'multi-host-hub'
 
 export const MAX_OUTPUT_SESSIONS = 500

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import z from "@deepseek-ai/schemastery";
-import { AGGREGATE_CACHE_MS, ERROR_CODES, MAX_UPLOAD_MEDIA_TYPE_LENGTH, MAX_UPLOAD_NAME_LENGTH, MUTATING_ENDPOINTS, isAllowedRpcEndpoint, isAllowedStreamEndpoint, normalizeUploadParam } from "./protocol/contracts.js";
+import { AGGREGATE_CACHE_MS, CACHE_INVALIDATING_ENDPOINTS, ERROR_CODES, MAX_UPLOAD_MEDIA_TYPE_LENGTH, MAX_UPLOAD_NAME_LENGTH, isAllowedRpcEndpoint, isAllowedStreamEndpoint, normalizeUploadParam } from "./protocol/contracts.js";
 import { TRANSPORT_RPC_PATH, TRANSPORT_SESSIONS_PATH, TRANSPORT_STREAM_END_PATH, TRANSPORT_STREAM_ITEM_PATH, TRANSPORT_STREAM_PATH, TRANSPORT_UPLOAD_PATH } from "./protocol/routes.js";
 import { HostError, HubError, sessionFailureStatus, toHostError } from "./protocol/errors.js";
 import { errorResponse, isRecord, jsonResponse, normalizeConnectionId, normalizeHostId, normalizeSessionId } from "./protocol/http.js";
@@ -12,11 +12,8 @@ const MAX_TRANSPORT_STREAM_ITEM_BYTES = 262144;
 const MAX_TRANSPORT_PENDING_FRAMES = 1e3;
 const DEFAULT_TRANSPORT_SESSIONS_TIMEOUT_MS = 2500;
 const DEFAULT_TRANSPORT_SESSIONS_MAX_PER_HOST = 1e4;
-/** Stable plugin name. */
 const name = "multi-host-hub-transport";
-/** Host services required by the transport row. */
 const inject = ["connection", "multiHostHub"];
-/** Runtime schema for the transport row settings. */
 const Config = z.object({
 	transportSessionsMaxPerHost: z.natural().min(1).default(DEFAULT_TRANSPORT_SESSIONS_MAX_PER_HOST),
 	transportSessionsTimeoutMs: z.natural().min(1).default(DEFAULT_TRANSPORT_SESSIONS_TIMEOUT_MS)
@@ -168,7 +165,7 @@ function apply(ctx, config = {}) {
 			}
 			const result = await remote.call(endpoint, input.args, signal);
 			if (result.ok) {
-				if (MUTATING_ENDPOINTS.has(endpoint)) clearSessionsCache();
+				if (CACHE_INVALIDATING_ENDPOINTS.has(endpoint)) clearSessionsCache();
 				return jsonResponse({
 					ok: true,
 					value: result.value

@@ -1,4 +1,3 @@
-/** Shared state and request helpers for the browser transport router. */
 import { API_ROOT } from '../../protocol/routes.js'
 import type { RemoteEventClientId, RemoteEventId } from '../../protocol/wire.js'
 import type { ClientRequest, ConnectionRpcResult, RpcId, ServerResponse } from '@deepseek-ai/dsh-client-connection'

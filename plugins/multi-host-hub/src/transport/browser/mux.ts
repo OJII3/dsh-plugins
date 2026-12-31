@@ -1,4 +1,3 @@
-/** Mux WebSocket relay for the browser transport router. */
 import { syntheticEventId } from '../../protocol/ids.js'
 import { ROUTE_PATHS } from '../../protocol/routes.js'
 import {
@@ -188,9 +187,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       if (entry.once) removeListener(type, entry.handler)
       try {
         entry.handler(event)
-      } catch {
-        // A listener failure stays with the listener.
-      }
+      } catch {}
     }
   }
   const emitMessage = (frame: unknown): void => {
@@ -203,9 +200,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       remoteStreamIds.delete(streamId)
       try {
         entry.controller.abort()
-      } catch {
-        // Already aborted.
-      }
+      } catch {}
     }
     remoteStreams.clear()
     uplinkChains.clear()
@@ -227,9 +222,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     if (controller === null) return
     try {
       controller.abort()
-    } catch {
-      // Already aborted.
-    }
+    } catch {}
   }
   const clearEventState = (): void => {
     if (eventsRefreshTimer !== null) {
@@ -253,9 +246,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       entry.closed = true
       try {
         entry.controller.abort()
-      } catch {
-        // Already aborted.
-      }
+      } catch {}
     }
     remoteEvents.clear()
     for (const [eventId, mapped] of [...eventMap]) {
@@ -267,9 +258,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       if (typeof console !== 'undefined' && typeof console.warn === 'function') {
         console.warn(`multi-host-hub: ${message}`)
       }
-    } catch {
-      // Logging must never break the transport.
-    }
+    } catch {}
   }
   const emitEventValue = (value: RemoteEventDownlinkFrame): void => {
     const streamId = eventsStreamId
@@ -324,9 +313,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       finishRemoteEventConnection(entry, '', { reconnect: false, notify })
       try {
         entry.controller.abort()
-      } catch {
-        // Already aborted.
-      }
+      } catch {}
     }
     remoteEventHosts.delete(host.hostId)
   }
@@ -448,9 +435,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       if (inactive()) {
         try {
           await response.body?.cancel()
-        } catch {
-          // The body is already released.
-        }
+        } catch {}
         return
       }
       if (!response.ok) {
@@ -465,9 +450,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
             const combined = [code, message].filter(part => part !== '').join(': ')
             if (combined !== '') detail = `${detail}: ${combined}`
           }
-        } catch {
-          // The status is enough when the hub body is not JSON.
-        }
+        } catch {}
         if (!inactive()) finishRemoteEventConnection(entry, `events stream for ${hostId} failed: ${detail}`)
         return
       }
@@ -529,9 +512,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       } finally {
         try {
           await reader.cancel()
-        } catch {
-          // The reader is already released.
-        }
+        } catch {}
       }
       if (!inactive() && !stop) finishRemoteEventConnection(entry, `events stream for ${hostId} ended`)
     })()
@@ -649,9 +630,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       if (inactive()) {
         try {
           await response.body?.cancel()
-        } catch {
-          // The body is already released.
-        }
+        } catch {}
         finish()
         return
       }
@@ -659,9 +638,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
         if (retryableStreamStatus(response.status)) {
           try {
             await response.body?.cancel()
-          } catch {
-            // The body is already released.
-          }
+          } catch {}
           if (!inactive()) sendFrame({ type: 'end', streamId })
           finish()
           return
@@ -669,9 +646,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
         let data: unknown = null
         try {
           data = await response.json()
-        } catch {
-          // The status is enough when the hub body is not JSON.
-        }
+        } catch {}
         if (inactive()) {
           finish()
           return
@@ -751,16 +726,12 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       } finally {
         try {
           await reader.cancel()
-        } catch {
-          // The reader is already released.
-        }
+        } catch {}
       }
       if (terminal || stop) {
         try {
           controller.abort()
-        } catch {
-          // Already aborted.
-        }
+        } catch {}
       } else if (!inactive()) {
         sendFrame({ type: 'end', streamId })
       }
@@ -1043,9 +1014,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     if (controller === null) return
     try {
       controller.abort()
-    } catch {
-      // Already aborted.
-    }
+    } catch {}
   }
   const removeComposedHost = (stream: ComposedStreamState, hostId: string): void => {
     const host = stream.hosts.get(hostId)
@@ -1431,9 +1400,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     if (refreshController !== null) {
       try {
         refreshController.abort()
-      } catch {
-        // Already aborted.
-      }
+      } catch {}
     }
     for (const host of stream.hosts.values()) {
       host.stopped = true
@@ -1484,9 +1451,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     if (previous !== null) {
       try {
         previous.abort()
-      } catch {
-        // Already aborted.
-      }
+      } catch {}
     }
     const token = ++host.token
     const controller = new AbortController()
@@ -1518,17 +1483,13 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       if (inactive()) {
         try {
           await response.body?.cancel()
-        } catch {
-          // The body is already released.
-        }
+        } catch {}
         return
       }
       if (!response.ok || response.body === null) {
         try {
           await response.body?.cancel()
-        } catch {
-          // The body is already released.
-        }
+        } catch {}
         const stillActive = !(host.stopped || stream.stopped || socketClosed || host.token !== token)
         if (host.controller === controller) {
           host.controller = null
@@ -1593,14 +1554,10 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
           buffer += decoder.decode()
           if (buffer.trim() !== '') processLine(buffer)
         }
-      } catch {
-        // Aborts and carrier failures settle below.
-      } finally {
+      } catch {} finally {
         try {
           await reader.cancel()
-        } catch {
-          // The reader is already released.
-        }
+        } catch {}
       }
       if (!settled && !inactive()) settle(true)
     })()
@@ -1649,6 +1606,23 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     return ids
   }
 
+  const fetchComposedHostIdsOrNull = async (signal: AbortSignal | undefined): Promise<string[] | null> => {
+    try {
+      const init: RequestInit = {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        cache: 'no-store',
+      }
+      if (signal !== undefined) init.signal = signal
+      const response = await originalFetch(hubUrl(ROUTE_PATHS.hosts), init)
+      if (!response.ok) return null
+      const data: unknown = await response.json()
+      return parseComposedHostIds(data)
+    } catch {
+      return null
+    }
+  }
+
   const refreshComposedHosts = (stream: ComposedStreamState): void => {
     if (stream.stopped || socketClosed || stream.refreshPending) return
     stream.refreshPending = true
@@ -1659,19 +1633,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     void (async () => {
       let hostIds: string[] | null = null
       try {
-        const init: RequestInit = {
-          method: 'GET',
-          headers: { accept: 'application/json' },
-          cache: 'no-store',
-        }
-        if (signal !== undefined) init.signal = signal
-        const response = await originalFetch(hubUrl(ROUTE_PATHS.hosts), init)
-        if (response.ok) {
-          const data: unknown = await response.json()
-          hostIds = parseComposedHostIds(data)
-        }
-      } catch {
-        // The refresh timer retries; the baseline timeout bounds the wait.
+        hostIds = await fetchComposedHostIdsOrNull(signal)
       } finally {
         if (stream.refreshController === controller) stream.refreshController = null
         if (generation === stream.refreshGeneration) stream.refreshPending = false
@@ -1779,6 +1741,17 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     for (const stream of [...composedStreams.values()]) stopComposedStream(stream)
   }
 
+  const sendUplinkBestEffort = async (path: string, body: unknown): Promise<void> => {
+    try {
+      const response = await originalFetch(hubUrl(path), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(body),
+      })
+      try { await response.body?.cancel() } catch {}
+    } catch {}
+  }
+
   const queueRemoteUplink = (
     streamId: string,
     target: { hostId: string; connectionId: string; active: () => boolean },
@@ -1791,16 +1764,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     const previous = uplinkChains.get(streamId) ?? Promise.resolve()
     const next = previous.catch(() => {}).then(async () => {
       if (socketClosed || !target.active()) return
-      try {
-        const response = await originalFetch(hubUrl(path), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify(body),
-        })
-        try { await response.body?.cancel() } catch { /* nothing to read */ }
-      } catch {
-        // Uplink carrier failures do not tear down the stream.
-      }
+      await sendUplinkBestEffort(path, body)
     })
     uplinkChains.set(streamId, next)
     void next.finally(() => {
@@ -1848,9 +1812,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
           remoteStreamIds.delete(message.streamId)
           try {
             entry.controller.abort()
-          } catch {
-            // Already aborted.
-          }
+          } catch {}
           return
         }
         if (remoteStreamIds.has(message.streamId)) return
@@ -1868,9 +1830,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       if (eventsStreamId !== null && eventsStreamId !== streamId) {
         try {
           real.send(JSON.stringify({ type: 'cancel', streamId: eventsStreamId }))
-        } catch {
-          // The socket is already closing.
-        }
+        } catch {}
       }
       abortRemoteEvents()
       clearEventState()
@@ -1925,9 +1885,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
         existing.cancelled = true
         try {
           existing.controller.abort()
-        } catch {
-          // Already aborted.
-        }
+        } catch {}
         remoteStreams.delete(streamId)
       }
       startRemoteStream(streamId, hostId, endpoint, rewriteVirtualToRaw(args, hostId))
@@ -1989,9 +1947,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
             handled = true
           }
         }
-      } catch {
-        // Non-JSON frames are forwarded unchanged.
-      }
+      } catch {}
     }
     let localReady = false
     if (typeof data === 'string' && eventsStreamId !== null) {
@@ -2002,9 +1958,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
           && isRecord(frame.value) && frame.value.type === REMOTE_EVENT_STREAM_READY.type) {
           localReady = true
         }
-      } catch {
-        // Non-JSON frames are forwarded unchanged.
-      }
+      } catch {}
     }
     if (!handled) dispatch('message', { data })
     if (localReady && !localEventsReady && eventsStreamId !== null) {
@@ -2053,9 +2007,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       try {
         if (code === undefined) real.close()
         else real.close(code, reason)
-      } catch {
-        // The socket is already closed.
-      }
+      } catch {}
     },
     addEventListener(type: string, handler: (event: any) => void, options?: { once?: boolean }) {
       if (type in listeners) addListener(type as keyof typeof listeners, handler, options)
@@ -2066,7 +2018,6 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
   }
 }
 
-/** Create the mux WebSocket wrapper, routing mux connections through the hub. */
 export function createMuxWebSocket(context: TransportContext, WebSocketImpl: WebSocketConstructor, url: string): any {
   const { currentBaseURI } = context
   let parsed: URL | null = null
