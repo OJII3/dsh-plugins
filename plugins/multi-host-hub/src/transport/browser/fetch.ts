@@ -7,7 +7,7 @@ import type { RemoteEventResult } from '../../protocol/wire.js'
 import type { ConnectionRpcFailure } from '@deepseek-ai/dsh-client-connection'
 import type { OfficePreviewAvailability } from '@deepseek-ai/dsh-client-ui-office-frame-forwarding/types'
 import type { SessionAutoResumeDecision } from '@deepseek-ai/dsh-session-auto-resume/types'
-import { parseVirtualSessionId } from '../../virtual-session.js'
+import { parseVirtualSessionId } from '../../protocol/ids.js'
 import {
   collectRemoteSessionItems,
   collectVirtualRefs,
@@ -17,8 +17,8 @@ import {
   rewriteVirtualToRaw,
   virtualizeRpcError,
   virtualizeRpcValue,
-} from './ids.js'
-import type { VirtualRef } from './ids.js'
+} from './virtual-ids.js'
+import type { VirtualRef } from './virtual-ids.js'
 import {
   combineSignalWithTimeout,
   endpointFromPathname,

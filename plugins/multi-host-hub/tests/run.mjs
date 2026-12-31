@@ -541,11 +541,11 @@ await test('protocol exposes shared ids, routes, contracts, and wire constants',
     const source = readFileSync(join(protocolDir, file), 'utf8')
     assert.ok(!/from\s+["']@deepseek-ai\//.test(source), `${file} has no runtime DSH import`)
   }
-  for (const name of ['index.js', 'hub.js', 'remote.js', 'oauth.js', 'ws.js']) {
+  for (const name of ['index.js', 'remote-host/api.js', 'remote-host/oauth.js', 'remote-host/websocket.js']) {
     const source = readFileSync(join(pkgDir, 'lib', name), 'utf8')
     assert.ok(!/from\s+["']@deepseek-ai\//.test(source), `${name} has no runtime DSH import`)
   }
-  for (const name of ['transportCore.js', 'transport.js']) {
+  for (const name of ['transport-router.js', 'transport-browser.js']) {
     const source = readFileSync(join(pkgDir, 'lib', name), 'utf8')
     assert.ok(!/from\s+["']@deepseek-ai\//.test(source), `${name} has no runtime DSH import`)
     assert.ok(!/require\(\s*["']@deepseek-ai\//.test(source), `${name} has no runtime DSH require`)
@@ -562,8 +562,8 @@ await test('protocol exposes shared ids, routes, contracts, and wire constants',
 })
 
 await test('remote helpers validate URLs and tokens', async () => {
-  const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote.js')).href)
-  const oauth = await import(pathToFileURL(join(pkgDir, 'lib', 'oauth.js')).href)
+  const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote-host', 'api.js')).href)
+  const oauth = await import(pathToFileURL(join(pkgDir, 'lib', 'remote-host', 'oauth.js')).href)
   assert.deepEqual(remote.normalizeBaseUrl('https://host.example/abc/'), { value: 'https://host.example/abc' })
   assert.deepEqual(remote.normalizeBaseUrl('https://host.example/'), { value: 'https://host.example' })
   assert.deepEqual(remote.normalizeBaseUrl('http://127.0.0.1:8080'), { value: 'http://127.0.0.1:8080' })
@@ -676,7 +676,7 @@ await test('Remote follow stream maps WebSocket handshake failures', async () =>
     oauth: { url: oauthFake.url, verify: token => oauthFake.isAccessTokenValid(token) },
     sessions: [],
   })
-  const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote.js')).href)
+  const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote-host', 'api.js')).href)
   const forbidden = http.createServer((request, response) => {
     response.writeHead(403, { 'content-type': 'text/plain' })
     response.end('forbidden')
@@ -2083,8 +2083,8 @@ await test('Host transport routes expose sessions, unary RPC, and structured str
     assert.ok(routes.has('/api/multi-host-hub/transport/sessions'), 'transport sessions route exists')
     assert.ok(routes.has('/api/multi-host-hub/transport/rpc'), 'transport rpc route exists')
     assert.ok(routes.has('/api/multi-host-hub/transport/stream'), 'transport stream route exists')
-    assert.ok(existsSync(join(pkgDir, 'lib', 'transport.js')), 'transport browser script is built')
-    assert.ok(!readFileSync(join(pkgDir, 'lib', 'transport.js'), 'utf8').includes('</script'), 'transport script has no closing script tag')
+    assert.ok(existsSync(join(pkgDir, 'lib', 'transport-browser.js')), 'transport browser script is built')
+    assert.ok(!readFileSync(join(pkgDir, 'lib', 'transport-browser.js'), 'utf8').includes('</script'), 'transport script has no closing script tag')
 
     const injectRegistration = listenerOptions.find(entry => entry.event === 'webserver/index-inject')
     assert.ok(injectRegistration, 'webserver index injection is registered')
@@ -2408,7 +2408,7 @@ await test('Host transport routes expose sessions, unary RPC, and structured str
     assert.ok(cappedHostA.items.some(item => item.origin === 'subagent'), 'subagent sessions are kept')
     assert.ok(cappedHostA.items.some(item => item.origin === 'side'), 'side sessions are kept')
 
-    const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote.js')).href)
+    const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote-host', 'api.js')).href)
     const connection = await remote.connectApi(dshA.url, { dshToken: 'tokA' }, undefined, fetch, 'answer')
     assert.equal(dshA.state.connectInteractions.at(-1), 'answer', 'connectApi forwards the interactions choice')
     const rpcOk = await remote.rpcCall(dshA.url, { dshToken: 'tokA' }, connection.cookie, 'session/list', { _request: {} }, undefined, fetch)
@@ -3164,7 +3164,7 @@ await test('Host transport routes proxy remote $events streams and results', asy
     assert.equal(afterEnd.data.error.code, 'events/unavailable')
     dsh.state.eventsEnd = false
 
-    const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote.js')).href)
+    const remote = await import(pathToFileURL(join(pkgDir, 'lib', 'remote-host', 'api.js')).href)
     const noneConnection = await remote.connectApi(dsh.url, { dshToken: 'tokEvents' }, undefined, fetch, 'none')
     const noneStream = await remote.followStream(dsh.url, { dshToken: 'tokEvents' }, noneConnection.cookie, '$events', {}, undefined)
     const denied = await new Promise((resolve) => noneStream.on('error', resolve))
@@ -3294,7 +3294,7 @@ await test('Transport row registers relay routes, injects the owner script, and 
     const injection = listenerOptions.find(entry => entry.event === 'webserver/index-inject')
     assert.ok(injection, 'webserver index injection is registered by the transport row')
     assert.equal(injection.options?.prepend, true, 'transport injection prepends to the head table')
-    const scriptText = readFileSync(join(pkgDir, 'lib', 'transport.js'), 'utf8')
+    const scriptText = readFileSync(join(pkgDir, 'lib', 'transport-browser.js'), 'utf8')
     const ownerTable = []
     injection.handler(ownerTable, { principal: { kind: 'owner' } })
     assert.deepEqual(ownerTable, [{ kind: 'script', placement: 'head', text: scriptText }], 'the owner receives the built transport script')
@@ -3515,7 +3515,7 @@ await test('Transport row cancels an in-flight stream open after dispose', async
 })
 
 await test('Transport router composes session lists, routes virtual RPCs, and wraps remote mux streams', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   assert.equal(transport.virtualSessionId('host-1', 'session-1'), 'mhh:host-1:session-1')
   assert.deepEqual(transport.parseVirtualSessionId('mhh:host-1:session-1'), { hostId: 'host-1', sessionId: 'session-1' })
   assert.equal(transport.parseVirtualSessionId('session-1'), null)
@@ -4201,7 +4201,7 @@ await test('Transport router composes session lists, routes virtual RPCs, and wr
     else globalThis.document = savedDocument
   }
 
-  const script = readFileSync(join(pkgDir, 'lib', 'transport.js'), 'utf8')
+  const script = readFileSync(join(pkgDir, 'lib', 'transport-browser.js'), 'utf8')
   assert.ok(!script.includes('</script'), 'browser script contains no closing script tag')
   const sandbox = {
     window: {},
@@ -4220,7 +4220,7 @@ await test('Transport router composes session lists, routes virtual RPCs, and wr
     fetch: fakeFetch,
     WebSocket: FakeWebSocket,
   }
-  vm.runInNewContext(script, sandbox, { filename: 'transport.js' })
+  vm.runInNewContext(script, sandbox, { filename: 'transport-browser.js' })
   assert.ok(sandbox.__DSH_TRANSPORT__, 'browser script installs __DSH_TRANSPORT__')
   assert.equal(sandbox.__DSH_MULTI_HOST_TRANSPORT__, true, 'browser script sets the installed marker')
   assert.equal(typeof sandbox.__DSH_TRANSPORT__.fetch, 'function')
@@ -4229,7 +4229,7 @@ await test('Transport router composes session lists, routes virtual RPCs, and wr
 })
 
 await test('Transport router retries failed session lists and keeps remote sessions on local errors', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   let hubCalls = 0
   let hubHandler = async () => new Response('down', { status: 500 })
   let localMode = 'ok'
@@ -4327,7 +4327,7 @@ await test('Transport router retries failed session lists and keeps remote sessi
 })
 
 await test('Transport router repairs missed remote sessions through synthetic api-session/added events', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   let hubHandler = async () => new Response('down', { status: 500 })
   const fakeFetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -4446,7 +4446,7 @@ await test('Transport router repairs missed remote sessions through synthetic ap
 })
 
 await test('Transport router repairs sessions from stale host responses with error null', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   let hubCalls = 0
   let hubHandler = async () => new Response('down', { status: 500 })
   const fakeFetch = async (input, init) => {
@@ -4548,7 +4548,7 @@ await test('Transport router repairs sessions from stale host responses with err
 })
 
 await test('Transport router recovers missed sessions after a local failure and late $events readiness', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   let hubCalls = 0
   let hubHandler = async () => new Response('down', { status: 500 })
   const fakeFetch = async (input, init) => {
@@ -4638,7 +4638,7 @@ await test('Transport router recovers missed sessions after a local failure and 
 })
 
 await test('Transport router routes forgePanel session streams and RPCs to the remote host', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   const encoder = new TextEncoder()
   const streamBodies = []
   const rpcBodies = []
@@ -4761,7 +4761,7 @@ await test('Transport router routes forgePanel session streams and RPCs to the r
 })
 
 await test('Transport router merges remote $events frames and routes event results', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   const encoder = new TextEncoder()
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
   const controllable = (init) => {
@@ -5064,7 +5064,7 @@ await test('Transport router merges remote $events frames and routes event resul
 })
 
 await test('Transport router follows host changes and reconnects remote $events streams', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   const encoder = new TextEncoder()
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
   const controllable = (init) => {
@@ -5197,7 +5197,7 @@ await test('Transport router follows host changes and reconnects remote $events 
 })
 
 await test('Transport router bounds and aborts $events host refreshes', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   let hostsMode = 'hang'
   const hostsCalls = []
   const streamCalls = []
@@ -5320,7 +5320,7 @@ await test('Transport router bounds and aborts $events host refreshes', async ()
 })
 
 await test('Transport router composes host-wide streams and routes workspace calls', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   const encoder = new TextEncoder()
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
   const controllable = (init) => {
@@ -5944,7 +5944,7 @@ await test('Transport router composes host-wide streams and routes workspace cal
 })
 
 await test('Transport router forwards remote stream uplinks and routes subagent, job, tool, and feedback calls', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   const encoder = new TextEncoder()
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
   const controllable = (init) => {
@@ -6334,7 +6334,7 @@ await test('Transport router forwards remote stream uplinks and routes subagent,
 })
 
 await test('Transport router proxies uploads and composes office preview events', async () => {
-  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   const encoder = new TextEncoder()
   const controllable = (init) => {
     let controllerRef = null

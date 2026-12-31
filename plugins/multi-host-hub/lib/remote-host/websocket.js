@@ -2,7 +2,7 @@ import http from "node:http";
 import https from "node:https";
 import { createHash, randomBytes } from "node:crypto";
 
-// src/ws.ts
+// src/remote-host/websocket.ts
 /**
 * Minimal RFC 6455 WebSocket client for authenticated Host-to-Host requests.
 * permessage-deflate is never offered, so the peer keeps frames uncompressed.

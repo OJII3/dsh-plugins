@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { openWebSocket } from "./ws.js";
-import { REMOTE_STREAM_MUX_PATH } from "./protocol/wire.js";
-import { HostError, toHostError } from "./protocol/errors.js";
+import { openWebSocket } from "./websocket.js";
+import { REMOTE_STREAM_MUX_PATH } from "../protocol/wire.js";
+import { HostError, toHostError } from "../protocol/errors.js";
 
-// src/remote.ts
+// src/remote-host/api.ts
 function normalizeBaseUrl(raw) {
 	if (typeof raw !== "string") return { error: "url" };
 	const text = raw.trim();

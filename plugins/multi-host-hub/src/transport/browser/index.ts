@@ -1,10 +1,10 @@
-import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from '../../virtual-session.js'
+import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from '../../protocol/ids.js'
 import { createTransportContext, endpointFromPathname } from './context.js'
 import { createFetchRouter } from './fetch.js'
 import { createMuxWebSocket } from './mux.js'
 
 export { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId }
-export { ID_KEYS } from './ids.js'
+export { ID_KEYS } from './virtual-ids.js'
 export { installTransport } from './install.js'
 
 export interface TransportRouterOptions {

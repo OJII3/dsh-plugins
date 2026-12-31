@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
-// src/oauth.ts
+// src/remote-host/oauth.ts
 /**
 * Cloudflare Access Managed OAuth helpers for the multi-host hub. Implements
 * protected resource discovery (RFC 9728), authorization server metadata

@@ -1,7 +1,6 @@
-import { MAX_REQUEST_BYTES } from "./constants.js";
 import { HostError, HubError, sessionFailureStatus } from "../protocol/errors.js";
 import { errorResponse, isRecord, jsonResponse, normalizeHostId } from "../protocol/http.js";
-import { callbackPage, htmlResponse, localeFromRequest } from "./util.js";
+import { callbackPage, htmlResponse, localeFromRequest } from "./callback-page.js";
 
 // src/core/routes.ts
 function createRoutes(deps) {

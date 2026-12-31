@@ -1,10 +1,10 @@
-import { HostError, HubError, toHostError } from "../protocol/errors.js";
 import { isHostId } from "../protocol/ids.js";
+import { HostError, HubError, toHostError } from "../protocol/errors.js";
 import { OAUTH_CALLBACK_PATH } from "../protocol/routes.js";
-import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, generatePkce, generateState, refreshOAuthToken, registerOAuthClient } from "../oauth.js";
+import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, generatePkce, generateState, refreshOAuthToken, registerOAuthClient } from "../remote-host/oauth.js";
 import { isRecord } from "../protocol/http.js";
-import { exchangeDshSession } from "../remote.js";
-import { MAX_PENDING_FLOWS, OAUTH_FLOW_TTL_MS, OAUTH_REFRESH_MARGIN_MS, SCOPE } from "./constants.js";
+import { exchangeDshSession } from "../remote-host/api.js";
+import { MAX_PENDING_FLOWS, SCOPE } from "./constants.js";
 import { normalizeDshCookie, normalizeLocale, normalizeOAuthFlow, normalizeOAuthState, normalizeOrigin, oauthHubError, snapshotOAuth } from "./util.js";
 
 // src/core/auth.ts

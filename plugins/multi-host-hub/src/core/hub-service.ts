@@ -7,15 +7,12 @@ import {
   isAllowedStreamEndpoint,
   normalizeUploadParam,
 } from '../protocol/contracts.js'
-import type { HostView, UploadQuery } from '../protocol/contracts.js'
+import type { HostView, MultiHostHub, MultiHostRemote, StatusStream, UploadQuery } from '../protocol/contracts.js'
 import { REMOTE_EVENT_RESULT_ENDPOINT, REMOTE_EVENT_STREAM_ENDPOINT } from '../protocol/wire.js'
 import { HostError, HubError } from '../protocol/errors.js'
 import type { RemoteRpcResult } from '../protocol/errors.js'
 import { isRecord, normalizeConnectionId, normalizeSessionId } from '../protocol/http.js'
-import type { MultiHostHub, MultiHostRemote, StatusStream } from '../protocol/service.js'
 import type { HostEntry } from './types.js'
-
-export type { MultiHostHub, MultiHostRemote } from '../protocol/service.js'
 
 export interface ServiceDeps {
   hostViews: () => HostView[]

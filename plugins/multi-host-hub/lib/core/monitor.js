@@ -1,5 +1,5 @@
+import { followSessionStatus } from "../remote-host/api.js";
 import { HostError, toHostError } from "../protocol/errors.js";
-import { followSessionStatus } from "../remote.js";
 import { MAX_READ_RECORDS } from "./constants.js";
 import { isRecord } from "../protocol/http.js";
 import { normalizeReadState, sleep } from "./util.js";

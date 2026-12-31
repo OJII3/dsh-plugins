@@ -1,4 +1,4 @@
-import { parseVirtualSessionId } from '../virtual-session.js'
+import { parseVirtualSessionId } from '../protocol/ids.js'
 import { Fragment, h, useEffect, useRef, useState } from './react.js'
 import { ChevronIcon, HostIcon } from './icons.js'
 import type { Translate } from './locale.js'

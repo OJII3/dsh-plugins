@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { toHostError } from '../remote.js'
-import type { StatusStream } from '../remote.js'
+import { toHostError } from '../remote-host/api.js'
+import type { StatusStream } from '../remote-host/api.js'
 import { MAX_FOLLOW_PENDING_FRAMES, MAX_PROMPT_LENGTH, MAX_SESSION_REQUEST_BYTES, READ_THROUGH_TURN } from './constants.js'
 import {
   HubError,

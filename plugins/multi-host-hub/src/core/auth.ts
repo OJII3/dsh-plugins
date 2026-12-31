@@ -1,9 +1,9 @@
 import { isHostId } from '../protocol/ids.js'
 import { OAUTH_CALLBACK_PATH } from '../protocol/routes.js'
-import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, generatePkce, generateState, refreshOAuthToken, registerOAuthClient } from '../oauth.js'
-import type { OAuthMetadata, TokenSet } from '../oauth.js'
-import { HostError, exchangeDshSession, toHostError } from '../remote.js'
-import type { ApiCookie, RemoteAuth } from '../remote.js'
+import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, generatePkce, generateState, refreshOAuthToken, registerOAuthClient } from '../remote-host/oauth.js'
+import type { OAuthMetadata, TokenSet } from '../remote-host/oauth.js'
+import { HostError, exchangeDshSession, toHostError } from '../remote-host/api.js'
+import type { ApiCookie, RemoteAuth } from '../remote-host/api.js'
 import { MAX_PENDING_FLOWS, OAUTH_FLOW_TTL_MS, OAUTH_REFRESH_MARGIN_MS, SCOPE } from './constants.js'
 import {
   HubError,

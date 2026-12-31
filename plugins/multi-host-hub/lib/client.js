@@ -2386,7 +2386,7 @@ const zh = {
 	"hostPicker.defaultFailed": "无法在此主机上创建默认工作区。"
 };
 
-// src/ui/management.ts
+// src/ui/hub-page.ts
 const HOST_ERROR_KEYS = {
 	"invalid-name": "hosts.error.name",
 	"invalid-url": "hosts.error.url",
@@ -2873,7 +2873,7 @@ function HubPage(props) {
 	}))));
 }
 
-// src/ui/fallback/session.ts
+// src/ui/fallback/remote-session.ts
 const EMPTY_TRANSCRIPT = {
 	entries: [],
 	toolNames: {},
@@ -3437,7 +3437,7 @@ function RemoteSessionPanel(props) {
 	}, sending ? t("sessionPanel.sending") : t("sessionPanel.send")))));
 }
 
-// src/ui/fallback/sidebar.ts
+// src/ui/fallback/workspace-sidebar.ts
 function statusDot(kind, label) {
 	return h("span", {
 		key: kind,
@@ -4104,7 +4104,7 @@ function WorkspaceSidebar(props) {
 	}, notices, localBody)) : null);
 }
 
-// src/ui/transport.ts
+// src/ui/transport-probe.ts
 function transportAvailable() {
 	return typeof globalThis !== "undefined" && globalThis["__DSH_MULTI_HOST_TRANSPORT__"] === true;
 }

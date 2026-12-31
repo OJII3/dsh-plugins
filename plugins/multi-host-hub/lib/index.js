@@ -1,5 +1,4 @@
-import { SCOPE } from "./core/constants.js";
-import { createHub } from "./hub.js";
+import { createHub } from "./core/hub.js";
 import { AGGREGATE_PATH, HOSTS_PATH, OAUTH_CALLBACK_PATH, SESSION_FOLLOW_PATH, SESSION_PATH, WORKSPACE_PATH } from "./protocol/routes.js";
 
 // src/index.ts

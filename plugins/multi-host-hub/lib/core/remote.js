@@ -1,5 +1,5 @@
 import { FILE_UPLOAD_PATH, REMOTE_EVENT_RESULT_ENDPOINT, REMOTE_EVENT_STREAM_ENDPOINT, REMOTE_EVENT_STREAM_PAYLOAD } from "../protocol/wire.js";
-import { authorizationHeaders, followStream, isAccessChallengeParts, joinUrl, listSessions, rpcCall } from "../remote.js";
+import { authorizationHeaders, followStream, isAccessChallengeParts, joinUrl, listSessions, rpcCall } from "../remote-host/api.js";
 import { HostError, HubError, toHostError } from "../protocol/errors.js";
 
 // src/core/remote.ts
