@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { openWebSocket } from './ws.js'
-import { REMOTE_STREAM_MUX_PATH } from './protocol/wire.js'
-import { HostError, toHostError } from './protocol/errors.js'
-import type { RemoteRpcResult } from './protocol/errors.js'
-import type { StatusStream } from './protocol/service.js'
+import { openWebSocket } from './websocket.js'
+import { REMOTE_STREAM_MUX_PATH } from '../protocol/wire.js'
+import { HostError, toHostError } from '../protocol/errors.js'
+import type { RemoteRpcResult } from '../protocol/errors.js'
+import type { StatusStream } from '../protocol/contracts.js'
 import type {
   RemoteStreamClientMessage,
   RemoteStreamServerMessage,
-} from './protocol/wire.js'
+} from '../protocol/wire.js'
 import type {
   ClientRequest,
   ConnectionRpcFailure,
@@ -18,9 +18,9 @@ import type {
 import type { SessionFollowRequest } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
-export { HostError, toHostError } from './protocol/errors.js'
-export type { RemoteRpcError, RemoteRpcResult } from './protocol/errors.js'
-export type { StatusStream } from './protocol/service.js'
+export { HostError, toHostError } from '../protocol/errors.js'
+export type { RemoteRpcError, RemoteRpcResult } from '../protocol/errors.js'
+export type { StatusStream } from '../protocol/contracts.js'
 
 export interface RemoteAuth {
   dshToken: string

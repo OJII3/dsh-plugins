@@ -31,7 +31,7 @@ import {
   normalizeHostId,
   normalizeSessionId,
 } from '../protocol/http.js'
-import type { MultiHostHub, MultiHostRemote, StatusStream } from '../protocol/service.js'
+import type { MultiHostHub, MultiHostRemote, StatusStream } from '../protocol/contracts.js'
 
 const MAX_TRANSPORT_RPC_BYTES = 1024 * 1024
 const MAX_TRANSPORT_STREAM_BYTES = 256 * 1024
@@ -617,7 +617,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
 
   let transportScript: string | null = null
   try {
-    const script = readFileSync(new URL('./transport.js', import.meta.url), 'utf8')
+    const script = readFileSync(new URL('./transport-browser.js', import.meta.url), 'utf8')
     if (/<\/script/i.test(script)) {
       ctx.logger?.warn('multi-host-hub-transport: transport script contains </script; skipping injection')
     } else {

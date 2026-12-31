@@ -625,7 +625,7 @@ function apply(ctx, config = {}) {
 	}
 	let transportScript = null;
 	try {
-		const script = readFileSync(new URL("./transport.js", import.meta.url), "utf8");
+		const script = readFileSync(new URL("./transport-browser.js", import.meta.url), "utf8");
 		if (/<\/script/i.test(script)) ctx.logger?.warn("multi-host-hub-transport: transport script contains <\/script; skipping injection");
 		else transportScript = script;
 	} catch (error) {

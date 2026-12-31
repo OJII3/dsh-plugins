@@ -2,7 +2,7 @@ import { API_ROOT } from '../../protocol/routes.js'
 import type { RemoteEventClientId, RemoteEventId } from '../../protocol/wire.js'
 import type { ClientRequest, ConnectionRpcResult, RpcId, ServerResponse } from '@deepseek-ai/dsh-client-connection'
 import type { EnvironmentView, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/types'
-import { isRecord } from './ids.js'
+import { isRecord } from './virtual-ids.js'
 import type { TransportRouterOptions } from './index.js'
 
 export const API_MARKER = '/api/'

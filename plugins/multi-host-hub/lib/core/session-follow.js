@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { HubError, sessionFailureStatus, toHostError } from "../protocol/errors.js";
-import { MAX_FOLLOW_PENDING_FRAMES, MAX_PROMPT_LENGTH, MAX_SESSION_REQUEST_BYTES, READ_THROUGH_TURN } from "./constants.js";
+import { READ_THROUGH_TURN } from "./constants.js";
 import { errorResponse, isRecord, jsonResponse, normalizeHostId, normalizeSessionId } from "../protocol/http.js";
 
 // src/core/session-follow.ts

@@ -4,7 +4,7 @@ import { createMonitor } from './monitor.js'
 import { createRegistry } from './registry.js'
 import { createRemote } from './remote.js'
 import { createRoutes } from './routes.js'
-import { createMultiHostHubService } from './service.js'
+import { createMultiHostHubService } from './hub-service.js'
 import { createSessionFollow } from './session-follow.js'
 import { isRecord } from './util.js'
 import type { CreateHubDeps, HostEntry, HubRuntime, Monitor, SessionCompletion } from './types.js'
@@ -19,7 +19,7 @@ interface CoreLinks {
   invalidate(): void
 }
 
-export function createCore(deps: CreateHubDeps): HubRuntime {
+export function createHub(deps: CreateHubDeps): HubRuntime {
   const {
     credentials,
     logger = console,

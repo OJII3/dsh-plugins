@@ -1,5 +1,5 @@
-import { HostError, followSessionStatus, toHostError } from '../remote.js'
-import type { StatusStream } from '../remote.js'
+import { HostError, followSessionStatus, toHostError } from '../remote-host/api.js'
+import type { StatusStream } from '../remote-host/api.js'
 import { MAX_READ_RECORDS } from './constants.js'
 import { isRecord, normalizeReadState, sleep } from './util.js'
 import type { HostEntry, Monitor, ReadState } from './types.js'

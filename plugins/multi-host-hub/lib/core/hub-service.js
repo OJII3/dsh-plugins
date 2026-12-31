@@ -3,7 +3,7 @@ import { CACHE_INVALIDATING_ENDPOINTS, MAX_UPLOAD_MEDIA_TYPE_LENGTH, MAX_UPLOAD_
 import { HostError, HubError } from "../protocol/errors.js";
 import { isRecord, normalizeConnectionId, normalizeSessionId } from "../protocol/http.js";
 
-// src/core/service.ts
+// src/core/hub-service.ts
 function createMultiHostHubService(deps) {
 	function createRemote(hostId) {
 		async function call(endpoint, args, signal) {

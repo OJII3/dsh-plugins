@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isHostId } from '../protocol/ids.js'
-import { normalizeBaseUrl } from '../remote.js'
+import { normalizeBaseUrl } from '../remote-host/api.js'
 import { SCOPE } from './constants.js'
 import { HubError, normalizeName, readAuthFields, readPayload, readSaveDshToken, resolveHostUrl } from './util.js'
 import type { AuthModule } from './auth.js'

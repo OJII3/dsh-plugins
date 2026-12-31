@@ -1,6 +1,7 @@
 import type { HostConnectionFetch } from '@deepseek-ai/dsh-client-connection'
-import { SCOPE, createHub } from './hub.js'
-import type { CredentialsService } from './hub.js'
+import { SCOPE } from './core/constants.js'
+import { createHub } from './core/hub.js'
+import type { CredentialsService } from './core/types.js'
 import {
   AGGREGATE_PATH,
   HOSTS_PATH,

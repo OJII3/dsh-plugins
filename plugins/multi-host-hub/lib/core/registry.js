@@ -1,7 +1,7 @@
-import { HubError } from "../protocol/errors.js";
 import { randomUUID } from "node:crypto";
 import { isHostId } from "../protocol/ids.js";
-import { normalizeBaseUrl } from "../remote.js";
+import { HubError } from "../protocol/errors.js";
+import { normalizeBaseUrl } from "../remote-host/api.js";
 import { SCOPE } from "./constants.js";
 import { normalizeName, readAuthFields, readPayload, readSaveDshToken, resolveHostUrl } from "./util.js";
 

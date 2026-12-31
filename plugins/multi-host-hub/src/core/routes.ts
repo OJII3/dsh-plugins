@@ -3,15 +3,17 @@ import type { AggregateBody } from '../protocol/contracts.js'
 import { HostError } from '../protocol/errors.js'
 import {
   HubError,
-  callbackPage,
   errorResponse,
-  htmlResponse,
   isRecord,
   jsonResponse,
-  localeFromRequest,
   normalizeHostId,
   sessionFailureStatus,
 } from './util.js'
+import {
+  callbackPage,
+  htmlResponse,
+  localeFromRequest,
+} from './callback-page.js'
 import type {
   HostEntry,
   OAuthCallbackParams,

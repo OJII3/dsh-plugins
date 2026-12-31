@@ -29,7 +29,7 @@ import type {
 } from '@deepseek-ai/dsh-api-workspace-controller/types'
 import type { OfficeDocumentEvent } from '@deepseek-ai/dsh-client-ui-office-frame-forwarding/types'
 import type { SessionAutoResumeView } from '@deepseek-ai/dsh-session-auto-resume/types'
-import { parseVirtualSessionId } from '../../virtual-session.js'
+import { parseVirtualSessionId } from '../../protocol/ids.js'
 import {
   collectVirtualRefs,
   isRecord,
@@ -40,8 +40,8 @@ import {
   virtualizeRpcError,
   virtualizeStreamValue,
   virtualizeStructured,
-} from './ids.js'
-import type { VirtualRef } from './ids.js'
+} from './virtual-ids.js'
+import type { VirtualRef } from './virtual-ids.js'
 import { combineSignalWithTimeout, retryableStreamStatus } from './context.js'
 import type { TransportContext, WebSocketConstructor, WorkspaceSourceState } from './context.js'
 

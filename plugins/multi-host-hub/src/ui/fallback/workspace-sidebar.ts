@@ -1,6 +1,6 @@
 import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/types'
-import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from '../../virtual-session.js'
+import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from '../../protocol/ids.js'
 import { Fragment, h, useCallback, useEffect, useRef, useState } from '../react.js'
 import { REMOTE_PANEL_ID } from '../locale.js'
 import type { Translate } from '../locale.js'

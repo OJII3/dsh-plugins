@@ -63,7 +63,7 @@ const TRANSPORT_STREAM_END_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamEnd}`
 const TRANSPORT_UPLOAD_PATH = `${API_ROOT}${ROUTE_PATHS.transportUpload}`;
 const TRANSPORT_MARKER = "__DSH_MULTI_HOST_TRANSPORT__";
 
-// src/transport/browser/ids.ts
+// src/transport/browser/virtual-ids.ts
 const ID_KEYS = [
 	"sessionId",
 	"agentId",

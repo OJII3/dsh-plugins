@@ -4,12 +4,12 @@ import { createMonitor } from "./monitor.js";
 import { createRegistry } from "./registry.js";
 import { createRemote } from "./remote.js";
 import { createRoutes } from "./routes.js";
-import { createMultiHostHubService } from "./service.js";
+import { createMultiHostHubService } from "./hub-service.js";
 import { createSessionFollow } from "./session-follow.js";
 import { isRecord } from "../protocol/http.js";
 
-// src/core/runtime.ts
-function createCore(deps) {
+// src/core/hub.ts
+function createHub(deps) {
 	const { credentials, logger = console, fetchImpl = fetch, now = () => Date.now() } = deps;
 	if (credentials === void 0 || credentials === null) throw new Error("multi-host-hub: credentials service is required");
 	const warn = (message) => {
@@ -149,4 +149,4 @@ function createCore(deps) {
 	};
 }
 
-export { createCore };
+export { createHub };

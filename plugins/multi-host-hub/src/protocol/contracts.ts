@@ -1,5 +1,6 @@
 import { REMOTE_EVENT_RESULT_ENDPOINT, REMOTE_EVENT_STREAM_ENDPOINT } from './wire.js'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { RemoteRpcResult } from './errors.js'
 
 export const TRANSPORT_RPC_PREFIXES = [
   'session/',
@@ -293,3 +294,37 @@ export type TransportStreamFrame =
   | { type: 'item'; value: unknown }
   | { type: 'end' }
   | { type: 'error'; error: TransportErrorFrame }
+
+export interface SessionCompletion {
+  hostId: string
+  sessionId: string
+  completedTurn: number
+  failed: boolean
+}
+
+export interface StatusStream {
+  on(event: 'item' | 'error' | 'end' | 'close', handler: (value?: unknown) => void): void
+  cancel(): void
+  sendItem?(value: unknown): void
+  sendEnd?(): void
+}
+
+export interface MultiHostRemote {
+  listSessions(signal?: AbortSignal): Promise<unknown[]>
+  call(endpoint: string, args: object, signal?: AbortSignal): Promise<RemoteRpcResult>
+  openStream(endpoint: string, args: object, signal?: AbortSignal): Promise<StatusStream>
+  openEvents(connectionId: string, signal?: AbortSignal): Promise<StatusStream>
+  eventsResult(connectionId: string, args: object, signal?: AbortSignal): Promise<unknown>
+  upload(sessionId: string, query: UploadQuery, body: Request): Promise<Response>
+}
+
+export interface MultiHostHub {
+  hosts(): HostView[]
+  refreshHosts(): Promise<void>
+  invalidateAggregate(): void
+  onInvalidate(listener: () => void): () => void
+  onSessionCompleted(listener: (completion: SessionCompletion) => void): () => void
+  remote(hostId: string): MultiHostRemote | null
+  hasEventConnection(hostId: string, connectionId: string): boolean
+  hostFingerprint(hostId: string): string | null
+}

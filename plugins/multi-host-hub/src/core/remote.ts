@@ -9,10 +9,10 @@ import {
   joinUrl,
   listSessions as listRemoteSessions,
   rpcCall,
-} from '../remote.js'
+} from '../remote-host/api.js'
 import { HostError, HubError, toHostError } from '../protocol/errors.js'
 import type { RemoteRpcResult } from '../protocol/errors.js'
-import type { StatusStream } from '../protocol/service.js'
+import type { StatusStream } from '../protocol/contracts.js'
 import type { EventConnection, HostEntry, Monitor } from './types.js'
 
 export interface RemoteDeps {
