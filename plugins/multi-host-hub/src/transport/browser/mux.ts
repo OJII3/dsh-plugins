@@ -273,6 +273,20 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     pendingEventFrames = []
     for (const frame of frames) emitMessage(frame)
   }
+  const emitSyntheticSessionAdded = (items: unknown[]): boolean => {
+    if (socketClosed || eventsStreamId === null) return false
+    let emitted = false
+    for (const item of items) {
+      if (!isRecord(item) || typeof item.sessionId !== 'string' || item.sessionId === '') continue
+      emitEventValue({ type: 'emit', event: 'api-session/added', args: [item] })
+      emitted = true
+    }
+    return emitted
+  }
+  context.setRemoteSessionEmitter(emitSyntheticSessionAdded)
+  const clearRemoteSessionEmitter = (): void => {
+    context.clearRemoteSessionEmitter(emitSyntheticSessionAdded)
+  }
   const clearRemoteEventRetry = (host: RemoteEventHost): void => {
     if (host.retryTimer === null) return
     clearTimeout(host.retryTimer)
@@ -1973,6 +1987,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     real.addEventListener('error', (event: any) => dispatch('error', event ?? {}))
     real.addEventListener('close', (event: any) => {
       socketClosed = true
+      clearRemoteSessionEmitter()
       abortRemoteStreams()
       abortComposedStreams()
       abortRemoteEvents()
@@ -1985,6 +2000,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     real.onerror = (event: any) => dispatch('error', event ?? {})
     real.onclose = (event: any) => {
       socketClosed = true
+      clearRemoteSessionEmitter()
       abortRemoteStreams()
       abortComposedStreams()
       abortRemoteEvents()
@@ -2000,6 +2016,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     send,
     close(code?: number, reason?: string) {
       socketClosed = true
+      clearRemoteSessionEmitter()
       abortRemoteStreams()
       abortComposedStreams()
       abortRemoteEvents()

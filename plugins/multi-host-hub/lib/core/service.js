@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { CACHE_INVALIDATING_ENDPOINTS, MAX_UPLOAD_MEDIA_TYPE_LENGTH, MAX_UPLOAD_NAME_LENGTH, isAllowedRpcEndpoint, isAllowedStreamEndpoint, normalizeUploadParam } from "../protocol/contracts.js";
 import { HostError, HubError } from "../protocol/errors.js";
 import { isRecord, normalizeConnectionId, normalizeSessionId } from "../protocol/http.js";
@@ -76,7 +77,12 @@ function createMultiHostHubService(deps) {
 		onInvalidate: (listener) => deps.onInvalidate(listener),
 		onSessionCompleted: (listener) => deps.onSessionCompleted(listener),
 		remote: (hostId) => deps.findHost(hostId) === void 0 ? null : createRemote(hostId),
-		hasEventConnection: (hostId, connectionId) => deps.hasEventConnection(hostId, connectionId)
+		hasEventConnection: (hostId, connectionId) => deps.hasEventConnection(hostId, connectionId),
+		hostFingerprint: (hostId) => {
+			const host = deps.findHost(hostId);
+			if (host === void 0) return null;
+			return createHash("sha256").update(`${host.url}\u0000${host.dshToken}`).digest("hex");
+		}
 	};
 }
 
