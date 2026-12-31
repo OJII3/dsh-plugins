@@ -425,11 +425,13 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 		const eventsRefreshMs = typeof options.eventsRefreshMs === "number" && Number.isFinite(options.eventsRefreshMs) ? Math.max(0, options.eventsRefreshMs) : 15e3;
 		const eventsRetryMs = typeof options.eventsRetryMs === "number" && Number.isFinite(options.eventsRetryMs) ? Math.max(1, options.eventsRetryMs) : 2e3;
 		const eventsRetryMaxMs = typeof options.eventsRetryMaxMs === "number" && Number.isFinite(options.eventsRetryMaxMs) ? Math.max(eventsRetryMs, options.eventsRetryMaxMs) : Math.max(eventsRetryMs, 3e4);
-		const sessionsTimeoutMs = typeof options.sessionsTimeoutMs === "number" && Number.isFinite(options.sessionsTimeoutMs) ? Math.max(1, options.sessionsTimeoutMs) : 6e3;
+		const sessionsTimeoutMs = typeof options.sessionsTimeoutMs === "number" && Number.isFinite(options.sessionsTimeoutMs) ? Math.max(1, options.sessionsTimeoutMs) : 8e3;
 		const eventsHostsTimeoutMs = typeof options.eventsHostsTimeoutMs === "number" && Number.isFinite(options.eventsHostsTimeoutMs) ? Math.max(1, options.eventsHostsTimeoutMs) : 5e3;
 		const baselineTimeoutOption = options.baselineTimeoutMs ?? options.streamBaselineTimeoutMs;
 		const baselineTimeoutMs = typeof baselineTimeoutOption === "number" && Number.isFinite(baselineTimeoutOption) ? Math.max(1, baselineTimeoutOption) : 2e3;
 		const eventMap = /* @__PURE__ */ new Map();
+		let remoteSessionEmitter = null;
+		const remoteSessionEmitterWaiters = /* @__PURE__ */ new Set();
 		const workspacePathOwners = /* @__PURE__ */ new Map();
 		const localWorkspacePathOwners = /* @__PURE__ */ new Map();
 		const ownerHostEntries = (owner, hostId) => {
@@ -547,7 +549,35 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			removeOwnerHostEnvironmentPath,
 			clearOwnerHostWorkspacePaths,
 			releaseOwnerWorkspacePaths,
-			setLocalWorkspacePathsFromSource
+			setLocalWorkspacePathsFromSource,
+			setRemoteSessionEmitter(emitter) {
+				remoteSessionEmitter = emitter;
+				if (emitter !== null) for (const waiter of [...remoteSessionEmitterWaiters]) {
+					remoteSessionEmitterWaiters.delete(waiter);
+					try {
+						waiter();
+					} catch {}
+				}
+			},
+			clearRemoteSessionEmitter(emitter) {
+				if (remoteSessionEmitter === emitter) remoteSessionEmitter = null;
+			},
+			hasRemoteSessionEmitter() {
+				return remoteSessionEmitter !== null;
+			},
+			emitRemoteSessionsAdded(items) {
+				return remoteSessionEmitter === null ? false : remoteSessionEmitter(items);
+			},
+			whenRemoteSessionEmitter(listener) {
+				if (remoteSessionEmitter !== null) {
+					listener();
+					return () => {};
+				}
+				remoteSessionEmitterWaiters.add(listener);
+				return () => {
+					remoteSessionEmitterWaiters.delete(listener);
+				};
+			}
 		};
 	}
 
@@ -560,55 +590,233 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 	const FILE_UPLOAD_PATH = "/api/session/uploadFileBinary";
 
 // src/transport/browser/fetch.ts
+	const SESSION_LIST_RETRY_DELAY_MS = 250;
+	const SESSION_LIST_MAX_ATTEMPTS = 2;
+	const MAX_SESSION_RECOVERY_ATTEMPTS = 5;
 	function createFetchRouter(context) {
-		const { originalFetch, hubUrl, eventMap, sessionsTimeoutMs, eventsHostsTimeoutMs, hostForResourcePath, isLocalWorkspaceResourcePath, currentBaseURI } = context;
-		const handleSessionList = async (input, init, request) => {
-			const hubSignal = combineSignalWithTimeout(init?.signal, sessionsTimeoutMs);
-			const hubItemsPromise = (async () => {
-				try {
-					const hubInit = {
-						method: "GET",
-						headers: { accept: "application/json" },
-						cache: "no-store"
-					};
-					if (hubSignal !== void 0) hubInit.signal = hubSignal;
-					const response = await originalFetch(hubUrl(ROUTE_PATHS.transportSessions), hubInit);
-					if (!response.ok) return null;
-					const data = await response.json();
-					if (!isRecord(data) || !Array.isArray(data.hosts)) return null;
-					return collectRemoteSessionItems(data.hosts);
-				} catch {
-					return null;
+		const { originalFetch, hubUrl, eventMap, sessionsTimeoutMs, eventsHostsTimeoutMs, eventsRetryMs, eventsRetryMaxMs, hostForResourcePath, isLocalWorkspaceResourcePath, currentBaseURI } = context;
+		const sleep = (ms, signal) => {
+			if (ms <= 0) return Promise.resolve();
+			return new Promise((resolve) => {
+				let timer = null;
+				const finish = () => {
+					if (timer !== null) {
+						clearTimeout(timer);
+						timer = null;
+					}
+					if (signal !== void 0 && signal !== null) signal.removeEventListener("abort", finish);
+					resolve();
+				};
+				timer = setTimeout(finish, ms);
+				if (signal !== void 0 && signal !== null) {
+					if (signal.aborted) finish();
+					else signal.addEventListener("abort", finish, { once: true });
 				}
-			})();
+			});
+		};
+		const readHubSessionsOnce = async (signal) => {
+			try {
+				const hubInit = {
+					method: "GET",
+					headers: { accept: "application/json" },
+					cache: "no-store"
+				};
+				if (signal !== void 0) hubInit.signal = signal;
+				const response = await originalFetch(hubUrl(ROUTE_PATHS.transportSessions), hubInit);
+				if (!response.ok) return null;
+				const data = await response.json();
+				if (!isRecord(data) || !Array.isArray(data.hosts)) return null;
+				let incomplete = false;
+				for (const host of data.hosts) {
+					if (!isRecord(host) || typeof host.id !== "string" || host.id === "" || !Array.isArray(host.items)) {
+						incomplete = true;
+						continue;
+					}
+					if (host.error !== null && host.error !== void 0) incomplete = true;
+					if (host.stale === true) incomplete = true;
+				}
+				return {
+					items: collectRemoteSessionItems(data.hosts),
+					incomplete
+				};
+			} catch {
+				return null;
+			}
+		};
+		const fetchHubSessions = async (signal) => {
+			const deadline = Date.now() + sessionsTimeoutMs;
+			let last = null;
+			let delayMs = SESSION_LIST_RETRY_DELAY_MS;
+			for (let attempt = 0; attempt < SESSION_LIST_MAX_ATTEMPTS; attempt += 1) {
+				if (signal?.aborted === true) break;
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) break;
+				const attemptSignal = combineSignalWithTimeout(signal, remaining);
+				const result = await readHubSessionsOnce(attemptSignal);
+				if (result !== null) {
+					last = result;
+					if (!result.incomplete || result.items.length > 0) break;
+				}
+				if (attempt === 1) break;
+				const wait = Math.min(delayMs, deadline - Date.now());
+				if (wait <= 0) break;
+				await sleep(wait, signal);
+				delayMs *= 2;
+			}
+			if (last === null) return {
+				items: null,
+				incomplete: true
+			};
+			return {
+				items: last.items,
+				incomplete: last.incomplete
+			};
+		};
+		const remoteSessionId = (item) => {
+			if (!isRecord(item) || typeof item.sessionId !== "string" || item.sessionId === "") return null;
+			return item.sessionId;
+		};
+		let deliveredRemoteIds = /* @__PURE__ */ new Set();
+		let recoveryTimer = null;
+		let recoveryWaitUnsubscribe = null;
+		let recoveryDelayMs = eventsRetryMs;
+		let recoveryAttempts = 0;
+		let recoveryToken = 0;
+		const setDeliveredRemoteItems = (items) => {
+			deliveredRemoteIds = /* @__PURE__ */ new Set();
+			for (const item of items) {
+				const id = remoteSessionId(item);
+				if (id !== null) deliveredRemoteIds.add(id);
+			}
+		};
+		function resetRecoveryBackoff() {
+			recoveryAttempts = 0;
+			recoveryDelayMs = eventsRetryMs;
+		}
+		function clearRecoveryWait() {
+			if (recoveryWaitUnsubscribe === null) return;
+			const unsubscribe = recoveryWaitUnsubscribe;
+			recoveryWaitUnsubscribe = null;
+			try {
+				unsubscribe();
+			} catch {}
+		}
+		function stopSessionRecovery() {
+			recoveryToken += 1;
+			if (recoveryTimer !== null) {
+				clearTimeout(recoveryTimer);
+				recoveryTimer = null;
+			}
+			clearRecoveryWait();
+			resetRecoveryBackoff();
+		}
+		function waitForRecoveryEmitter(token) {
+			if (token !== recoveryToken) return;
+			clearRecoveryWait();
+			let fired = false;
+			const unsubscribe = context.whenRemoteSessionEmitter(() => {
+				fired = true;
+				recoveryWaitUnsubscribe = null;
+				if (token !== recoveryToken) return;
+				performSessionRecovery(token);
+			});
+			if (!fired) recoveryWaitUnsubscribe = unsubscribe;
+		}
+		async function performSessionRecovery(token) {
+			if (token !== recoveryToken) return;
+			if (!context.hasRemoteSessionEmitter()) {
+				waitForRecoveryEmitter(token);
+				return;
+			}
+			const result = await fetchHubSessions(void 0);
+			if (token !== recoveryToken) return;
+			if (result.items !== null) {
+				const missing = result.items.filter((item) => {
+					const id = remoteSessionId(item);
+					return id !== null && !deliveredRemoteIds.has(id);
+				});
+				if (missing.length > 0 && context.emitRemoteSessionsAdded(missing)) for (const item of missing) {
+					const id = remoteSessionId(item);
+					if (id !== null) deliveredRemoteIds.add(id);
+				}
+			}
+			if (result.items !== null && !result.incomplete && result.items !== null && result.items.every((item) => {
+				const id = remoteSessionId(item);
+				return id === null || deliveredRemoteIds.has(id);
+			}) || recoveryAttempts >= MAX_SESSION_RECOVERY_ATTEMPTS) {
+				resetRecoveryBackoff();
+				return;
+			}
+			scheduleSessionRecovery();
+		}
+		function scheduleSessionRecovery() {
+			if (recoveryTimer !== null || recoveryWaitUnsubscribe !== null) return;
+			const token = recoveryToken;
+			recoveryAttempts += 1;
+			const delay = recoveryDelayMs;
+			recoveryDelayMs = Math.min(eventsRetryMaxMs, Math.max(eventsRetryMs, recoveryDelayMs * 2));
+			recoveryTimer = setTimeout(() => {
+				recoveryTimer = null;
+				if (token !== recoveryToken) return;
+				if (!context.hasRemoteSessionEmitter()) {
+					waitForRecoveryEmitter(token);
+					return;
+				}
+				performSessionRecovery(token);
+			}, delay);
+		}
+		const handleSessionList = async (input, init, request) => {
+			stopSessionRecovery();
+			const hubPromise = fetchHubSessions(init?.signal);
 			let local;
 			let text;
 			try {
 				local = await originalFetch(input, init);
 				text = await local.text();
 			} catch (error) {
-				const remoteItems = await hubItemsPromise;
-				if (remoteItems === null) throw error;
+				const hub = await hubPromise;
+				const remoteItems = hub.items;
+				if (remoteItems === null) {
+					if (hub.incomplete) scheduleSessionRecovery();
+					throw error;
+				}
+				setDeliveredRemoteItems(remoteItems);
+				if (hub.incomplete) scheduleSessionRecovery();
 				return jsonServerResponse(request.rpcId, {
 					ok: true,
 					value: { items: remoteItems }
 				});
 			}
-			const remoteItems = await hubItemsPromise;
-			const localOnly = () => rebuiltResponse(local, text);
-			if (!local.ok) return localOnly();
+			const hub = await hubPromise;
+			const remoteItems = hub.items;
+			const remoteOnly = (items) => {
+				setDeliveredRemoteItems(items);
+				if (hub.incomplete) scheduleSessionRecovery();
+				return jsonServerResponse(request.rpcId, {
+					ok: true,
+					value: { items }
+				});
+			};
+			const localOnly = () => {
+				setDeliveredRemoteItems([]);
+				if (hub.incomplete) scheduleSessionRecovery();
+				return rebuiltResponse(local, text);
+			};
+			if (!local.ok) return remoteItems === null ? localOnly() : remoteOnly(remoteItems);
 			let envelope;
 			try {
 				envelope = JSON.parse(text);
 			} catch {
-				return localOnly();
+				return remoteItems === null ? localOnly() : remoteOnly(remoteItems);
 			}
-			if (!isRecord(envelope) || envelope.type !== "server-response" || envelope.rpcId !== request.rpcId) return localOnly();
+			if (!isRecord(envelope) || envelope.type !== "server-response" || envelope.rpcId !== request.rpcId) return remoteItems === null ? localOnly() : remoteOnly(remoteItems);
 			const result = envelope.result;
-			if (!isRecord(result) || result.ok !== true) return localOnly();
+			if (!isRecord(result) || result.ok !== true) return remoteItems === null ? localOnly() : remoteOnly(remoteItems);
 			const value = result.value;
-			if (!isRecord(value) || !Array.isArray(value.items)) return localOnly();
+			if (!isRecord(value) || !Array.isArray(value.items)) return remoteItems === null ? localOnly() : remoteOnly(remoteItems);
 			if (remoteItems === null) return localOnly();
+			setDeliveredRemoteItems(remoteItems);
+			if (hub.incomplete) scheduleSessionRecovery();
 			const merged = {
 				...envelope,
 				rpcId: request.rpcId,
@@ -1090,6 +1298,24 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			const frames = pendingEventFrames;
 			pendingEventFrames = [];
 			for (const frame of frames) emitMessage(frame);
+		};
+		const emitSyntheticSessionAdded = (items) => {
+			if (socketClosed || eventsStreamId === null) return false;
+			let emitted = false;
+			for (const item of items) {
+				if (!isRecord(item) || typeof item.sessionId !== "string" || item.sessionId === "") continue;
+				emitEventValue({
+					type: "emit",
+					event: "api-session/added",
+					args: [item]
+				});
+				emitted = true;
+			}
+			return emitted;
+		};
+		context.setRemoteSessionEmitter(emitSyntheticSessionAdded);
+		const clearRemoteSessionEmitter = () => {
+			context.clearRemoteSessionEmitter(emitSyntheticSessionAdded);
 		};
 		const clearRemoteEventRetry = (host) => {
 			if (host.retryTimer === null) return;
@@ -2824,6 +3050,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			real.addEventListener("error", (event) => dispatch("error", event ?? {}));
 			real.addEventListener("close", (event) => {
 				socketClosed = true;
+				clearRemoteSessionEmitter();
 				abortRemoteStreams();
 				abortComposedStreams();
 				abortRemoteEvents();
@@ -2836,6 +3063,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			real.onerror = (event) => dispatch("error", event ?? {});
 			real.onclose = (event) => {
 				socketClosed = true;
+				clearRemoteSessionEmitter();
 				abortRemoteStreams();
 				abortComposedStreams();
 				abortRemoteEvents();
@@ -2850,6 +3078,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			send,
 			close(code, reason) {
 				socketClosed = true;
+				clearRemoteSessionEmitter();
 				abortRemoteStreams();
 				abortComposedStreams();
 				abortRemoteEvents();

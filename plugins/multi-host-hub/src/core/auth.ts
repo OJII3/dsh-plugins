@@ -46,6 +46,27 @@ export interface AuthModule {
   dispose(): void
 }
 
+function abortFailure(signal: AbortSignal): HostError {
+  const reason = signal.reason
+  if (reason instanceof HostError) return reason
+  return new HostError('timeout', '')
+}
+
+async function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return promise
+  if (signal.aborted) throw abortFailure(signal)
+  let onAbort: (() => void) | null = null
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(abortFailure(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    return await Promise.race([promise, aborted])
+  } finally {
+    if (onAbort !== null) signal.removeEventListener('abort', onAbort)
+  }
+}
+
 export function createAuth(deps: AuthDeps): AuthModule {
   const { credentials, fetchImpl, now, warn } = deps
   const oauthStates = new Map<string, OAuthState>()
@@ -122,28 +143,30 @@ export function createAuth(deps: AuthDeps): AuthModule {
   ): Promise<string> {
     const current = dshCookies.get(host.id)
     if (current !== undefined && current.expiresAt - 60000 > now()) return current.cookie
-    const pendingExisting = dshCookiePending.get(host.id)
-    if (pendingExisting !== undefined) return pendingExisting
-    const generation = hostGenerations.get(host.id) ?? 0
-    const pending = (async () => {
-      const connection = await exchangeDshSession(host.url, auth, signal, fetchImpl, 'answer')
-      if ((hostGenerations.get(host.id) ?? 0) !== generation) {
-        throw new HostError('auth-failed', 'host changed during DSH session exchange')
+    if (signal?.aborted === true) throw abortFailure(signal)
+    let pending = dshCookiePending.get(host.id)
+    if (pending === undefined) {
+      const generation = hostGenerations.get(host.id) ?? 0
+      pending = (async () => {
+        const connection = await exchangeDshSession(host.url, auth, undefined, fetchImpl, 'answer')
+        if ((hostGenerations.get(host.id) ?? 0) !== generation) {
+          throw new HostError('auth-failed', 'host changed during DSH session exchange')
+        }
+        dshCookies.set(host.id, connection)
+        await persistDshCookie(host.id, connection, generation)
+        if ((hostGenerations.get(host.id) ?? 0) !== generation) {
+          await invalidateDshCookie(host.id, connection.cookie)
+          throw new HostError('auth-failed', 'host changed during DSH session exchange')
+        }
+        return connection.cookie
+      })()
+      dshCookiePending.set(host.id, pending)
+      const cleanup = (): void => {
+        if (dshCookiePending.get(host.id) === pending) dshCookiePending.delete(host.id)
       }
-      dshCookies.set(host.id, connection)
-      await persistDshCookie(host.id, connection, generation)
-      if ((hostGenerations.get(host.id) ?? 0) !== generation) {
-        await invalidateDshCookie(host.id, connection.cookie)
-        throw new HostError('auth-failed', 'host changed during DSH session exchange')
-      }
-      return connection.cookie
-    })()
-    dshCookiePending.set(host.id, pending)
-    try {
-      return await pending
-    } finally {
-      if (dshCookiePending.get(host.id) === pending) dshCookiePending.delete(host.id)
+      void pending.then(cleanup, cleanup)
     }
+    return raceWithSignal(pending, signal)
   }
 
   function pruneOAuthFlows(nowMs: number): void {
@@ -270,40 +293,46 @@ export function createAuth(deps: AuthDeps): AuthModule {
     return oauthFlows.get(state)
   }
 
-  async function refreshOAuth(host: { id: string }, state: OAuthState, signal: AbortSignal): Promise<string> {
+  async function refreshOAuth(host: { id: string }, state: OAuthState): Promise<string> {
     if (state.refreshing !== null) return state.refreshing
+    const generation = hostGenerations.get(host.id) ?? 0
+    const changed = (): boolean => (hostGenerations.get(host.id) ?? 0) !== generation
     const pending = (async () => {
       try {
         const tokens = await refreshOAuthToken(state.tokenEndpoint, {
           clientId: state.clientId,
           refreshToken: state.refreshToken,
-        }, fetchImpl, signal)
+        }, fetchImpl)
+        if (changed()) throw new HostError('auth-failed', 'host changed during OAuth refresh')
         state.accessToken = tokens.accessToken
         state.refreshToken = tokens.refreshToken === '' ? state.refreshToken : tokens.refreshToken
         state.expiresAt = now() + tokens.expiresIn * 1000
-        await persistOAuth(host.id, state)
+        await persistOAuth(host.id, state, generation)
+        if (changed()) throw new HostError('auth-failed', 'host changed during OAuth refresh')
         return state.accessToken
       } catch (error) {
+        if (error instanceof HostError) throw error
         if (error instanceof OAuthError) {
           if (error.network) {
             const timedOut = error.detail.includes('timed out') || error.detail.includes('aborted')
             throw new HostError(timedOut ? 'timeout' : 'unreachable', error.detail)
           }
+          if (changed()) throw new HostError('auth-failed', 'host changed during OAuth refresh')
           state.accessToken = ''
           state.refreshToken = ''
           state.expiresAt = 0
-          await persistOAuth(host.id, state)
+          await persistOAuth(host.id, state, generation)
           throw new HostError('access-required', error.detail)
         }
         throw toHostError(error)
       }
     })()
     state.refreshing = pending
-    try {
-      return await pending
-    } finally {
+    const cleanup = (): void => {
       if (state.refreshing === pending) state.refreshing = null
     }
+    void pending.then(cleanup, cleanup)
+    return pending
   }
 
   async function authFor(host: HostEntry, signal: AbortSignal | undefined, forceAccess = false): Promise<{ dshToken: string; accessToken: string }> {
@@ -315,7 +344,8 @@ export function createAuth(deps: AuthDeps): AuthModule {
       return { dshToken: host.dshToken, accessToken: state.accessToken }
     }
     if (state.refreshToken !== '') {
-      const accessToken = await refreshOAuth(host, state, signal ?? new AbortController().signal)
+      if (signal?.aborted === true) throw abortFailure(signal)
+      const accessToken = await raceWithSignal(refreshOAuth(host, state), signal)
       return { dshToken: host.dshToken, accessToken }
     }
     if (state.accessToken !== '' && state.expiresAt > nowMs) {
@@ -324,9 +354,10 @@ export function createAuth(deps: AuthDeps): AuthModule {
     throw new HostError('access-required', 'Cloudflare Access re-authentication is required.')
   }
 
-  async function persistOAuth(hostId: string, state: OAuthState): Promise<void> {
+  async function persistOAuth(hostId: string, state: OAuthState, generation?: number): Promise<void> {
     try {
       await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+        if (generation !== undefined && (hostGenerations.get(hostId) ?? 0) !== generation) return undefined
         if (current === undefined || !isRecord(current.payload)) return undefined
         return { ...current, payload: { ...current.payload, oauth: snapshotOAuth(state) } }
       })

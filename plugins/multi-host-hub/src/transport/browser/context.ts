@@ -48,6 +48,11 @@ export interface TransportContext {
   clearOwnerHostWorkspacePaths: (owner: object, hostId: string) => void
   releaseOwnerWorkspacePaths: (owner: object) => void
   setLocalWorkspacePathsFromSource: (owner: object, source: WorkspaceSourceState) => void
+  setRemoteSessionEmitter: (emitter: ((items: unknown[]) => boolean) | null) => void
+  clearRemoteSessionEmitter: (emitter: (items: unknown[]) => boolean) => void
+  hasRemoteSessionEmitter: () => boolean
+  emitRemoteSessionsAdded: (items: unknown[]) => boolean
+  whenRemoteSessionEmitter: (listener: () => void) => () => void
 }
 
 export function combineSignalWithTimeout(signal: AbortSignal | null | undefined, timeoutMs: number): AbortSignal | undefined {
@@ -147,7 +152,7 @@ export function createTransportContext(options: TransportRouterOptions = {}): Tr
     : Math.max(eventsRetryMs, 30000)
   const sessionsTimeoutMs = typeof options.sessionsTimeoutMs === 'number' && Number.isFinite(options.sessionsTimeoutMs)
     ? Math.max(1, options.sessionsTimeoutMs)
-    : 6000
+    : 8000
   const eventsHostsTimeoutMs = typeof options.eventsHostsTimeoutMs === 'number' && Number.isFinite(options.eventsHostsTimeoutMs)
     ? Math.max(1, options.eventsHostsTimeoutMs)
     : 5000
@@ -156,6 +161,8 @@ export function createTransportContext(options: TransportRouterOptions = {}): Tr
     ? Math.max(1, baselineTimeoutOption)
     : 2000
   const eventMap = new Map<string, EventMapEntry>()
+  let remoteSessionEmitter: ((items: unknown[]) => boolean) | null = null
+  const remoteSessionEmitterWaiters = new Set<() => void>()
   const workspacePathOwners = new Map<object, Map<string, Map<string, Set<string>>>>()
   const localWorkspacePathOwners = new Map<object, Set<string>>()
 
@@ -290,5 +297,31 @@ export function createTransportContext(options: TransportRouterOptions = {}): Tr
     clearOwnerHostWorkspacePaths,
     releaseOwnerWorkspacePaths,
     setLocalWorkspacePathsFromSource,
+    setRemoteSessionEmitter(emitter) {
+      remoteSessionEmitter = emitter
+      if (emitter !== null) {
+        for (const waiter of [...remoteSessionEmitterWaiters]) {
+          remoteSessionEmitterWaiters.delete(waiter)
+          try { waiter() } catch {}
+        }
+      }
+    },
+    clearRemoteSessionEmitter(emitter) {
+      if (remoteSessionEmitter === emitter) remoteSessionEmitter = null
+    },
+    hasRemoteSessionEmitter() {
+      return remoteSessionEmitter !== null
+    },
+    emitRemoteSessionsAdded(items) {
+      return remoteSessionEmitter === null ? false : remoteSessionEmitter(items)
+    },
+    whenRemoteSessionEmitter(listener) {
+      if (remoteSessionEmitter !== null) {
+        listener()
+        return () => {}
+      }
+      remoteSessionEmitterWaiters.add(listener)
+      return () => { remoteSessionEmitterWaiters.delete(listener) }
+    },
   }
 }

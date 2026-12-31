@@ -37,7 +37,9 @@ const MAX_TRANSPORT_RPC_BYTES = 1024 * 1024
 const MAX_TRANSPORT_STREAM_BYTES = 256 * 1024
 const MAX_TRANSPORT_STREAM_ITEM_BYTES = 256 * 1024
 const MAX_TRANSPORT_PENDING_FRAMES = 1000
-const DEFAULT_TRANSPORT_SESSIONS_TIMEOUT_MS = 2500
+const DEFAULT_TRANSPORT_SESSIONS_TIMEOUT_MS = 5000
+const BACKGROUND_SESSIONS_TIMEOUT_MS = 15000
+const DEFAULT_TRANSPORT_SESSIONS_FRESHNESS_MS = 5000
 const DEFAULT_TRANSPORT_SESSIONS_MAX_PER_HOST = 10000
 
 interface TransportStreamConnection {
@@ -53,11 +55,13 @@ export const inject = ['connection', 'multiHostHub']
 export interface Config {
   transportSessionsMaxPerHost?: number
   transportSessionsTimeoutMs?: number
+  transportSessionsFreshnessMs?: number
 }
 
 export const Config: z<Config> = z.object({
   transportSessionsMaxPerHost: z.natural().min(1).default(DEFAULT_TRANSPORT_SESSIONS_MAX_PER_HOST),
   transportSessionsTimeoutMs: z.natural().min(1).default(DEFAULT_TRANSPORT_SESSIONS_TIMEOUT_MS),
+  transportSessionsFreshnessMs: z.natural().min(1).default(DEFAULT_TRANSPORT_SESSIONS_FRESHNESS_MS),
 })
 
 interface TransportContext {
@@ -73,11 +77,13 @@ interface TransportContext {
 interface ResolvedConfig {
   sessionsMaxPerHost: number
   sessionsTimeoutMs: number
+  sessionsFreshnessMs: number
 }
 
 function resolveConfig(config: Config | undefined): ResolvedConfig {
   const timeoutRaw = config?.transportSessionsTimeoutMs
   const maxRaw = config?.transportSessionsMaxPerHost
+  const freshnessRaw = config?.transportSessionsFreshnessMs
   return {
     sessionsTimeoutMs: typeof timeoutRaw === 'number' && Number.isFinite(timeoutRaw)
       ? Math.max(1, timeoutRaw)
@@ -85,16 +91,21 @@ function resolveConfig(config: Config | undefined): ResolvedConfig {
     sessionsMaxPerHost: typeof maxRaw === 'number' && Number.isFinite(maxRaw)
       ? Math.max(1, Math.floor(maxRaw))
       : DEFAULT_TRANSPORT_SESSIONS_MAX_PER_HOST,
+    sessionsFreshnessMs: typeof freshnessRaw === 'number' && Number.isFinite(freshnessRaw)
+      ? Math.max(1, freshnessRaw)
+      : DEFAULT_TRANSPORT_SESSIONS_FRESHNESS_MS,
   }
 }
 
 export function apply(ctx: TransportContext, config: Config = {}): void {
-  const { sessionsTimeoutMs, sessionsMaxPerHost } = resolveConfig(config)
+  const { sessionsTimeoutMs, sessionsMaxPerHost, sessionsFreshnessMs } = resolveConfig(config)
   const hub = ctx.multiHostHub
 
   let sessionsCache: { at: number; body: TransportSessionsBody } | null = null
   let sessionsInFlight: Promise<TransportSessionsBody> | null = null
   let sessionsGeneration = 0
+  const lastSessions = new Map<string, { fingerprint: string; items: unknown[]; error: { code: string; detail: string } | null; at: number }>()
+  const activeListings = new Map<string, { fingerprint: string; promise: Promise<unknown[]>; controller: AbortController }>()
   let disposed = false
   const streamConnections = new Map<string, TransportStreamConnection>()
   const openStreams = new Set<{ stop: () => void }>()
@@ -106,6 +117,70 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
 
   const unsubscribe = hub.onInvalidate(clearSessionsCache)
 
+  function updateLastSessions(hostId: string, fingerprint: string, rows: unknown[]): void {
+    if (disposed) return
+    const host = hub.hosts().find(entry => entry.id === hostId)
+    if (host === undefined) return
+    if (hub.hostFingerprint(hostId) !== fingerprint) return
+    lastSessions.set(hostId, { fingerprint, items: rows.slice(0, sessionsMaxPerHost), error: null, at: Date.now() })
+  }
+
+  function updateLastSessionsError(hostId: string, fingerprint: string, failure: HostError): void {
+    if (disposed) return
+    const host = hub.hosts().find(entry => entry.id === hostId)
+    if (host === undefined) return
+    if (hub.hostFingerprint(hostId) !== fingerprint) return
+    const cached = lastSessions.get(hostId)
+    if (cached === undefined) return
+    lastSessions.set(hostId, { ...cached, error: { code: failure.code, detail: failure.detail } })
+  }
+
+  function startHostListing(hostId: string, fingerprint: string, remote: MultiHostRemote): Promise<unknown[]> {
+    const existing = activeListings.get(hostId)
+    if (existing !== undefined && existing.fingerprint === fingerprint) return existing.promise
+    if (existing !== undefined) {
+      try { existing.controller.abort() } catch {}
+    }
+    const controller = new AbortController()
+    const backgroundMs = Math.max(sessionsTimeoutMs, BACKGROUND_SESSIONS_TIMEOUT_MS)
+    const timeout = AbortSignal.timeout(backgroundMs)
+    const signal = typeof AbortSignal.any === 'function' ? AbortSignal.any([controller.signal, timeout]) : timeout
+    const promise = remote.listSessions(signal)
+    activeListings.set(hostId, { fingerprint, promise, controller })
+    const cleanup = (): void => {
+      const current = activeListings.get(hostId)
+      if (current !== undefined && current.promise === promise) activeListings.delete(hostId)
+    }
+    void promise.then(cleanup, cleanup)
+    return promise
+  }
+
+  type ListingOutcome =
+    | { kind: 'ok'; rows: unknown[] }
+    | { kind: 'error'; error: unknown }
+    | { kind: 'timeout' }
+
+  function raceListingTimeout(promise: Promise<unknown[]>, timeoutMs: number): Promise<ListingOutcome> {
+    return new Promise((resolve) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const finish = (outcome: ListingOutcome): void => {
+        if (settled) return
+        settled = true
+        if (timer !== null) {
+          clearTimeout(timer)
+          timer = null
+        }
+        resolve(outcome)
+      }
+      timer = setTimeout(() => finish({ kind: 'timeout' }), timeoutMs)
+      promise.then(
+        rows => finish({ kind: 'ok', rows }),
+        error => finish({ kind: 'error', error }),
+      )
+    })
+  }
+
   async function remoteFor(hostId: string): Promise<MultiHostRemote | null> {
     const direct = hub.remote(hostId)
     if (direct !== null) return direct
@@ -113,23 +188,55 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     return hub.remote(hostId)
   }
 
-  async function computeSessions(): Promise<TransportSessionsBody> {
+  async function computeSessions(): Promise<{ body: TransportSessionsBody; cacheable: boolean }> {
     const currentHosts = [...hub.hosts()]
-    const entries = await Promise.all(currentHosts.map(async (host): Promise<TransportSessionsHost> => {
+    const currentById = new Map(currentHosts.map(host => [host.id, host] as const))
+    for (const [hostId, cached] of [...lastSessions.entries()]) {
+      const host = currentById.get(hostId)
+      if (host === undefined || hub.hostFingerprint(hostId) !== cached.fingerprint) lastSessions.delete(hostId)
+    }
+    for (const [hostId, active] of [...activeListings.entries()]) {
+      if (currentById.has(hostId)) continue
+      activeListings.delete(hostId)
+      try { active.controller.abort() } catch {}
+    }
+    const entries = await Promise.all(currentHosts.map(async (host): Promise<{ host: TransportSessionsHost; stale: boolean }> => {
+      const fingerprint = hub.hostFingerprint(host.id)
+      if (fingerprint === null) {
+        return { host: { id: host.id, name: host.name, items: [], error: { code: 'unreachable', detail: 'host unavailable' } }, stale: false }
+      }
+      const cached = lastSessions.get(host.id)
+      const failed = (failure: HostError): TransportSessionsHost => ({
+        id: host.id,
+        name: host.name,
+        items: cached === undefined ? [] : cached.items,
+        error: { code: failure.code, detail: failure.detail },
+      })
       const remote = hub.remote(host.id)
       if (remote === null) {
-        return { id: host.id, name: host.name, items: [], error: { code: 'unreachable', detail: 'monitor unavailable' } }
+        return { host: failed(new HostError('unreachable', 'monitor unavailable')), stale: false }
       }
-      const signal = AbortSignal.timeout(sessionsTimeoutMs)
-      try {
-        const rows = await remote.listSessions(signal)
-        return { id: host.id, name: host.name, items: rows.slice(0, sessionsMaxPerHost), error: null }
-      } catch (error) {
-        const failure = toHostError(error)
-        return { id: host.id, name: host.name, items: [], error: { code: failure.code, detail: failure.detail } }
+      if (cached !== undefined && cached.error === null && Date.now() - cached.at < sessionsFreshnessMs) {
+        return { host: { id: host.id, name: host.name, items: cached.items, error: null }, stale: false }
       }
+      const listing = startHostListing(host.id, fingerprint, remote)
+      void listing.then(
+        rows => { updateLastSessions(host.id, fingerprint, rows) },
+        error => { updateLastSessionsError(host.id, fingerprint, toHostError(error)) },
+      )
+      if (cached !== undefined) {
+        return { host: { id: host.id, name: host.name, items: cached.items, error: cached.error, stale: true }, stale: true }
+      }
+      const outcome = await raceListingTimeout(listing, sessionsTimeoutMs)
+      if (outcome.kind === 'timeout') return { host: failed(new HostError('timeout', '')), stale: false }
+      if (outcome.kind === 'error') return { host: failed(toHostError(outcome.error)), stale: false }
+      updateLastSessions(host.id, fingerprint, outcome.rows)
+      return { host: { id: host.id, name: host.name, items: outcome.rows.slice(0, sessionsMaxPerHost), error: null }, stale: false }
     }))
-    return { hosts: entries }
+    return {
+      body: { hosts: entries.map(entry => entry.host) },
+      cacheable: entries.every(entry => entry.host.error === null && !entry.stale),
+    }
   }
 
   async function sessions(): Promise<TransportSessionsBody> {
@@ -139,8 +246,8 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     const generation = sessionsGeneration
     let pending: Promise<TransportSessionsBody>
     pending = computeSessions()
-      .then((body) => {
-        if (!disposed && sessionsGeneration === generation) sessionsCache = { at: Date.now(), body }
+      .then(({ body, cacheable }) => {
+        if (!disposed && sessionsGeneration === generation && cacheable) sessionsCache = { at: Date.now(), body }
         return body
       })
       .finally(() => {
@@ -538,6 +645,11 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     }
     streamConnections.clear()
     sessionsCache = null
+    lastSessions.clear()
+    for (const active of activeListings.values()) {
+      try { active.controller.abort() } catch {}
+    }
+    activeListings.clear()
     sessionsInFlight = null
   }
 

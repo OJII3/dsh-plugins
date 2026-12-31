@@ -32,4 +32,5 @@ export interface MultiHostHub {
   onSessionCompleted(listener: (completion: SessionCompletion) => void): () => void
   remote(hostId: string): MultiHostRemote | null
   hasEventConnection(hostId: string, connectionId: string): boolean
+  hostFingerprint(hostId: string): string | null
 }

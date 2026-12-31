@@ -239,6 +239,7 @@ export interface TransportSessionsHost {
   name: string
   items: unknown[]
   error: { code: string; detail: string } | null
+  stale?: boolean
 }
 
 export interface TransportSessionsBody {

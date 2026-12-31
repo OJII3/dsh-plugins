@@ -30,6 +30,15 @@ import {
 } from './context.js'
 import type { ClientRequestEnvelope, TransportContext } from './context.js'
 
+const SESSION_LIST_RETRY_DELAY_MS = 250
+const SESSION_LIST_MAX_ATTEMPTS = 2
+const MAX_SESSION_RECOVERY_ATTEMPTS = 5
+
+interface HubSessionsAttempt {
+  items: unknown[]
+  incomplete: boolean
+}
+
 export function createFetchRouter(context: TransportContext): {
   fetch: (input: any, init?: RequestInit) => Promise<Response>
   uploadFetch: (input: any, init?: RequestInit) => Promise<Response>
@@ -40,56 +49,239 @@ export function createFetchRouter(context: TransportContext): {
     eventMap,
     sessionsTimeoutMs,
     eventsHostsTimeoutMs,
+    eventsRetryMs,
+    eventsRetryMaxMs,
     hostForResourcePath,
     isLocalWorkspaceResourcePath,
     currentBaseURI,
   } = context
 
 
-  const handleSessionList = async (input: any, init: RequestInit | undefined, request: ClientRequestEnvelope): Promise<Response> => {
-    const hubSignal = combineSignalWithTimeout(init?.signal, sessionsTimeoutMs)
-    const hubItemsPromise = (async (): Promise<unknown[] | null> => {
-      try {
-        const hubInit: RequestInit = {
-          method: 'GET',
-          headers: { accept: 'application/json' },
-          cache: 'no-store',
+  const sleep = (ms: number, signal: AbortSignal | null | undefined): Promise<void> => {
+    if (ms <= 0) return Promise.resolve()
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const finish = (): void => {
+        if (timer !== null) {
+          clearTimeout(timer)
+          timer = null
         }
-        if (hubSignal !== undefined) hubInit.signal = hubSignal
-        const response = await originalFetch(hubUrl(ROUTE_PATHS.transportSessions), hubInit)
-        if (!response.ok) return null
-        const data: unknown = await response.json()
-        if (!isRecord(data) || !Array.isArray(data.hosts)) return null
-        return collectRemoteSessionItems(data.hosts)
-      } catch {
-        return null
+        if (signal !== undefined && signal !== null) signal.removeEventListener('abort', finish)
+        resolve()
       }
-    })()
+      timer = setTimeout(finish, ms)
+      if (signal !== undefined && signal !== null) {
+        if (signal.aborted) finish()
+        else signal.addEventListener('abort', finish, { once: true })
+      }
+    })
+  }
+
+  const readHubSessionsOnce = async (signal: AbortSignal | undefined): Promise<HubSessionsAttempt | null> => {
+    try {
+      const hubInit: RequestInit = {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        cache: 'no-store',
+      }
+      if (signal !== undefined) hubInit.signal = signal
+      const response = await originalFetch(hubUrl(ROUTE_PATHS.transportSessions), hubInit)
+      if (!response.ok) return null
+      const data: unknown = await response.json()
+      if (!isRecord(data) || !Array.isArray(data.hosts)) return null
+      let incomplete = false
+      for (const host of data.hosts) {
+        if (!isRecord(host) || typeof host.id !== 'string' || host.id === '' || !Array.isArray(host.items)) {
+          incomplete = true
+          continue
+        }
+        if (host.error !== null && host.error !== undefined) incomplete = true
+        if (host.stale === true) incomplete = true
+      }
+      return { items: collectRemoteSessionItems(data.hosts), incomplete }
+    } catch {
+      return null
+    }
+  }
+
+  const fetchHubSessions = async (
+    signal: AbortSignal | null | undefined,
+  ): Promise<{ items: unknown[] | null; incomplete: boolean }> => {
+    const deadline = Date.now() + sessionsTimeoutMs
+    let last: HubSessionsAttempt | null = null
+    let delayMs = SESSION_LIST_RETRY_DELAY_MS
+    for (let attempt = 0; attempt < SESSION_LIST_MAX_ATTEMPTS; attempt += 1) {
+      if (signal?.aborted === true) break
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      const attemptSignal = combineSignalWithTimeout(signal, remaining)
+      const result = await readHubSessionsOnce(attemptSignal)
+      if (result !== null) {
+        last = result
+        if (!result.incomplete || result.items.length > 0) break
+      }
+      if (attempt === SESSION_LIST_MAX_ATTEMPTS - 1) break
+      const wait = Math.min(delayMs, deadline - Date.now())
+      if (wait <= 0) break
+      await sleep(wait, signal)
+      delayMs *= 2
+    }
+    if (last === null) return { items: null, incomplete: true }
+    return { items: last.items, incomplete: last.incomplete }
+  }
+
+  const remoteSessionId = (item: unknown): string | null => {
+    if (!isRecord(item) || typeof item.sessionId !== 'string' || item.sessionId === '') return null
+    return item.sessionId
+  }
+
+  let deliveredRemoteIds = new Set<string>()
+  let recoveryTimer: ReturnType<typeof setTimeout> | null = null
+  let recoveryWaitUnsubscribe: (() => void) | null = null
+  let recoveryDelayMs = eventsRetryMs
+  let recoveryAttempts = 0
+  let recoveryToken = 0
+
+  const setDeliveredRemoteItems = (items: unknown[]): void => {
+    deliveredRemoteIds = new Set()
+    for (const item of items) {
+      const id = remoteSessionId(item)
+      if (id !== null) deliveredRemoteIds.add(id)
+    }
+  }
+
+  function resetRecoveryBackoff(): void {
+    recoveryAttempts = 0
+    recoveryDelayMs = eventsRetryMs
+  }
+
+  function clearRecoveryWait(): void {
+    if (recoveryWaitUnsubscribe === null) return
+    const unsubscribe = recoveryWaitUnsubscribe
+    recoveryWaitUnsubscribe = null
+    try { unsubscribe() } catch {}
+  }
+
+  function stopSessionRecovery(): void {
+    recoveryToken += 1
+    if (recoveryTimer !== null) {
+      clearTimeout(recoveryTimer)
+      recoveryTimer = null
+    }
+    clearRecoveryWait()
+    resetRecoveryBackoff()
+  }
+
+  function waitForRecoveryEmitter(token: number): void {
+    if (token !== recoveryToken) return
+    clearRecoveryWait()
+    let fired = false
+    const unsubscribe = context.whenRemoteSessionEmitter(() => {
+      fired = true
+      recoveryWaitUnsubscribe = null
+      if (token !== recoveryToken) return
+      void performSessionRecovery(token)
+    })
+    if (!fired) recoveryWaitUnsubscribe = unsubscribe
+  }
+
+  async function performSessionRecovery(token: number): Promise<void> {
+    if (token !== recoveryToken) return
+    if (!context.hasRemoteSessionEmitter()) {
+      waitForRecoveryEmitter(token)
+      return
+    }
+    const result = await fetchHubSessions(undefined)
+    if (token !== recoveryToken) return
+    if (result.items !== null) {
+      const missing = result.items.filter((item) => {
+        const id = remoteSessionId(item)
+        return id !== null && !deliveredRemoteIds.has(id)
+      })
+      if (missing.length > 0 && context.emitRemoteSessionsAdded(missing)) {
+        for (const item of missing) {
+          const id = remoteSessionId(item)
+          if (id !== null) deliveredRemoteIds.add(id)
+        }
+      }
+    }
+    const complete = result.items !== null && !result.incomplete
+    const allDelivered = complete && result.items !== null && result.items.every((item) => {
+      const id = remoteSessionId(item)
+      return id === null || deliveredRemoteIds.has(id)
+    })
+    if (allDelivered || recoveryAttempts >= MAX_SESSION_RECOVERY_ATTEMPTS) {
+      resetRecoveryBackoff()
+      return
+    }
+    scheduleSessionRecovery()
+  }
+
+  function scheduleSessionRecovery(): void {
+    if (recoveryTimer !== null || recoveryWaitUnsubscribe !== null) return
+    const token = recoveryToken
+    recoveryAttempts += 1
+    const delay = recoveryDelayMs
+    recoveryDelayMs = Math.min(eventsRetryMaxMs, Math.max(eventsRetryMs, recoveryDelayMs * 2))
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null
+      if (token !== recoveryToken) return
+      if (!context.hasRemoteSessionEmitter()) {
+        waitForRecoveryEmitter(token)
+        return
+      }
+      void performSessionRecovery(token)
+    }, delay)
+  }
+
+  const handleSessionList = async (input: any, init: RequestInit | undefined, request: ClientRequestEnvelope): Promise<Response> => {
+    stopSessionRecovery()
+    const hubPromise = fetchHubSessions(init?.signal)
     let local: Response
     let text: string
     try {
       local = await originalFetch(input, init)
       text = await local.text()
     } catch (error) {
-      const remoteItems = await hubItemsPromise
-      if (remoteItems === null) throw error
+      const hub = await hubPromise
+      const remoteItems = hub.items
+      if (remoteItems === null) {
+        if (hub.incomplete) scheduleSessionRecovery()
+        throw error
+      }
+      setDeliveredRemoteItems(remoteItems)
+      if (hub.incomplete) scheduleSessionRecovery()
       return jsonServerResponse(request.rpcId, { ok: true, value: { items: remoteItems } })
     }
-    const remoteItems = await hubItemsPromise
-    const localOnly = (): Response => rebuiltResponse(local, text)
-    if (!local.ok) return localOnly()
+    const hub = await hubPromise
+    const remoteItems = hub.items
+    const remoteOnly = (items: unknown[]): Response => {
+      setDeliveredRemoteItems(items)
+      if (hub.incomplete) scheduleSessionRecovery()
+      return jsonServerResponse(request.rpcId, { ok: true, value: { items } })
+    }
+    const localOnly = (): Response => {
+      setDeliveredRemoteItems([])
+      if (hub.incomplete) scheduleSessionRecovery()
+      return rebuiltResponse(local, text)
+    }
+    if (!local.ok) return remoteItems === null ? localOnly() : remoteOnly(remoteItems)
     let envelope: unknown
     try {
       envelope = JSON.parse(text)
     } catch {
-      return localOnly()
+      return remoteItems === null ? localOnly() : remoteOnly(remoteItems)
     }
-    if (!isRecord(envelope) || envelope.type !== 'server-response' || envelope.rpcId !== request.rpcId) return localOnly()
+    if (!isRecord(envelope) || envelope.type !== 'server-response' || envelope.rpcId !== request.rpcId) {
+      return remoteItems === null ? localOnly() : remoteOnly(remoteItems)
+    }
     const result = envelope.result
-    if (!isRecord(result) || result.ok !== true) return localOnly()
+    if (!isRecord(result) || result.ok !== true) return remoteItems === null ? localOnly() : remoteOnly(remoteItems)
     const value = result.value
-    if (!isRecord(value) || !Array.isArray(value.items)) return localOnly()
+    if (!isRecord(value) || !Array.isArray(value.items)) return remoteItems === null ? localOnly() : remoteOnly(remoteItems)
     if (remoteItems === null) return localOnly()
+    setDeliveredRemoteItems(remoteItems)
+    if (hub.incomplete) scheduleSessionRecovery()
     const merged = {
       ...envelope,
       rpcId: request.rpcId,

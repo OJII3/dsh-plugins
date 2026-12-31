@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   MAX_UPLOAD_MEDIA_TYPE_LENGTH,
   MAX_UPLOAD_NAME_LENGTH,
@@ -114,5 +115,10 @@ export function createMultiHostHubService(deps: ServiceDeps): MultiHostHub {
     onSessionCompleted: listener => deps.onSessionCompleted(listener),
     remote: hostId => deps.findHost(hostId) === undefined ? null : createRemote(hostId),
     hasEventConnection: (hostId, connectionId) => deps.hasEventConnection(hostId, connectionId),
+    hostFingerprint: (hostId) => {
+      const host = deps.findHost(hostId)
+      if (host === undefined) return null
+      return createHash('sha256').update(`${host.url}\u0000${host.dshToken}`).digest('hex')
+    },
   }
 }

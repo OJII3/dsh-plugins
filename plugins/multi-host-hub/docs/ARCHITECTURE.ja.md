@@ -14,7 +14,7 @@
 ## 設計判断
 
 - core は 1 サービスに保つ。ホストレコード・モニター・OAuth 状態・DSH セッション cookie（auth のメモリと credentials の `payload.dshCookie` に保持）は相互参照が強く（`cookieFor` が auth の cookie を読み、CRUD がモニターと集約を更新する）、OAuth や remote を別行に切り出すと共有状態をサービス越しに持つことになり、分割の利点より結合コストが大きい。
-- `multiHostHub` サービスは transport 行が必要とする最小限だけを公開する。ホストの秘密（DSH token、OAuth token、cookie）はサービスに載せず、管理操作（`saveHost` / `deleteHost` / OAuth 開始・完了）は core の HTTP ルートから内部関数を呼び、Cordis サービスには公開しない。
+- `multiHostHub` サービスは transport 行が必要とする最小限だけを公開する。ホストの秘密（DSH token、OAuth token、cookie）はサービスに載せず、管理操作（`saveHost` / `deleteHost` / OAuth 開始・完了）は core の HTTP ルートから内部関数を呼び、Cordis サービスには公開しない。`hostFingerprint` は url と DSH token の SHA-256 だけを返し、stale キャッシュの同一性判定に使う。
 - transport の `call` / `openStream` / `openEvents` / `eventsResult` / `upload` は、protocol の endpoint 許可リストと入力検証を core サービス側でも適用する。transport relay の検証は HTTP ステータスを返すためだけに使い、サービス経由で許可リストを迂回できないようにする。
 - `hasEventConnection(hostId, connectionId)` を公開するのは、transport が `$events/result` を中継するときに、ホストが解決できなくても core 側に接続が残っていれば 404 `not-found`、接続自体が存在しなければ 200 の `events/unavailable` を返す判定を、core の内部 Map を覗かずに行えるようにするため。
 - transport は core から切り離した別 Loader 行に置き、無効化するとフォールバック UI に戻せるようにする。
@@ -25,6 +25,9 @@
 - transport 行の有効・無効の切替はページロード時に反映される。既に開いているページでは注入済み script と marker が残り、無効化後は中継ルートだけが 404 になる。UI はフォールバックへの動的切替はせず、起動時に 1 回 probe して 404 なら reload を促すエラーを表示する。
 - フォールバック UI は transport が無い場合の互換経路なので、ui 内のモジュールに留める。独立した Client パッケージへ分けると、パッケージごとにルート行と `./client` が必要になり、インストールと共有コードのコストが増える。transport が安定してフォールバックを廃止するときに削除する。
 - パッケージを分けるのは独立したリリースや有効化が必要になった場合だけとする。market は 1 エントリ 1 パッケージなので各パッケージを index に載せ、`workspace:` 依存を避けて共有コードを同梱する。Client コンポーネントを 2 つに分ける場合は、それぞれに bare 名のルート行が必要になる。
+- transport の `/transport/sessions` はホストごとに最後に成功した items とその後のバックグラウンド失敗エラーを保持し、更新時刻 (at) を保持し、cached が鮮度ウィンドウ（transportSessionsFreshnessMs、デフォルト 5 秒）内かつ error null なら fresh として background listing を開始せず即返す（stale フィールド省略）。鮮度切れまたは error ありの cached は interactive timeout を待たず stale: true で即返し、バックグラウンドの listing を開始/継続して成功時に items/error/at を更新、失敗時に error を記録するので次回リクエストに反映される。stale が無い場合のみ interactive timeout 内で待ち、タイムアウト/エラー時は空 items に error を付けて返す。listSessions は応答タイムアウト後も最大 15 秒バックグラウンドで継続する。レスポンスキャッシュは全ホストが fresh に成功したときのみ保存し、失敗応答や stale 即返しはキャッシュしない。stale 即返しの host entry には `stale: true` を付け（fresh 応答では省略）、browser は `stale === true` も incomplete として扱う。stale items はホストのフィンガープリント（url + DSH token のハッシュ）が変わったとき、またはホストが消えたときだけ破棄する。remote の prompt/cancel/mark による aggregate の invalidate はレスポンスキャッシュだけを消し、stale items は残す。ホスト一覧の取得は同一フィンガープリントの in-flight listing を共有する。
+- DSH セッション cookie 交換と OAuth リフレッシュは、セッション一覧の一括タイムアウト signal から切り離した独立のタイムアウトで実行し、共有中の in-flight promise を呼び出し元の signal に束縛しない。呼び出し元は自分の signal で結果を待つだけにし、timeout しても他呼び出しや進行中の交換を巻き添えにしない。既に abort 済みの signal では交換/リフレッシュを開始しない。OAuth リフレッシュはホスト世代（dropHost/変更）を確認し、古い結果で credentials を上書きしない。session/list RPC 自体は引き続き transportSessionsTimeoutMs（デフォルト 5 秒、ブラウザ側は 8 秒）で打ち切る。
+- ブラウザ transport の session/list は失敗/空のホスト一覧を全体タイムアウト内で最大 2 回試行し、stale items がある場合（host.error の有無や host.stale === true を含む）は即返して recovery に任せる。それでも取りこぼした remote セッションは、mux socket が session emitter を登録するまで待ち（登録済みでも `$events` が未 open なら emit は失敗するので backoff で再試行し）、合成 `api-session/added` フレーム（DSH の `$events` emit 形: `{ type, event, args }`）を流して SessionManager に後から summary を upsert させる。local の session/list が失敗/異常応答でも remote items があれば 200 の remote-only 応答を返す（local エラーはその応答では隠れる）。recovery fetch で鮮度ウィンドウ内の fresh 応答が返ると complete になり recovery を終了する。この経路は DSH の `api-session/added` 契約（`ctx.remote.$on('api-session/added')` と `SessionManager.handleSessionAdded`）に依存するため、DSH 更新時に確認する。
 
 ## 維持する契約
 
