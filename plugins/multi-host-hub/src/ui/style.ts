@@ -1248,4 +1248,9 @@ export const HOST_PICKER_CSS = String.raw`
     min-height: 32px;
   }
 }
+@media (max-width: 600px) {
+  .mhp-trigger-label {
+    display: none;
+  }
+}
 `

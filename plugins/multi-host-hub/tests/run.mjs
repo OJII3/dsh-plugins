@@ -7705,6 +7705,7 @@ await test('styles use host theme tokens only for colors', async () => {
   assert.ok(hostPickerCss.includes('var(--dsw-alias-label-primary)'))
   assert.ok(hostPickerCss.includes('var(--dsw-alias-state-error-primary)'))
   assert.ok(hostPickerCss.includes('var(--dsw-focus-ring') || hostPickerCss.includes('outline'))
+  assert.ok(/@media \(max-width: 600px\)\s*\{\s*\.mhp-trigger-label\s*\{[^}]*display:\s*none/.test(hostPickerCss), 'host picker hides its label on phone widths')
   assert.ok(!source.includes('@deepseek-ai/dsh-client-ui-primitives'), 'client bundle imports no Harness client package')
 })
 
