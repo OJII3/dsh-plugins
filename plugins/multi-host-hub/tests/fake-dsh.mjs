@@ -312,6 +312,7 @@ export async function startFakeDsh(options = {}) {
         'officePreview/selection',
         'officePreview/values',
         'officePreview/viewport',
+        'forgePanel/localDiff',
         '$events/result',
       ].includes(endpoint)) {
         response.writeHead(404, { 'content-type': 'text/plain' })
@@ -636,6 +637,19 @@ export async function startFakeDsh(options = {}) {
               value: { documentId: 'doc-1', event: { kind: 'callback', type: 1, payload: 'x' } },
             }, { end: true }]
           }
+          if (targetEndpoint === 'forgePanel/follow') {
+            return [{
+              value: {
+                directory: '/work',
+                checkout: { state: 'none' },
+                repository: null,
+                readiness: null,
+                changeRequests: [],
+                worktree: { created: null, missing: null, restoration: null },
+                local: null,
+              },
+            }, { end: true }]
+          }
           return null
         }
         const genericStreams = new Set([
@@ -648,6 +662,7 @@ export async function startFakeDsh(options = {}) {
           'sessionAutoResume/watch',
           'officePreview/open',
           'officePreview/events',
+          'forgePanel/follow',
         ])
         if (genericStreams.has(message.endpoint)) {
           state.streamOpens += 1
