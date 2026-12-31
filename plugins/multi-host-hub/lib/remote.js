@@ -197,6 +197,41 @@ async function connectApi(base, auth, signal, fetchImpl = fetch, interactions = 
 	}
 	throw new HostError(response.status === 403 ? "forbidden" : "http", `HTTP ${response.status}${body === "" ? "" : `: ${body.slice(0, 160).trim()}`}`);
 }
+async function exchangeDshSession(base, auth, signal, fetchImpl = fetch, interactions = "none") {
+	const url = new URL(joinUrl(base, ""));
+	url.searchParams.set("token", auth.dshToken);
+	let response;
+	try {
+		response = await fetchImpl(url, {
+			method: "GET",
+			redirect: "manual",
+			headers: {
+				accept: "text/html, */*",
+				...authorizationHeaders(auth)
+			},
+			signal: deadline(signal, 1e4)
+		});
+	} catch (error) {
+		throw toHostError(error);
+	}
+	if (isAccessChallenge(response)) {
+		try {
+			await response.body?.cancel();
+		} catch {}
+		throw new HostError("access-required", `HTTP ${response.status}`, { accessRefresh: sentAccessToken(auth) });
+	}
+	const cookies = readCookies(response.headers);
+	if ((response.status === 200 || response.status === 302 || response.status === 303) && cookies.cookie !== "") {
+		try {
+			await response.body?.cancel();
+		} catch {}
+		return cookies;
+	}
+	try {
+		await response.body?.cancel();
+	} catch {}
+	return connectApi(base, auth, signal, fetchImpl, interactions);
+}
 async function rpcCall(base, auth, cookie, endpoint, args, signal, fetchImpl = fetch) {
 	const rpcId = randomUUID();
 	const body = JSON.stringify({
@@ -302,7 +337,7 @@ async function followStream(base, auth, cookie, endpoint, args, signal) {
 				return typeof value === "string" ? value : void 0;
 			};
 			if (rawHeaders !== null && isAccessChallengeParts(statusCode, readHeader)) throw new HostError("access-required", `HTTP ${statusCode}`, { accessRefresh: sentAccessToken(auth) });
-			if (statusCode === 401) throw new HostError("auth-failed", `HTTP ${statusCode}`);
+			if (statusCode === 401) throw new HostError("auth-failed", `HTTP ${statusCode}`, { refresh: true });
 			if (statusCode === 403) throw new HostError("forbidden", `HTTP ${statusCode}`);
 			if (statusCode === 404) throw new HostError("not-found", `HTTP ${statusCode}`);
 			throw new HostError("http", `HTTP ${statusCode}`);
@@ -436,4 +471,4 @@ async function followSession(base, auth, cookie, sessionId, signal) {
 	} }, signal);
 }
 
-export { HostError, apiCall, authorizationHeaders, connectApi, followSession, followSessionStatus, followStream, isAccessChallengeParts, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, rpcCall, sessionDeepLink, toHostError };
+export { HostError, apiCall, authorizationHeaders, connectApi, exchangeDshSession, followSession, followSessionStatus, followStream, isAccessChallengeParts, joinUrl, listSessions, muxUrl, normalizeBaseUrl, normalizeDshToken, parseAuthToken, parseDshAuthInput, rpcCall, sessionDeepLink, toHostError };

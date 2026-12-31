@@ -4,7 +4,6 @@ import type { UploadQuery } from '../protocol/contracts.js'
 import { FILE_UPLOAD_PATH, REMOTE_EVENT_RESULT_ENDPOINT, REMOTE_EVENT_STREAM_ENDPOINT, REMOTE_EVENT_STREAM_PAYLOAD } from '../protocol/wire.js'
 import {
   authorizationHeaders,
-  connectApi,
   followStream,
   isAccessChallengeParts,
   joinUrl,
@@ -18,8 +17,9 @@ import type { EventConnection, HostEntry, Monitor } from './types.js'
 
 export interface RemoteDeps {
   fetchImpl: typeof fetch
-  now: () => number
   authFor: (host: HostEntry, signal: AbortSignal | undefined, forceAccess?: boolean) => Promise<{ dshToken: string; accessToken: string }>
+  cookieFor: (host: HostEntry, auth: { dshToken: string; accessToken: string }, signal: AbortSignal | undefined) => Promise<string>
+  invalidateDshCookie: (hostId: string, cookie?: string) => Promise<void>
   findHost: (id: string) => HostEntry | undefined
   refreshHosts: () => Promise<void>
   getMonitor: (id: string) => Monitor | undefined
@@ -40,7 +40,7 @@ export interface RemoteModule {
 }
 
 export function createRemote(deps: RemoteDeps): RemoteModule {
-  const { fetchImpl, now } = deps
+  const { fetchImpl } = deps
   const eventConnections = new Map<string, EventConnection>()
   const eventOpenGenerations = new Map<string, number>()
 
@@ -53,30 +53,13 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
     return refreshed
   }
 
-  async function cookieFor(monitor: Monitor, auth: { dshToken: string; accessToken: string }, signal: AbortSignal | undefined): Promise<string> {
-    const current = monitor.httpCookie
-    if (current !== null && current.expiresAt - 60000 > now()) return current.cookie
-    if (monitor.cookiePromise !== null) return monitor.cookiePromise
-    const pending = (async () => {
-      const connection = await connectApi(monitor.host.url, auth, signal, fetchImpl)
-      monitor.httpCookie = connection
-      return connection.cookie
-    })()
-    monitor.cookiePromise = pending
-    try {
-      return await pending
-    } finally {
-      if (monitor.cookiePromise === pending) monitor.cookiePromise = null
-    }
-  }
-
   async function sessionsFor(monitor: Monitor, signal: AbortSignal): Promise<unknown[]> {
     let forceAccess = false
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const auth = await deps.authFor(monitor.host, signal, forceAccess)
         forceAccess = false
-        const cookie = await cookieFor(monitor, auth, signal)
+        const cookie = await deps.cookieFor(monitor.host, auth, signal)
         try {
           return await listRemoteSessions(monitor.host.url, auth, cookie, signal, fetchImpl)
         } catch (error) {
@@ -86,7 +69,7 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
             continue
           }
           if (failure.refresh && attempt < 2) {
-            monitor.httpCookie = null
+            await deps.invalidateDshCookie(monitor.host.id, cookie)
             continue
           }
           throw failure
@@ -113,15 +96,12 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
 
   async function callRemoteRaw(hostId: string, endpoint: string, args: object, signal: AbortSignal | undefined): Promise<RemoteRpcResult> {
     const host = await resolveHost(hostId)
-    const monitor = deps.getMonitor(hostId)
     let forceAccess = false
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const auth = await deps.authFor(host, signal, forceAccess)
         forceAccess = false
-        const cookie = monitor !== undefined
-          ? await cookieFor(monitor, auth, signal)
-          : (await connectApi(host.url, auth, signal, fetchImpl)).cookie
+        const cookie = await deps.cookieFor(host, auth, signal)
         try {
           return await rpcCall(host.url, auth, cookie, endpoint, args, signal, fetchImpl)
         } catch (error) {
@@ -131,7 +111,7 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
             continue
           }
           if (failure.refresh && attempt < 2) {
-            if (monitor !== undefined) monitor.httpCookie = null
+            await deps.invalidateDshCookie(host.id, cookie)
             continue
           }
           throw failure
@@ -167,15 +147,17 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
     const host = await resolveHost(hostId)
     let forceAccess = false
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      let cookie: string | undefined
       try {
         const auth = await deps.authFor(host, signal, forceAccess)
         forceAccess = false
-        const connection = await connectApi(host.url, auth, signal, fetchImpl, interactions)
-        return await followStream(host.url, auth, connection.cookie, endpoint, args, signal)
+        cookie = await deps.cookieFor(host, auth, signal)
+        return await followStream(host.url, auth, cookie, endpoint, args, signal)
       } catch (error) {
         const failure = toHostError(error)
         if ((failure.accessRefresh || failure.refresh) && attempt < 2) {
           if (failure.accessRefresh) forceAccess = true
+          if (failure.refresh) await deps.invalidateDshCookie(host.id, cookie)
           continue
         }
         throw failure
@@ -205,14 +187,15 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
     const host = await resolveHost(hostId)
     let forceAccess = false
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      let cookie: string | undefined
       try {
         const auth = await deps.authFor(host, signal, forceAccess)
         forceAccess = false
-        const connection = await connectApi(host.url, auth, signal, fetchImpl, 'answer')
+        cookie = await deps.cookieFor(host, auth, signal)
         const stream = await followStream(
           host.url,
           auth,
-          connection.cookie,
+          cookie,
           REMOTE_EVENT_STREAM_ENDPOINT,
           REMOTE_EVENT_STREAM_PAYLOAD.args,
           signal,
@@ -226,7 +209,7 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
           eventConnections.delete(key)
           try { previous.stream.cancel() } catch {}
         }
-        const entry: EventConnection = { hostId, connectionId, cookie: connection.cookie, stream }
+        const entry: EventConnection = { hostId, connectionId, cookie, stream }
         eventConnections.set(key, entry)
         let cleaned = false
         const cancelAfterCurrentFrame = (): void => {
@@ -249,6 +232,7 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
         const failure = toHostError(error)
         if ((failure.accessRefresh || failure.refresh) && attempt < 2) {
           if (failure.accessRefresh) forceAccess = true
+          if (failure.refresh) await deps.invalidateDshCookie(host.id, cookie)
           continue
         }
         throw failure
@@ -279,6 +263,10 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
             forceAccess = true
             continue
           }
+          if (failure.refresh) {
+            await deps.invalidateDshCookie(hostId, connection.cookie)
+            throw failure
+          }
           throw failure
         }
       } catch (error) {
@@ -299,28 +287,26 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
 
   async function upload(hostId: string, sessionId: string, query: UploadQuery, request: Request): Promise<Response> {
     const host = await resolveHost(hostId)
-    const monitor = deps.getMonitor(hostId)
     const signal = request.signal
     const bodylessRequest = request.body === null
     let forceAccess = false
     for (let attempt = 0; attempt < 3; attempt += 1) {
       let auth: { dshToken: string; accessToken: string }
-      let cookie: string
+      let cookie: string | undefined
       try {
         auth = await deps.authFor(host, signal, forceAccess)
         forceAccess = false
-        cookie = monitor !== undefined
-          ? await cookieFor(monitor, auth, signal)
-          : (await connectApi(host.url, auth, signal, fetchImpl)).cookie
+        cookie = await deps.cookieFor(host, auth, signal)
       } catch (error) {
         const failure = toHostError(error)
         if ((failure.accessRefresh || failure.refresh) && attempt < 2) {
           if (failure.accessRefresh) forceAccess = true
-          if (failure.refresh && monitor !== undefined) monitor.httpCookie = null
+          if (failure.refresh) await deps.invalidateDshCookie(host.id, cookie)
           continue
         }
         throw failure
       }
+      if (cookie === undefined) throw new HostError('auth-failed', '')
       const target = new URL(joinUrl(host.url, FILE_UPLOAD_PATH.replace(/^\/+/, '')))
       target.searchParams.set('sessionId', sessionId)
       if (query.name !== null) target.searchParams.set('name', query.name)
@@ -358,7 +344,7 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
       }
       if (response.status === 401) {
         try { await response.body?.cancel() } catch {}
-        if (monitor !== undefined) monitor.httpCookie = null
+        await deps.invalidateDshCookie(host.id, cookie)
         if (bodylessRequest && attempt < 2) continue
         const suffix = bodylessRequest ? '' : ' (streaming upload body cannot be replayed)'
         throw new HostError('auth-failed', `HTTP 401${suffix}`)

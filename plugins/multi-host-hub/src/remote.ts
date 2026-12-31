@@ -239,6 +239,39 @@ export async function connectApi(
   throw new HostError(response.status === 403 ? 'forbidden' : 'http', `HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 160).trim()}`}`)
 }
 
+export async function exchangeDshSession(
+  base: string,
+  auth: RemoteAuth,
+  signal: AbortSignal | undefined,
+  fetchImpl: typeof fetch = fetch,
+  interactions: 'none' | 'answer' = 'none',
+): Promise<ApiCookie> {
+  const url = new URL(joinUrl(base, ''))
+  url.searchParams.set('token', auth.dshToken)
+  let response: Response
+  try {
+    response = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { accept: 'text/html, */*', ...authorizationHeaders(auth) },
+      signal: deadline(signal, 10000),
+    })
+  } catch (error) {
+    throw toHostError(error)
+  }
+  if (isAccessChallenge(response)) {
+    try { await response.body?.cancel() } catch {}
+    throw new HostError('access-required', `HTTP ${response.status}`, { accessRefresh: sentAccessToken(auth) })
+  }
+  const cookies = readCookies(response.headers)
+  if ((response.status === 200 || response.status === 302 || response.status === 303) && cookies.cookie !== '') {
+    try { await response.body?.cancel() } catch {}
+    return cookies
+  }
+  try { await response.body?.cancel() } catch {}
+  return connectApi(base, auth, signal, fetchImpl, interactions)
+}
+
 export async function rpcCall(
   base: string,
   auth: RemoteAuth,
@@ -382,7 +415,7 @@ export async function followStream(
       if (rawHeaders !== null && isAccessChallengeParts(statusCode, readHeader)) {
         throw new HostError('access-required', `HTTP ${statusCode}`, { accessRefresh: sentAccessToken(auth) })
       }
-      if (statusCode === 401) throw new HostError('auth-failed', `HTTP ${statusCode}`)
+      if (statusCode === 401) throw new HostError('auth-failed', `HTTP ${statusCode}`, { refresh: true })
       if (statusCode === 403) throw new HostError('forbidden', `HTTP ${statusCode}`)
       if (statusCode === 404) throw new HostError('not-found', `HTTP ${statusCode}`)
       throw new HostError('http', `HTTP ${statusCode}`)

@@ -1,5 +1,5 @@
 import type { SessionReadState } from '@deepseek-ai/dsh-client-ui-session-status/types'
-import type { ApiCookie, HostError, StatusStream } from '../remote.js'
+import type { HostError, StatusStream } from '../remote.js'
 import type { HostNotificationState } from '../protocol/contracts.js'
 import type { MultiHostHub } from './service.js'
 export type { SessionCompletion } from '../protocol/service.js'
@@ -65,8 +65,6 @@ export interface Monitor {
   abort: AbortSignal
   controller: AbortController
   stopped: boolean
-  httpCookie: ApiCookie | null
-  cookiePromise: Promise<string> | null
   records: Map<string, ReadState>
   notifications: HostNotificationState
   notificationsError: HostError | null
@@ -89,6 +87,7 @@ export interface StoredPayload {
   token: unknown
   oauth: unknown
   oauthPending: unknown
+  dshCookie: unknown
 }
 
 export interface CallbackText {

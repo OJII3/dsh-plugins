@@ -34,14 +34,27 @@ function normalizeLocale(raw) {
 }
 function readPayload(record) {
 	if (!isRecord(record) || record.kind !== "grant" || !isRecord(record.payload)) return null;
-	const { name, url, dshToken, token, oauth, oauthPending } = record.payload;
+	const { name, url, dshToken, token, oauth, oauthPending, dshCookie } = record.payload;
 	return {
 		name,
 		url,
 		dshToken,
 		token,
 		oauth,
-		oauthPending
+		oauthPending,
+		dshCookie
+	};
+}
+function normalizeDshCookie(raw) {
+	if (!isRecord(raw)) return null;
+	if (typeof raw.cookie !== "string") return null;
+	const cookie = raw.cookie.trim();
+	if (cookie === "" || cookie.length > 8192) return null;
+	if (/[\u0000-\u001f\u007f]/.test(cookie)) return null;
+	if (typeof raw.expiresAt !== "number" || !Number.isFinite(raw.expiresAt)) return null;
+	return {
+		cookie,
+		expiresAt: raw.expiresAt
 	};
 }
 function readAuthFields(payload) {
@@ -332,4 +345,4 @@ function localeFromRequest(request) {
 	return normalizeLocale(request.headers.get("accept-language") ?? "");
 }
 
-export { HubError, callbackPage, errorResponse, escapeHtml, htmlResponse, isRecord, jsonResponse, localeFromRequest, normalizeConnectionId, normalizeHostId, normalizeLocale, normalizeName, normalizeOAuthFlow, normalizeOAuthState, normalizeOrigin, normalizeReadState, normalizeSessionId, normalizeSessionRow, oauthHubError, readAuthFields, readPayload, readSaveDshToken, resolveHostUrl, sessionFailureStatus, sleep, snapshotOAuth };
+export { HubError, callbackPage, errorResponse, escapeHtml, htmlResponse, isRecord, jsonResponse, localeFromRequest, normalizeConnectionId, normalizeDshCookie, normalizeHostId, normalizeLocale, normalizeName, normalizeOAuthFlow, normalizeOAuthState, normalizeOrigin, normalizeReadState, normalizeSessionId, normalizeSessionRow, oauthHubError, readAuthFields, readPayload, readSaveDshToken, resolveHostUrl, sessionFailureStatus, sleep, snapshotOAuth };

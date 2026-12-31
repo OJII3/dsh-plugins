@@ -22,19 +22,28 @@ function encodeServerFrame(opcode, payload) {
   return Buffer.concat([header, payload])
 }
 
-function cookieId(header) {
+function cookieValue(header, name) {
   if (typeof header !== 'string') return undefined
   for (const part of header.split(';')) {
-    const [name, value] = part.trim().split('=')
-    if (name === 'dsh-fake' && typeof value === 'string' && value !== '') return value
+    const index = part.indexOf('=')
+    if (index === -1) continue
+    const key = part.slice(0, index).trim()
+    const value = part.slice(index + 1).trim()
+    if (key === name && value !== '') return value
   }
   return undefined
 }
 
 export async function startFakeDsh(options = {}) {
+  const rawBasePath = typeof options.basePath === 'string' ? options.basePath.trim() : ''
+  const basePath = rawBasePath === '' || rawBasePath === '/'
+    ? ''
+    : `/${rawBasePath.replace(/^\/+|\/+$/g, '')}`
   const state = {
     token: options.token ?? 'dsh-launch-token',
     oauth: options.oauth ?? null,
+    rootExchange: options.rootExchange !== false,
+    basePath,
     url: '',
     sessions: options.sessions ?? [],
     readStates: options.readStates ?? [],
@@ -57,7 +66,9 @@ export async function startFakeDsh(options = {}) {
     uploadIncludeContentLength: options.uploadIncludeContentLength === true,
     uploadRejectedCookies: [],
     peers: new Map(),
+    browserSessions: new Map(),
     connects: 0,
+    rootExchanges: 0,
     connectInteractions: [],
     listCalls: 0,
     streamOpens: 0,
@@ -87,14 +98,34 @@ export async function startFakeDsh(options = {}) {
     const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : ''
     return token !== '' && state.oauth.verify(token) === true
   }
+  const resolvePeer = (request) => {
+    const browserId = cookieValue(request.headers.cookie, 'dsh-browser')
+    if (browserId !== undefined) {
+      return { id: browserId, peer: state.browserSessions.get(browserId) }
+    }
+    const id = cookieValue(request.headers.cookie, 'dsh-fake')
+    return { id, peer: id === undefined ? undefined : state.peers.get(id) }
+  }
+  const stripBase = (pathname) => {
+    if (state.basePath === '') return pathname
+    if (pathname === state.basePath) return '/'
+    if (pathname.startsWith(`${state.basePath}/`)) return pathname.slice(state.basePath.length)
+    return null
+  }
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://fake')
+    const pathname = stripBase(url.pathname)
     state.requests.push({
       method: request.method,
       path: url.pathname,
       authorization: request.headers.authorization ?? null,
     })
-    if (request.method === 'GET' && (url.pathname === '/.well-known/cloudflare-access-protected-resource' || url.pathname === '/.well-known/cloudflare-access-protected-resource/')) {
+    if (pathname === null) {
+      response.writeHead(404, { 'content-type': 'text/plain' })
+      response.end('not found')
+      return
+    }
+    if (request.method === 'GET' && (pathname === '/.well-known/cloudflare-access-protected-resource' || pathname === '/.well-known/cloudflare-access-protected-resource/')) {
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify({
         resource: state.url,
@@ -110,12 +141,45 @@ export async function startFakeDsh(options = {}) {
       response.end(accessChallengeBody())
       return
     }
-    if (request.method === 'GET' && url.pathname === '/') {
+    if (request.method === 'GET' && pathname === '/') {
+      if (url.searchParams.has('token')) {
+        if (!state.rootExchange) {
+          response.writeHead(200, { 'content-type': 'text/plain' })
+          response.end('ok')
+          return
+        }
+        if (url.searchParams.get('token') !== state.token) {
+          response.writeHead(401, { 'content-type': 'text/plain' })
+          response.end('unauthorized')
+          return
+        }
+        const id = randomUUID()
+        state.browserSessions.set(id, {
+          revoked: false,
+          browser: true,
+          interactions: 'answer',
+          eventClientId: undefined,
+          eventIds: new Set(),
+        })
+        state.rootExchanges += 1
+        const respond = () => {
+          if (response.destroyed || response.writableEnded) return
+          response.writeHead(303, {
+            'cache-control': 'no-store',
+            location: '/',
+            'set-cookie': `dsh-browser=${id}; Path=/; HttpOnly; Max-Age=2592000`,
+          })
+          response.end()
+        }
+        if (state.connectDelayMs > 0) setTimeout(respond, state.connectDelayMs).unref?.()
+        else respond()
+        return
+      }
       response.writeHead(200, { 'content-type': 'text/plain' })
       response.end('ok')
       return
     }
-    if (request.method === 'GET' && url.pathname === '/connect') {
+    if (request.method === 'GET' && pathname === '/connect') {
       if (url.searchParams.get('token') !== state.token) {
         response.writeHead(401, { 'content-type': 'text/plain' })
         response.end('unauthorized')
@@ -144,10 +208,9 @@ export async function startFakeDsh(options = {}) {
       else respond()
       return
     }
-    if (request.method === 'POST' && url.pathname.startsWith('/api/')) {
-      const endpoint = url.pathname.slice('/api/'.length)
-      const id = cookieId(request.headers.cookie)
-      const peer = id === undefined ? undefined : state.peers.get(id)
+    if (request.method === 'POST' && pathname.startsWith('/api/')) {
+      const endpoint = pathname.slice('/api/'.length)
+      const { id, peer } = resolvePeer(request)
       if (peer === undefined || peer.revoked) {
         response.writeHead(401, { 'content-type': 'text/plain' })
         response.end('unauthorized')
@@ -402,6 +465,7 @@ export async function startFakeDsh(options = {}) {
   })
   server.on('upgrade', (request, socket) => {
     const url = new URL(request.url ?? '/', 'http://fake')
+    const pathname = stripBase(url.pathname)
     state.requests.push({
       method: request.method,
       path: url.pathname,
@@ -418,17 +482,16 @@ export async function startFakeDsh(options = {}) {
       socket.destroy()
       return
     }
-    if (url.pathname !== '/api/remote.mux') {
+    if (pathname !== '/api/remote.mux') {
       deny('404 Not Found')
       return
     }
-    const id = cookieId(request.headers.cookie)
-    const peer = id === undefined ? undefined : state.peers.get(id)
-    if (peer === undefined || peer.revoked || peer.ws) {
+    const { id, peer } = resolvePeer(request)
+    if (peer === undefined || peer.revoked || (!peer.browser && peer.ws)) {
       deny('401 Unauthorized')
       return
     }
-    peer.ws = true
+    if (!peer.browser) peer.ws = true
     const key = request.headers['sec-websocket-key']
     if (typeof key !== 'string') {
       deny('400 Bad Request')
@@ -495,7 +558,7 @@ export async function startFakeDsh(options = {}) {
       state.openSockets.delete(socket)
       state.eventSockets.delete(socket)
       if (followOpened) state.followClosed += 1
-      if (peer.ws) {
+      if (!peer.browser && peer.ws) {
         peer.ws = false
         peer.revoked = true
       }

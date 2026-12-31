@@ -1,4 +1,4 @@
-import { HostError, connectApi, followSessionStatus, toHostError } from '../remote.js'
+import { HostError, followSessionStatus, toHostError } from '../remote.js'
 import type { StatusStream } from '../remote.js'
 import { MAX_READ_RECORDS } from './constants.js'
 import { isRecord, normalizeReadState, sleep } from './util.js'
@@ -7,6 +7,8 @@ import type { HostEntry, Monitor, ReadState } from './types.js'
 export interface MonitorDeps {
   fetchImpl: typeof fetch
   authFor: (host: HostEntry, signal: AbortSignal | undefined, forceAccess?: boolean) => Promise<{ dshToken: string; accessToken: string }>
+  cookieFor: (host: HostEntry, auth: { dshToken: string; accessToken: string }, signal: AbortSignal | undefined) => Promise<string>
+  invalidateDshCookie: (hostId: string, cookie?: string) => Promise<void>
   onCompleted?: (completion: {
     hostId: string
     sessionId: string
@@ -38,8 +40,6 @@ export function createMonitor(deps: MonitorDeps): MonitorModule {
       abort: controller.signal,
       controller,
       stopped: false,
-      httpCookie: null,
-      cookiePromise: null,
       records: new Map(),
       notifications: 'pending',
       notificationsError: null,
@@ -99,13 +99,14 @@ export function createMonitor(deps: MonitorDeps): MonitorModule {
     let attempt = 0
     while (!monitor.stopped) {
       let stream: StatusStream | null = null
+      let cookie: string | undefined
       try {
         const forceAccess = monitor.forceAccess === true
         monitor.forceAccess = false
         const auth = await deps.authFor(monitor.host, monitor.abort, forceAccess)
-        const connection = await connectApi(monitor.host.url, auth, monitor.abort, deps.fetchImpl)
+        cookie = await deps.cookieFor(monitor.host, auth, monitor.abort)
         if (monitor.stopped) break
-        stream = await followSessionStatus(monitor.host.url, auth, connection.cookie, monitor.abort)
+        stream = await followSessionStatus(monitor.host.url, auth, cookie, monitor.abort)
         monitor.stream = stream
         let resolveDone: () => void = () => {}
         const done = new Promise<void>((resolve) => { resolveDone = resolve })
@@ -132,6 +133,9 @@ export function createMonitor(deps: MonitorDeps): MonitorModule {
       } catch (error) {
         const failure = toHostError(error)
         if (failure.accessRefresh) markAccessRefresh(monitor)
+        if (cookie !== undefined && (failure.refresh || failure.code === 'auth-failed')) {
+          await deps.invalidateDshCookie(monitor.host.id, cookie)
+        }
         if (!monitor.stopped) {
           monitor.notifications = 'error'
           monitor.notificationsError = failure

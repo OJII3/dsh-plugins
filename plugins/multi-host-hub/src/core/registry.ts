@@ -63,6 +63,7 @@ export function createRegistry(deps: RegistryDeps): RegistryModule {
       }
       deps.auth.syncOAuthState(id, payload.oauth, url.value)
       await deps.auth.restorePendingFlow(id, payload.oauthPending)
+      deps.auth.syncDshCookie(id, payload.dshCookie)
       result.push({ id, name, url: url.value, dshToken: auth.dshToken })
     }
     result.sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
@@ -138,6 +139,7 @@ export function createRegistry(deps: RegistryDeps): RegistryModule {
         if (urlChanged) {
           delete payload.oauth
           delete payload.oauthPending
+          delete payload.dshCookie
         }
         return { ...current, payload }
       })

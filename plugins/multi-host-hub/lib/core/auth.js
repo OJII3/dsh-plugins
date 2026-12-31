@@ -1,10 +1,11 @@
+import { HostError, HubError, toHostError } from "../protocol/errors.js";
 import { isHostId } from "../protocol/ids.js";
 import { OAUTH_CALLBACK_PATH } from "../protocol/routes.js";
 import { OAuthError, buildAuthorizeUrl, discoverOAuth, exchangeOAuthCode, generatePkce, generateState, refreshOAuthToken, registerOAuthClient } from "../oauth.js";
 import { isRecord } from "../protocol/http.js";
-import { HostError, HubError, toHostError } from "../protocol/errors.js";
+import { exchangeDshSession } from "../remote.js";
 import { MAX_PENDING_FLOWS, OAUTH_FLOW_TTL_MS, OAUTH_REFRESH_MARGIN_MS, SCOPE } from "./constants.js";
-import { normalizeLocale, normalizeOAuthFlow, normalizeOAuthState, normalizeOrigin, oauthHubError, snapshotOAuth } from "./util.js";
+import { normalizeDshCookie, normalizeLocale, normalizeOAuthFlow, normalizeOAuthState, normalizeOrigin, oauthHubError, snapshotOAuth } from "./util.js";
 
 // src/core/auth.ts
 function createAuth(deps) {
@@ -13,6 +14,15 @@ function createAuth(deps) {
 	const oauthFlows = /* @__PURE__ */ new Map();
 	const consumedStates = /* @__PURE__ */ new Set();
 	const stalePendingAttempts = /* @__PURE__ */ new Set();
+	const dshCookies = /* @__PURE__ */ new Map();
+	const dshCookiePending = /* @__PURE__ */ new Map();
+	const hostGenerations = /* @__PURE__ */ new Map();
+	const knownHosts = /* @__PURE__ */ new Map();
+	function bumpHostGeneration(hostId) {
+		hostGenerations.set(hostId, (hostGenerations.get(hostId) ?? 0) + 1);
+		dshCookiePending.delete(hostId);
+		dshCookies.delete(hostId);
+	}
 	function syncOAuthState(id, rawOAuth, hostUrl) {
 		const existing = oauthStates.get(id);
 		if (existing !== void 0) {
@@ -21,6 +31,80 @@ function createAuth(deps) {
 		}
 		const state = normalizeOAuthState(rawOAuth);
 		if (state !== null) oauthStates.set(id, state);
+	}
+	function syncDshCookie(hostId, raw) {
+		const cookie = normalizeDshCookie(raw);
+		if (cookie === null) return;
+		const existing = dshCookies.get(hostId);
+		if (existing !== void 0 && existing.expiresAt >= cookie.expiresAt) return;
+		dshCookies.set(hostId, cookie);
+	}
+	async function persistDshCookie(hostId, cookie, generation) {
+		try {
+			await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+				if ((hostGenerations.get(hostId) ?? 0) !== generation) return void 0;
+				if (current === void 0 || !isRecord(current.payload)) return void 0;
+				return {
+					...current,
+					payload: {
+						...current.payload,
+						dshCookie: {
+							cookie: cookie.cookie,
+							expiresAt: cookie.expiresAt
+						}
+					}
+				};
+			});
+		} catch (error) {
+			warn(`could not store DSH session cookie for ${hostId}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	async function invalidateDshCookie(hostId, cookie) {
+		if (cookie === void 0) dshCookies.delete(hostId);
+		else {
+			const current = dshCookies.get(hostId);
+			if (current !== void 0 && current.cookie === cookie) dshCookies.delete(hostId);
+		}
+		try {
+			await credentials.modifyRecord(`${SCOPE}/${hostId}`, async (current) => {
+				if (current === void 0 || !isRecord(current.payload)) return void 0;
+				const stored = current.payload.dshCookie;
+				if (stored === void 0) return void 0;
+				if (cookie !== void 0 && (!isRecord(stored) || stored.cookie !== cookie)) return void 0;
+				const payload = { ...current.payload };
+				delete payload.dshCookie;
+				return {
+					...current,
+					payload
+				};
+			});
+		} catch (error) {
+			warn(`could not clear DSH session cookie for ${hostId}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	async function cookieFor(host, auth, signal) {
+		const current = dshCookies.get(host.id);
+		if (current !== void 0 && current.expiresAt - 6e4 > now()) return current.cookie;
+		const pendingExisting = dshCookiePending.get(host.id);
+		if (pendingExisting !== void 0) return pendingExisting;
+		const generation = hostGenerations.get(host.id) ?? 0;
+		const pending = (async () => {
+			const connection = await exchangeDshSession(host.url, auth, signal, fetchImpl, "answer");
+			if ((hostGenerations.get(host.id) ?? 0) !== generation) throw new HostError("auth-failed", "host changed during DSH session exchange");
+			dshCookies.set(host.id, connection);
+			await persistDshCookie(host.id, connection, generation);
+			if ((hostGenerations.get(host.id) ?? 0) !== generation) {
+				await invalidateDshCookie(host.id, connection.cookie);
+				throw new HostError("auth-failed", "host changed during DSH session exchange");
+			}
+			return connection.cookie;
+		})();
+		dshCookiePending.set(host.id, pending);
+		try {
+			return await pending;
+		} finally {
+			if (dshCookiePending.get(host.id) === pending) dshCookiePending.delete(host.id);
+		}
 	}
 	function pruneOAuthFlows(nowMs) {
 		for (const [state, flow] of [...oauthFlows.entries()]) if (nowMs - flow.createdAt > 6e5) oauthFlows.delete(state);
@@ -97,6 +181,13 @@ function createAuth(deps) {
 	}
 	function retainHosts(hosts) {
 		const desired = new Map(hosts.map((host) => [host.id, host]));
+		for (const [id, url] of [...knownHosts.entries()]) {
+			const host = desired.get(id);
+			if (host === void 0 || host.url !== url) bumpHostGeneration(id);
+		}
+		for (const id of [...dshCookies.keys()]) if (!desired.has(id)) dshCookies.delete(id);
+		knownHosts.clear();
+		for (const host of hosts) knownHosts.set(host.id, host.url);
 		for (const id of [...oauthStates.keys()]) {
 			const host = desired.get(id);
 			if (host === void 0) {
@@ -109,6 +200,7 @@ function createAuth(deps) {
 		for (const [state, flow] of [...oauthFlows.entries()]) if (!desired.has(flow.hostId)) oauthFlows.delete(state);
 	}
 	function dropHost(id) {
+		bumpHostGeneration(id);
 		oauthStates.delete(id);
 		for (const [state, flow] of [...oauthFlows.entries()]) if (flow.hostId === id) oauthFlows.delete(state);
 	}
@@ -361,14 +453,25 @@ function createAuth(deps) {
 		};
 	}
 	function dispose() {
+		const ids = /* @__PURE__ */ new Set([
+			...hostGenerations.keys(),
+			...dshCookiePending.keys(),
+			...dshCookies.keys(),
+			...knownHosts.keys()
+		]);
+		for (const id of ids) bumpHostGeneration(id);
 		oauthFlows.clear();
 		oauthStates.clear();
 		consumedStates.clear();
 		stalePendingAttempts.clear();
+		knownHosts.clear();
 	}
 	return {
 		syncOAuthState,
 		restorePendingFlow,
+		syncDshCookie,
+		invalidateDshCookie,
+		cookieFor,
 		retainHosts,
 		dropHost,
 		oauthView,
