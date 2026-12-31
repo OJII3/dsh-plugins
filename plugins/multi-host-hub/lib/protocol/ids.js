@@ -1,7 +1,5 @@
 // src/protocol/ids.ts
-/** Shared virtual Session, synthetic event, and host id formats. */
 const VIRTUAL_SESSION_PREFIX = "mhh:";
-/** Host credential record id format. */
 const HOST_ID_PATTERN = /^host-[a-z0-9-]{1,80}$/;
 const INVALID_PART = /[\s\u0000-\u001f\u007f:]/;
 function validPart(value, maxLength) {
@@ -13,7 +11,6 @@ function validHostPart(value) {
 function validSessionPart(value) {
 	return validPart(value, 256);
 }
-/** Whether a value is a valid host credential record id. */
 function isHostId(value) {
 	return typeof value === "string" && HOST_ID_PATTERN.test(value);
 }
@@ -36,7 +33,6 @@ function parseVirtualSessionId(id) {
 		sessionId
 	};
 }
-/** Build the synthetic event id for one remote event on a host. */
 function syntheticEventId(hostId, remoteEventId) {
 	return `${VIRTUAL_SESSION_PREFIX}${hostId}:${remoteEventId}`;
 }

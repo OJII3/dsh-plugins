@@ -25,6 +25,8 @@ export interface RegistryModule {
   dispose(): void
 }
 
+const LEGACY_CLOUDFLARE_ID = 'cloudflare'
+
 export function createRegistry(deps: RegistryDeps): RegistryModule {
   const { credentials, warn } = deps
   let hosts: HostEntry[] = []
@@ -38,8 +40,7 @@ export function createRegistry(deps: RegistryDeps): RegistryModule {
       const key = typeof entry?.key === 'string' ? entry.key : ''
       if (!key.startsWith(`${SCOPE}/`)) continue
       const id = key.slice(SCOPE.length + 1)
-      // The hub-wide Cloudflare login was stored here by an earlier setup flow.
-      if (id === 'cloudflare') continue
+      if (id === LEGACY_CLOUDFLARE_ID) continue
       let record: any
       try {
         record = await credentials.readRecord(key)

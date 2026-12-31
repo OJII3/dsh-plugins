@@ -53,9 +53,7 @@ export function createMonitor(deps: MonitorDeps): MonitorModule {
       controller.abort()
       try {
         monitor.stream?.cancel()
-      } catch {
-        // The stream may already be closed.
-      }
+      } catch {}
     }
     monitors.set(host.id, monitor)
     void runStatusMonitor(monitor)
@@ -142,9 +140,7 @@ export function createMonitor(deps: MonitorDeps): MonitorModule {
         monitor.stream = null
         try {
           stream?.cancel()
-        } catch {
-          // Already closed.
-        }
+        } catch {}
       }
       if (monitor.stopped) break
       attempt = Math.min(attempt + 1, 5)

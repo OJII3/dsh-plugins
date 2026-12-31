@@ -5,8 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 // src/ws.ts
 /**
 * Minimal RFC 6455 WebSocket client for authenticated Host-to-Host requests.
-* Only text messages, ping, pong, and close frames are needed by the multi-host
-* hub; permessage-deflate is never offered, so the peer keeps frames uncompressed.
+* permessage-deflate is never offered, so the peer keeps frames uncompressed.
 */
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const OPCODE = {
@@ -98,7 +97,6 @@ function openWebSocket(target, options = {}) {
 		request.end();
 	});
 }
-/** One connected client socket that emits text messages and close events. */
 var ClientWebSocket = class {
 	socket;
 	buffer;

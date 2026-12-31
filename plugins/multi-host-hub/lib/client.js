@@ -35,9 +35,7 @@ let react = require("react");
 react = __toESM(react, 1);
 
 // src/protocol/routes.ts
-/** Shared HTTP paths and transport marker for the multi-host hub. */
 const API_ROOT = "/api/multi-host-hub";
-/** Route suffixes below `API_ROOT`. */
 const ROUTE_PATHS = {
 	hosts: "/hosts",
 	aggregate: "/aggregate",
@@ -64,11 +62,9 @@ const TRANSPORT_STREAM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStream}`;
 const TRANSPORT_STREAM_ITEM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamItem}`;
 const TRANSPORT_STREAM_END_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamEnd}`;
 const TRANSPORT_UPLOAD_PATH = `${API_ROOT}${ROUTE_PATHS.transportUpload}`;
-/** Global marker set by the injected transport script. */
 const TRANSPORT_MARKER = "__DSH_MULTI_HOST_TRANSPORT__";
 
 // src/protocol/ids.ts
-/** Shared virtual Session, synthetic event, and host id formats. */
 const VIRTUAL_SESSION_PREFIX = "mhh:";
 const INVALID_PART = /[\s\u0000-\u001f\u007f:]/;
 function validPart(value, maxLength) {
@@ -4104,16 +4100,9 @@ function WorkspaceSidebar(props) {
 }
 
 // src/ui/transport.ts
-/** Single place that reads the transport marker set by the injected script. */
 function transportAvailable() {
 	return typeof globalThis !== "undefined" && globalThis["__DSH_MULTI_HOST_TRANSPORT__"] === true;
 }
-/**
-* Probes the transport relay once when the marker is present. A 404 means the
-* injected script outlived its transport row, so the UI keeps the marker branch
-* and flags the mismatch for a reload prompt. Other failures are ignored so a
-* transient network error does not lock the UI into the stale state.
-*/
 async function probeTransport(store) {
 	if (!transportAvailable()) return "unknown";
 	try {

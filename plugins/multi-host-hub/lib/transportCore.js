@@ -1,5 +1,4 @@
 // src/protocol/ids.ts
-/** Shared virtual Session, synthetic event, and host id formats. */
 const VIRTUAL_SESSION_PREFIX = "mhh:";
 const INVALID_PART = /[\s\u0000-\u001f\u007f:]/;
 function validPart(value, maxLength) {
@@ -30,15 +29,12 @@ function parseVirtualSessionId(id) {
 		sessionId
 	};
 }
-/** Build the synthetic event id for one remote event on a host. */
 function syntheticEventId(hostId, remoteEventId) {
 	return `${VIRTUAL_SESSION_PREFIX}${hostId}:${remoteEventId}`;
 }
 
 // src/protocol/routes.ts
-/** Shared HTTP paths and transport marker for the multi-host hub. */
 const API_ROOT = "/api/multi-host-hub";
-/** Route suffixes below `API_ROOT`. */
 const ROUTE_PATHS = {
 	hosts: "/hosts",
 	aggregate: "/aggregate",
@@ -65,11 +61,9 @@ const TRANSPORT_STREAM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStream}`;
 const TRANSPORT_STREAM_ITEM_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamItem}`;
 const TRANSPORT_STREAM_END_PATH = `${API_ROOT}${ROUTE_PATHS.transportStreamEnd}`;
 const TRANSPORT_UPLOAD_PATH = `${API_ROOT}${ROUTE_PATHS.transportUpload}`;
-/** Global marker set by the injected transport script. */
 const TRANSPORT_MARKER = "__DSH_MULTI_HOST_TRANSPORT__";
 
 // src/transport/browser/ids.ts
-/** Pure id virtualization and rewrite helpers for the browser transport router. */
 const ID_KEYS = [
 	"sessionId",
 	"agentId",
@@ -334,7 +328,6 @@ function collectRemoteSessionItems(hosts) {
 }
 
 // src/transport/browser/context.ts
-/** Shared state and request helpers for the browser transport router. */
 const API_MARKER = "/api/";
 function combineSignalWithTimeout(signal, timeoutMs) {
 	const signals = [];
@@ -564,7 +557,6 @@ const REMOTE_EVENT_STREAM_READY = { type: "ready" };
 const FILE_UPLOAD_PATH = "/api/session/uploadFileBinary";
 
 // src/transport/browser/fetch.ts
-/** Fetch and upload interception for the browser transport router. */
 function createFetchRouter(context) {
 	const { originalFetch, hubUrl, eventMap, sessionsTimeoutMs, eventsHostsTimeoutMs, hostForResourcePath, isLocalWorkspaceResourcePath, currentBaseURI } = context;
 	const handleSessionList = async (input, init, request) => {
@@ -968,7 +960,6 @@ function createFetchRouter(context) {
 }
 
 // src/transport/browser/mux.ts
-/** Mux WebSocket relay for the browser transport router. */
 const MAX_REMOTE_EVENT_PENDING = 1e3;
 const MAX_COMPOSED_PENDING = 1e3;
 function randomConnectionId() {
@@ -2476,6 +2467,22 @@ function createMuxSocket(context, WebSocketImpl, url) {
 		}
 		return ids;
 	};
+	const fetchComposedHostIdsOrNull = async (signal) => {
+		try {
+			const init = {
+				method: "GET",
+				headers: { accept: "application/json" },
+				cache: "no-store"
+			};
+			if (signal !== void 0) init.signal = signal;
+			const response = await originalFetch(hubUrl(ROUTE_PATHS.hosts), init);
+			if (!response.ok) return null;
+			const data = await response.json();
+			return parseComposedHostIds(data);
+		} catch {
+			return null;
+		}
+	};
 	const refreshComposedHosts = (stream) => {
 		if (stream.stopped || socketClosed || stream.refreshPending) return;
 		stream.refreshPending = true;
@@ -2486,18 +2493,8 @@ function createMuxSocket(context, WebSocketImpl, url) {
 		(async () => {
 			let hostIds = null;
 			try {
-				const init = {
-					method: "GET",
-					headers: { accept: "application/json" },
-					cache: "no-store"
-				};
-				if (signal !== void 0) init.signal = signal;
-				const response = await originalFetch(hubUrl(ROUTE_PATHS.hosts), init);
-				if (response.ok) {
-					const data = await response.json();
-					hostIds = parseComposedHostIds(data);
-				}
-			} catch {} finally {
+				hostIds = await fetchComposedHostIdsOrNull(signal);
+			} finally {
 				if (stream.refreshController === controller) stream.refreshController = null;
 				if (generation === stream.refreshGeneration) stream.refreshPending = false;
 			}
@@ -2595,6 +2592,21 @@ function createMuxSocket(context, WebSocketImpl, url) {
 	const abortComposedStreams = () => {
 		for (const stream of [...composedStreams.values()]) stopComposedStream(stream);
 	};
+	const sendUplinkBestEffort = async (path, body) => {
+		try {
+			const response = await originalFetch(hubUrl(path), {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					accept: "application/json"
+				},
+				body: JSON.stringify(body)
+			});
+			try {
+				await response.body?.cancel();
+			} catch {}
+		} catch {}
+	};
 	const queueRemoteUplink = (streamId, target, message) => {
 		const path = message.type === "end" ? ROUTE_PATHS.transportStreamEnd : ROUTE_PATHS.transportStreamItem;
 		const body = message.type === "end" ? {
@@ -2607,19 +2619,7 @@ function createMuxSocket(context, WebSocketImpl, url) {
 		};
 		const next = (uplinkChains.get(streamId) ?? Promise.resolve()).catch(() => {}).then(async () => {
 			if (socketClosed || !target.active()) return;
-			try {
-				const response = await originalFetch(hubUrl(path), {
-					method: "POST",
-					headers: {
-						"content-type": "application/json",
-						accept: "application/json"
-					},
-					body: JSON.stringify(body)
-				});
-				try {
-					await response.body?.cancel();
-				} catch {}
-			} catch {}
+			await sendUplinkBestEffort(path, body);
 		});
 		uplinkChains.set(streamId, next);
 		next.finally(() => {
@@ -2864,7 +2864,6 @@ function createMuxSocket(context, WebSocketImpl, url) {
 		}
 	};
 }
-/** Create the mux WebSocket wrapper, routing mux connections through the hub. */
 function createMuxWebSocket(context, WebSocketImpl, url) {
 	const { currentBaseURI } = context;
 	let parsed = null;
@@ -2878,8 +2877,6 @@ function createMuxWebSocket(context, WebSocketImpl, url) {
 }
 
 // src/transport/browser/install.ts
-/** Install the browser transport router into the page globals. */
-/** Install the router into `__DSH_TRANSPORT__` unless a transport already exists. */
 function installTransport(options = {}) {
 	const globals = globalThis;
 	if (globals.__DSH_TRANSPORT__ !== void 0) return null;
@@ -2895,7 +2892,6 @@ function installTransport(options = {}) {
 if (typeof window !== "undefined" && typeof document !== "undefined") installTransport();
 
 // src/transport/browser/index.ts
-/** Extract the endpoint after `/api/` from a request URL. */
 function parseApiEndpoint(input) {
 	try {
 		const url = input instanceof URL ? input : new URL(input, "http://localhost/");
@@ -2904,7 +2900,6 @@ function parseApiEndpoint(input) {
 		return null;
 	}
 }
-/** Create the transport router for the current page. */
 function createTransportRouter(options = {}) {
 	const context = createTransportContext(options);
 	const WebSocketImpl = options.WebSocket ?? globalThis.WebSocket;

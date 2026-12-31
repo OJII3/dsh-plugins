@@ -1,9 +1,7 @@
-/** Install the browser transport router into the page globals. */
 import { TRANSPORT_MARKER } from '../../protocol/routes.js'
 import { createTransportRouter } from './index.js'
 import type { TransportRouter, TransportRouterOptions } from './index.js'
 
-/** Install the router into `__DSH_TRANSPORT__` unless a transport already exists. */
 export function installTransport(options: TransportRouterOptions = {}): TransportRouter | null {
   const globals = globalThis as {
     __DSH_TRANSPORT__?: unknown

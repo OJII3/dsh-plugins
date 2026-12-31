@@ -42,9 +42,7 @@ export function apply(ctx: Context): void {
     try {
       const pending = hubStore.refresh(true)
       if (pending !== null && pending !== undefined && typeof pending.catch === 'function') pending.catch(() => {})
-    } catch {
-      // Aggregate refresh is best effort.
-    }
+    } catch {}
   }
   const waitForWorkspace = (workspaceId: string, timeoutMs = 5000): Promise<boolean> => {
     const list = workspaces !== undefined && workspaces !== null ? workspaces.list : undefined
@@ -74,9 +72,7 @@ export function apply(ctx: Context): void {
         if (typeof unsubscribe === 'function') {
           try {
             unsubscribe()
-          } catch {
-            // The workspace stream may already be disposed.
-          }
+          } catch {}
         }
         resolve(value)
       }
@@ -175,9 +171,7 @@ export function apply(ctx: Context): void {
         if (typeof conversation.rebindDraftFiles === 'function') {
           conversation.rebindDraftFiles(toSessionId, attachmentIds, ordinary)
         }
-      } catch {
-        // Draft attachment rebinding is best effort.
-      }
+      } catch {}
     }
     let draftInput: any = null
     try {
@@ -201,18 +195,14 @@ export function apply(ctx: Context): void {
           try {
             to.setDraft(draftText)
             from.setDraft('')
-          } catch {
-            // Draft text transfer is best effort.
-          }
+          } catch {}
         }
       }
     }
     if (attachmentIds.length > 0 && typeof from.removeAttachment === 'function') {
       try {
         for (const id of attachmentIds) from.removeAttachment(id)
-      } catch {
-        // Draft attachment cleanup is best effort.
-      }
+      } catch {}
     }
   }
   const openWorkspaceOnHost = async (workspaceId: string, fromSessionId?: string): Promise<void> => {
@@ -244,9 +234,7 @@ export function apply(ctx: Context): void {
         if (result.ok && isObject(result.data) && result.data.ok === true && refresh === true) {
           refreshHubQuietly()
         }
-      } catch {
-        // Read-state updates are best effort.
-      } finally {
+      } catch {} finally {
         if (task !== null && markReadInFlight.get(sessionKey) === task) markReadInFlight.delete(sessionKey)
       }
     })()
@@ -290,9 +278,7 @@ export function apply(ctx: Context): void {
         openHosts: () => {
           try {
             ctx.layout.selectPanel(PANEL_ID as any)
-          } catch {
-            // The layout service may already be disposed during page teardown.
-          }
+          } catch {}
         },
         openRemoteSession: async (hostId: string, sessionId: string) => {
           const virtualId = virtualSessionId(hostId, sessionId)
@@ -312,9 +298,7 @@ export function apply(ctx: Context): void {
                 if (pending !== null && pending !== undefined && typeof pending.then === 'function') {
                   try {
                     await pending
-                  } catch {
-                    // A catalog refresh failure still allows the open attempt.
-                  }
+                  } catch {}
                 }
               }
               uiWorkspace.openSession(virtualId)
@@ -324,16 +308,12 @@ export function apply(ctx: Context): void {
                 : null
               markRemoteRead(hostId, sessionId, true, markReadAttemptKey(hostId, sessionId, fetchedAt))
               return
-            } catch {
-              // Fall back to the custom session panel.
-            }
+            } catch {}
           }
           hubStore.openRemoteSession(hostId, sessionId)
           try {
             ctx.layout.selectPanel(REMOTE_PANEL_ID as any)
-          } catch {
-            // The layout service may already be disposed during page teardown.
-          }
+          } catch {}
         },
         hooks: { directoryFlowAvailable },
       }),
@@ -355,9 +335,7 @@ export function apply(ctx: Context): void {
       if (panel !== null && panel !== undefined && (panel.activePanelId === PANEL_ID || panel.activePanelId === REMOTE_PANEL_ID)) {
         ctx.layout.selectPanel(null)
       }
-    } catch {
-      // The layout service may already be disposed during page teardown.
-    }
+    } catch {}
     hubStore.closeRemoteSession()
   }, 'multi-host-hub: leave panel')
 }

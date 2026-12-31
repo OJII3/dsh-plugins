@@ -1,11 +1,9 @@
 import type { ConnectionRpcFailure, ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection'
 
-/** Structured failure returned by a remote unary RPC result. */
 export type RemoteRpcError = ConnectionRpcFailure
 
 export type RemoteRpcResult = ConnectionRpcResult<unknown>
 
-/** Localized failure carrying a stable code for host mutations and requests. */
 export class HubError extends Error {
   code: string
   detail: string
@@ -18,7 +16,6 @@ export class HubError extends Error {
   }
 }
 
-/** Failure carrying a stable code the Client localizes, plus technical detail. */
 export class HostError extends Error {
   code: string
   detail: string

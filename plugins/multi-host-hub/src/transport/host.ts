@@ -6,7 +6,7 @@ import {
   ERROR_CODES,
   MAX_UPLOAD_MEDIA_TYPE_LENGTH,
   MAX_UPLOAD_NAME_LENGTH,
-  MUTATING_ENDPOINTS,
+  CACHE_INVALIDATING_ENDPOINTS,
   isAllowedRpcEndpoint,
   isAllowedStreamEndpoint,
   normalizeUploadParam,
@@ -46,19 +46,15 @@ interface TransportStreamConnection {
   stream: StatusStream
 }
 
-/** Stable plugin name. */
 export const name = 'multi-host-hub-transport'
 
-/** Host services required by the transport row. */
 export const inject = ['connection', 'multiHostHub']
 
-/** Transport row settings; the core hub does not read them. */
 export interface Config {
   transportSessionsMaxPerHost?: number
   transportSessionsTimeoutMs?: number
 }
 
-/** Runtime schema for the transport row settings. */
 export const Config: z<Config> = z.object({
   transportSessionsMaxPerHost: z.natural().min(1).default(DEFAULT_TRANSPORT_SESSIONS_MAX_PER_HOST),
   transportSessionsTimeoutMs: z.natural().min(1).default(DEFAULT_TRANSPORT_SESSIONS_TIMEOUT_MS),
@@ -214,7 +210,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
       }
       const result: RemoteRpcResult = await remote.call(endpoint, input.args, signal)
       if (result.ok) {
-        if (MUTATING_ENDPOINTS.has(endpoint)) clearSessionsCache()
+        if (CACHE_INVALIDATING_ENDPOINTS.has(endpoint)) clearSessionsCache()
         return jsonResponse({ ok: true, value: result.value })
       }
       return jsonResponse({
@@ -283,7 +279,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
       return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail)
     }
     if (disposed) {
-      try { stream.cancel() } catch { /* already closed */ }
+      try { stream.cancel() } catch {}
       return errorResponse(ERROR_CODES.notFound, 404)
     }
     const encoder = new TextEncoder()
@@ -299,7 +295,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
       const existing = streamConnections.get(key)
       if (existing !== undefined) {
         streamConnections.delete(key)
-        try { existing.stream.cancel() } catch { /* already closed */ }
+        try { existing.stream.cancel() } catch {}
       }
       streamConnection = { hostId, connectionId, stream }
       streamConnections.set(key, streamConnection)
@@ -330,7 +326,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
         const key = `${streamConnection.hostId}:${streamConnection.connectionId}`
         if (streamConnections.get(key) === streamConnection) streamConnections.delete(key)
       }
-      try { stream.cancel() } catch { /* already closed */ }
+      try { stream.cancel() } catch {}
       if (close) {
         const controller = controllerRef
         if (controller !== null) {
@@ -340,7 +336,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
               if (chunk !== undefined) controller.enqueue(chunk)
             }
             controller.close()
-          } catch { /* stream already closed */ }
+          } catch {}
         }
       }
       pending = []
@@ -364,7 +360,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
       start(controller) {
         controllerRef = controller
         if (finished) {
-          try { controller.close() } catch { /* already closed */ }
+          try { controller.close() } catch {}
           return
         }
         stream.on('item', (value) => {
@@ -538,7 +534,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     for (const handle of [...openStreams]) handle.stop()
     openStreams.clear()
     for (const connection of [...streamConnections.values()]) {
-      try { connection.stream.cancel() } catch { /* already closed */ }
+      try { connection.stream.cancel() } catch {}
     }
     streamConnections.clear()
     sessionsCache = null

@@ -1,4 +1,3 @@
-/** Pure id virtualization and rewrite helpers for the browser transport router. */
 import { VIRTUAL_SESSION_PREFIX, parseVirtualSessionId, virtualSessionId } from '../../virtual-session.js'
 import type { ConnectionRpcFailure, ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection'
 import type { SessionFollowFrame, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/types'

@@ -1,7 +1,6 @@
 import { REMOTE_EVENT_RESULT_ENDPOINT, REMOTE_EVENT_STREAM_ENDPOINT } from './wire.js'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/types'
 
-/** Unary RPC endpoints the hub relays to a remote host. */
 export const TRANSPORT_RPC_PREFIXES = [
   'session/',
   'sessionStatus/',
@@ -27,7 +26,6 @@ export const TRANSPORT_RPC_PREFIXES = [
   'sessionFeedback/',
 ] as const
 
-/** Streaming endpoints the hub relays to a remote host. */
 export const TRANSPORT_STREAM_PREFIXES = [
   'session/',
   'sessionStatus/',
@@ -50,21 +48,18 @@ function validTransportEndpoint(endpoint: string): boolean {
   return segments.every(segment => segment !== '' && segment !== '.' && segment !== '..' && /^[A-Za-z0-9_$.-]+$/.test(segment))
 }
 
-/** Whether the hub may relay a unary RPC to a remote host. */
 export function isAllowedRpcEndpoint(endpoint: unknown): endpoint is string {
   if (typeof endpoint !== 'string') return false
   if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) return true
   return TRANSPORT_RPC_PREFIXES.some(prefix => endpoint.startsWith(prefix)) && validTransportEndpoint(endpoint)
 }
 
-/** Whether the hub may relay a stream to a remote host. */
 export function isAllowedStreamEndpoint(endpoint: unknown): endpoint is string {
   if (typeof endpoint !== 'string') return false
   if (endpoint === REMOTE_EVENT_STREAM_ENDPOINT) return true
   return TRANSPORT_STREAM_PREFIXES.some(prefix => endpoint.startsWith(prefix)) && validTransportEndpoint(endpoint)
 }
 
-/** Upload query parameters accepted by the hub upload relay. */
 export interface UploadQuery {
   name: string | null
   mediaType: string | null
@@ -79,17 +74,14 @@ export function normalizeUploadParam(raw: string, maxLength: number): string | n
   return raw
 }
 
-/** Cache lifetime for aggregate and transport session lists. */
 export const AGGREGATE_CACHE_MS = 1500
 
-/** Endpoints whose successful calls invalidate cached aggregates and session lists. */
-export const MUTATING_ENDPOINTS: ReadonlySet<string> = new Set([
+export const CACHE_INVALIDATING_ENDPOINTS: ReadonlySet<string> = new Set([
   'session/prompt',
   'session/cancel',
   'sessionStatus/mark',
 ])
 
-/** Stable error codes shared by the hub routes and the transport relay. */
 export const ERROR_CODES = {
   badRequest: 'bad-request',
   notFound: 'not-found',

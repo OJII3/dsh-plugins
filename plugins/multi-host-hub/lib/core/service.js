@@ -1,4 +1,4 @@
-import { MAX_UPLOAD_MEDIA_TYPE_LENGTH, MAX_UPLOAD_NAME_LENGTH, MUTATING_ENDPOINTS, isAllowedRpcEndpoint, isAllowedStreamEndpoint, normalizeUploadParam } from "../protocol/contracts.js";
+import { CACHE_INVALIDATING_ENDPOINTS, MAX_UPLOAD_MEDIA_TYPE_LENGTH, MAX_UPLOAD_NAME_LENGTH, isAllowedRpcEndpoint, isAllowedStreamEndpoint, normalizeUploadParam } from "../protocol/contracts.js";
 import { HostError, HubError } from "../protocol/errors.js";
 import { isRecord, normalizeConnectionId, normalizeSessionId } from "../protocol/http.js";
 
@@ -10,7 +10,7 @@ function createMultiHostHubService(deps) {
 			if (endpoint === "$events/result") throw new HubError("bad-request", "use eventsResult for $events/result");
 			if (!isRecord(args)) throw new HubError("bad-request", "args must be an object");
 			const result = await deps.callRemoteRaw(hostId, endpoint, args, signal);
-			if (result.ok && MUTATING_ENDPOINTS.has(endpoint)) deps.invalidateAggregate();
+			if (result.ok && CACHE_INVALIDATING_ENDPOINTS.has(endpoint)) deps.invalidateAggregate();
 			return result;
 		}
 		async function openStream(endpoint, args, signal) {

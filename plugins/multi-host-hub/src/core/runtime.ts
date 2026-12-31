@@ -32,9 +32,7 @@ export function createCore(deps: CreateHubDeps): HubRuntime {
   const warn = (message: string): void => {
     try {
       logger.warn(`multi-host-hub: ${message}`)
-    } catch {
-      // Logging must never change request outcomes.
-    }
+    } catch {}
   }
 
   const links: CoreLinks = {
@@ -121,7 +119,7 @@ export function createCore(deps: CreateHubDeps): HubRuntime {
     },
   })
   const service = createMultiHostHubService({
-    hostViews: aggregate.hostViews,
+    hostViews: aggregate.monitorHostViews,
     findHost: registry.find,
     refreshHosts: registry.refreshHosts,
     invalidateAggregate: aggregate.invalidate,

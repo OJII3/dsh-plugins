@@ -1,5 +1,4 @@
 // src/protocol/errors.ts
-/** Localized failure carrying a stable code for host mutations and requests. */
 var HubError = class extends Error {
 	code;
 	detail;
@@ -10,7 +9,6 @@ var HubError = class extends Error {
 		this.detail = detail;
 	}
 };
-/** Failure carrying a stable code the Client localizes, plus technical detail. */
 var HostError = class extends Error {
 	code;
 	detail;

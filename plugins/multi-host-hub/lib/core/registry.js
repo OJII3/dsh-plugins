@@ -6,6 +6,7 @@ import { SCOPE } from "./constants.js";
 import { normalizeName, readAuthFields, readPayload, readSaveDshToken, resolveHostUrl } from "./util.js";
 
 // src/core/registry.ts
+const LEGACY_CLOUDFLARE_ID = "cloudflare";
 function createRegistry(deps) {
 	const { credentials, warn } = deps;
 	let hosts = [];
@@ -18,7 +19,7 @@ function createRegistry(deps) {
 			const key = typeof entry?.key === "string" ? entry.key : "";
 			if (!key.startsWith(`${"multi-host-hub"}/`)) continue;
 			const id = key.slice(SCOPE.length + 1);
-			if (id === "cloudflare") continue;
+			if (id === LEGACY_CLOUDFLARE_ID) continue;
 			let record;
 			try {
 				record = await credentials.readRecord(key);

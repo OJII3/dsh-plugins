@@ -112,9 +112,7 @@ export function readService(ctx: any, name: string): any {
       const value = ctx.get(name)
       if (value !== undefined && value !== null) return value
     }
-  } catch {
-    // Fall back to a direct property read.
-  }
+  } catch {}
   return ctx[name]
 }
 

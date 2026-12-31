@@ -227,9 +227,7 @@ export function WorkspaceSidebar(props: any) {
     try {
       const pending = refresh()
       if (pending !== null && pending !== undefined && typeof pending.catch === 'function') pending.catch(() => {})
-    } catch {
-      // Catalog refresh is best effort.
-    }
+    } catch {}
   }, [aggregateFetchedAt])
 
   const [expandedLocal, setExpandedLocal] = useState<Record<string, boolean>>({})
@@ -353,16 +351,16 @@ export function WorkspaceSidebar(props: any) {
   }, [])
   const openSession = useCallback((sessionId: string) => {
     if (!uiWorkspace || typeof uiWorkspace.openSession !== 'function') return
-    try { uiWorkspace.openSession(sessionId) } catch { /* navigation is best effort */ }
+    try { uiWorkspace.openSession(sessionId) } catch {}
   }, [uiWorkspace])
   const startNewSession = useCallback((workspaceId: string) => {
     setExpandedLocal(previous => ({ ...previous, [workspaceId]: true }))
     if (!uiWorkspace || typeof uiWorkspace.startSession !== 'function') return
-    try { uiWorkspace.startSession(workspaceId, { clearPreviousDraft: false }) } catch { /* navigation is best effort */ }
+    try { uiWorkspace.startSession(workspaceId, { clearPreviousDraft: false }) } catch {}
   }, [uiWorkspace])
   const editWorkspace = useCallback((workspaceId: string) => {
     if (!uiWorkspace || typeof uiWorkspace.editProject !== 'function') return
-    try { uiWorkspace.editProject(workspaceId) } catch { /* the dialog is best effort */ }
+    try { uiWorkspace.editProject(workspaceId) } catch {}
   }, [uiWorkspace])
   const removeWorkspace = useCallback(async (workspaceId: string) => {
     if (!workspacesService || typeof workspacesService.delete !== 'function') {
@@ -400,7 +398,7 @@ export function WorkspaceSidebar(props: any) {
       if (workspaceId !== null) {
         setExpandedLocal(previous => ({ ...previous, [workspaceId]: true }))
         if (uiWorkspace && typeof uiWorkspace.startSession === 'function') {
-          try { uiWorkspace.startSession(workspaceId, { clearPreviousDraft: false }) } catch { /* navigation is best effort */ }
+          try { uiWorkspace.startSession(workspaceId, { clearPreviousDraft: false }) } catch {}
         }
       }
     } catch (error) {

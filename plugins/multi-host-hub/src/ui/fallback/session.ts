@@ -256,9 +256,7 @@ export function RemoteSessionPanel(props: { t: Translate; closePanel: () => void
         if (result.ok && isObject(result.data) && result.data.ok === true) {
           if (hubStore && typeof hubStore.refresh === 'function') await hubStore.refresh(true)
         }
-      } catch {
-        // Read-state updates are best effort.
-      }
+      } catch {}
     })()
   }, [hostId, sessionId, hubStore])
   const markReadRef = useRef(markRead)
@@ -344,9 +342,7 @@ export function RemoteSessionPanel(props: { t: Translate; closePanel: () => void
                 detail: typeof body.error.detail === 'string' ? body.error.detail : '',
               }
             }
-          } catch {
-            // Keep the HTTP status as the error detail.
-          }
+          } catch {}
           failed = true
           if (active) {
             setStreamError(error)
@@ -376,9 +372,7 @@ export function RemoteSessionPanel(props: { t: Translate; closePanel: () => void
             if (line !== '' && active) {
               try {
                 handleFrame(JSON.parse(line))
-              } catch {
-                // Ignore a malformed stream line.
-              }
+              } catch {}
             }
             newline = buffer.indexOf('\n')
           }
@@ -386,7 +380,7 @@ export function RemoteSessionPanel(props: { t: Translate; closePanel: () => void
         buffer += decoder.decode()
         const tail = buffer.trim()
         if (tail !== '' && active) {
-          try { handleFrame(JSON.parse(tail)) } catch { /* ignore malformed tail */ }
+          try { handleFrame(JSON.parse(tail)) } catch {}
         }
         if (active) {
           setLoading(false)

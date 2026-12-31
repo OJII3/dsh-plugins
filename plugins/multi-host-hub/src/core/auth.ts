@@ -346,8 +346,6 @@ export function createAuth(deps: AuthDeps): AuthModule {
       if (found === undefined) throw new HubError('oauth-expired')
     }
     const flow = found
-    // Consume atomically before any refresh or token exchange so a concurrent
-    // callback cannot exchange the same authorization code twice.
     oauthFlows.delete(state)
     consumedStates.add(state)
     const cleared = await clearOAuthPending(flow.hostId, state)

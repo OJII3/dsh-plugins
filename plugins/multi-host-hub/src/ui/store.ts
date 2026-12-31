@@ -132,9 +132,7 @@ export function createHubStore(): HubStore {
     for (const listener of [...listeners]) {
       try {
         listener()
-      } catch {
-        // A broken subscriber must not stop the remaining ones.
-      }
+      } catch {}
     }
   }
   const update = (patch: Partial<HubSnapshot>) => {

@@ -200,7 +200,7 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
     const existing = eventConnections.get(key)
     if (existing !== undefined) {
       eventConnections.delete(key)
-      try { existing.stream.cancel() } catch { /* already closed */ }
+      try { existing.stream.cancel() } catch {}
     }
     const host = await resolveHost(hostId)
     let forceAccess = false
@@ -218,25 +218,27 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
           signal,
         )
         if (eventOpenGenerations.get(key) !== generation) {
-          try { stream.cancel() } catch { /* already closed */ }
+          try { stream.cancel() } catch {}
           throw new HubError('events-unavailable', 'events connection was superseded')
         }
         const previous = eventConnections.get(key)
         if (previous !== undefined) {
           eventConnections.delete(key)
-          try { previous.stream.cancel() } catch { /* already closed */ }
+          try { previous.stream.cancel() } catch {}
         }
         const entry: EventConnection = { hostId, connectionId, cookie: connection.cookie, stream }
         eventConnections.set(key, entry)
         let cleaned = false
+        const cancelAfterCurrentFrame = (): void => {
+          queueMicrotask(() => {
+            try { stream.cancel() } catch {}
+          })
+        }
         const cleanup = (): void => {
           if (cleaned) return
           cleaned = true
           if (eventConnections.get(key) === entry) eventConnections.delete(key)
-          // Defer cancellation so the transport stream handler can still read this frame.
-          queueMicrotask(() => {
-            try { stream.cancel() } catch { /* already closed */ }
-          })
+          cancelAfterCurrentFrame()
         }
         stream.on('end', cleanup)
         stream.on('close', cleanup)
@@ -299,8 +301,7 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
     const host = await resolveHost(hostId)
     const monitor = deps.getMonitor(hostId)
     const signal = request.signal
-    // The upload body is streamed and never buffered, so an auth retry can only replay a bodyless request.
-    const bodyReplayable = request.body === null
+    const bodylessRequest = request.body === null
     let forceAccess = false
     for (let attempt = 0; attempt < 3; attempt += 1) {
       let auth: { dshToken: string; accessToken: string }
@@ -347,19 +348,19 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
         throw toHostError(error)
       }
       if (isAccessChallengeParts(response.status, header => response.headers.get(header) ?? undefined)) {
-        try { await response.body?.cancel() } catch { /* nothing left to read */ }
-        if (bodyReplayable && attempt < 2) {
+        try { await response.body?.cancel() } catch {}
+        if (bodylessRequest && attempt < 2) {
           forceAccess = true
           continue
         }
-        const suffix = bodyReplayable ? '' : ' (streaming upload body cannot be replayed)'
+        const suffix = bodylessRequest ? '' : ' (streaming upload body cannot be replayed)'
         throw new HostError('access-required', `HTTP ${response.status}${suffix}`)
       }
       if (response.status === 401) {
-        try { await response.body?.cancel() } catch { /* nothing left to read */ }
+        try { await response.body?.cancel() } catch {}
         if (monitor !== undefined) monitor.httpCookie = null
-        if (bodyReplayable && attempt < 2) continue
-        const suffix = bodyReplayable ? '' : ' (streaming upload body cannot be replayed)'
+        if (bodylessRequest && attempt < 2) continue
+        const suffix = bodylessRequest ? '' : ' (streaming upload body cannot be replayed)'
         throw new HostError('auth-failed', `HTTP 401${suffix}`)
       }
       const responseHeaders = new Headers(response.headers)
@@ -378,7 +379,7 @@ export function createRemote(deps: RemoteDeps): RemoteModule {
 
   function dispose(): void {
     for (const connection of [...eventConnections.values()]) {
-      try { connection.stream.cancel() } catch { /* already closed */ }
+      try { connection.stream.cancel() } catch {}
     }
     eventConnections.clear()
     eventOpenGenerations.clear()

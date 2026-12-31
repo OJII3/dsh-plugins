@@ -1,8 +1,3 @@
-/**
- * Remote DSH host client used by the multi-host hub. It speaks the host's own
- * HTTP API: token exchange through `/connect`, unary `/api` calls for Session
- * lists, and the `/api/remote.mux` WebSocket stream for reading records.
- */
 import { randomUUID } from 'node:crypto'
 import { openWebSocket } from './ws.js'
 import { REMOTE_STREAM_MUX_PATH } from './protocol/wire.js'
@@ -224,16 +219,16 @@ export async function connectApi(
     throw toHostError(error)
   }
   if (isAccessChallenge(response)) {
-    try { await response.body?.cancel() } catch { /* nothing left to read */ }
+    try { await response.body?.cancel() } catch {}
     throw new HostError('access-required', `HTTP ${response.status}`, { accessRefresh: sentAccessToken(auth) })
   }
   const cookies = readCookies(response.headers)
   if ((response.status === 200 || response.status === 302 || response.status === 303) && cookies.cookie !== '') {
-    try { await response.body?.cancel() } catch { /* nothing left to read */ }
+    try { await response.body?.cancel() } catch {}
     return cookies
   }
   let body = ''
-  try { body = await response.text() } catch { /* diagnostics only */ }
+  try { body = await response.text() } catch {}
   if (response.status === 400 || response.status === 401) {
     throw new HostError('auth-failed', `HTTP ${response.status}`)
   }
@@ -279,16 +274,16 @@ export async function rpcCall(
     throw toHostError(error)
   }
   if (isAccessChallenge(response)) {
-    try { await response.body?.cancel() } catch { /* nothing left to read */ }
+    try { await response.body?.cancel() } catch {}
     throw new HostError('access-required', `HTTP ${response.status}`, { accessRefresh: sentAccessToken(auth) })
   }
   if (response.status === 401) {
-    try { await response.body?.cancel() } catch { /* nothing left to read */ }
+    try { await response.body?.cancel() } catch {}
     throw new HostError('auth-failed', 'HTTP 401', { refresh: true })
   }
   if (!response.ok) {
     let text = ''
-    try { text = await response.text() } catch { /* diagnostics only */ }
+    try { text = await response.text() } catch {}
     throw new HostError(response.status === 403 ? 'forbidden' : 'http', `HTTP ${response.status}${text === '' ? '' : `: ${text.slice(0, 160).trim()}`}`)
   }
   let envelope: unknown
@@ -403,14 +398,18 @@ export async function followStream(
     const set = listeners.get(event)
     if (set === undefined) return
     for (const handler of [...set]) {
-      try { handler(value) } catch { /* subscriber failure stays with the subscriber */ }
+      try { handler(value) } catch {}
     }
   }
   const onAbort = (): void => {
-    try { socket.close() } catch { /* already closed */ }
+    try { socket.close() } catch {}
   }
   const removeAbort = (): void => {
     if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+  }
+  const notifyLateClose = (handler: (value?: unknown) => void): void => {
+    if (!socket.closed) return
+    queueMicrotask(() => handler())
   }
   socket.on('close', () => {
     removeAbort()
@@ -466,13 +465,12 @@ export async function followStream(
         listeners.set(event, set)
       }
       set.add(handler)
-      // A close that happened before subscription still resolves the loop.
-      if (event === 'close' && socket.closed) queueMicrotask(() => handler())
+      if (event === 'close') notifyLateClose(handler)
     },
     cancel() {
       removeAbort()
       const cancelMessage: RemoteStreamClientMessage = { type: 'cancel', streamId }
-      try { socket.sendText(JSON.stringify(cancelMessage)) } catch { /* socket already closing */ }
+      try { socket.sendText(JSON.stringify(cancelMessage)) } catch {}
       socket.close()
     },
     sendItem(value) {

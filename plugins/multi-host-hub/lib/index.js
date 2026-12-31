@@ -3,9 +3,7 @@ import { createHub } from "./hub.js";
 import { AGGREGATE_PATH, HOSTS_PATH, OAUTH_CALLBACK_PATH, SESSION_FOLLOW_PATH, SESSION_PATH, WORKSPACE_PATH } from "./protocol/routes.js";
 
 // src/index.ts
-/** Stable plugin name. */
 const name = "multi-host-hub";
-/** Host services required by the hub. */
 const inject = ["connection", "credentials"];
 async function apply(ctx) {
 	const hub = createHub({
