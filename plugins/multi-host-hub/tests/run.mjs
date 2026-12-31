@@ -501,6 +501,8 @@ await test('protocol exposes shared ids, routes, contracts, and wire constants',
   for (const prefix of contracts.TRANSPORT_STREAM_PREFIXES) {
     assert.ok(contracts.isAllowedStreamEndpoint(`${prefix}probe`), `stream prefix ${prefix}`)
   }
+  assert.ok(contracts.isAllowedRpcEndpoint('forgePanel/localDiff'), 'forgePanel unary endpoints are allowed')
+  assert.ok(contracts.isAllowedStreamEndpoint('forgePanel/follow'), 'forgePanel stream endpoints are allowed')
   assert.ok(contracts.isAllowedRpcEndpoint('$events/result'))
   assert.ok(!contracts.isAllowedRpcEndpoint('$events'))
   assert.ok(contracts.isAllowedStreamEndpoint('$events'))
@@ -1438,10 +1440,19 @@ await test('Host transport routes expose sessions, unary RPC, and structured str
       'messageFeedback/put',
       'sessionFeedback/record',
       'officePreview/command',
+      'forgePanel/localDiff',
     ]) {
       const allowed = await postJson('/api/multi-host-hub/transport/rpc', { hostId: hostA, endpoint, args: {} })
       assert.equal(allowed.status, 200, `${endpoint} is allowed`)
     }
+    const forgeRpc = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId: hostA,
+      endpoint: 'forgePanel/localDiff',
+      args: { sessionId: 's1', scope: { kind: 'unstaged' } },
+    })
+    assert.equal(forgeRpc.status, 200, 'forgePanel/localDiff is allowed')
+    const forgeAction = [...dshA.state.sessionActions].reverse().find(entry => entry.endpoint === 'forgePanel/localDiff')
+    assert.deepEqual(forgeAction.args, { sessionId: 's1', scope: { kind: 'unstaged' } }, 'forge RPC args pass through the hub')
     await postJson('/api/multi-host-hub/transport/rpc', {
       hostId: hostA,
       endpoint: 'workspaceFiles/read',
@@ -1487,6 +1498,7 @@ await test('Host transport routes expose sessions, unary RPC, and structured str
     assert.equal((await postStream({ hostId: wrongHost, endpoint: 'workspaceFiles/read', args: {} })).status, 401, 'workspaceFiles streams are allowed')
     assert.equal((await postStream({ hostId: wrongHost, endpoint: 'officePreview/open', args: {} })).status, 401, 'officePreview streams are allowed')
     assert.equal((await postStream({ hostId: wrongHost, endpoint: 'worktreeUi/list', args: {} })).status, 401, 'worktreeUi streams are allowed')
+    assert.equal((await postStream({ hostId: wrongHost, endpoint: 'forgePanel/follow', args: {} })).status, 401, 'forgePanel streams are allowed')
     const wrongStream = await postStream({ hostId: wrongHost, endpoint: 'session/follow', args: { request: {} } })
     assert.equal(wrongStream.status, 401)
     assert.equal((await wrongStream.json()).error.code, 'auth-failed')
@@ -1526,6 +1538,29 @@ await test('Host transport routes expose sessions, unary RPC, and structured str
     assert.equal(workspaceLines[1].value.type, 'upsert')
     assert.equal(workspaceLines[1].value.workspace.workspaceId, 'w2')
     assert.equal(workspaceLines[workspaceLines.length - 1].type, 'end')
+
+    dshA.state.streamScripts['forgePanel/follow'] = [
+      {
+        value: {
+          directory: '/work/a',
+          checkout: { state: 'none' },
+          repository: null,
+          readiness: null,
+          changeRequests: [],
+          worktree: { created: null, missing: null, restoration: null },
+          local: null,
+        },
+      },
+      { end: true },
+    ]
+    const forgeStreamResponse = await postStream({ hostId: hostA, endpoint: 'forgePanel/follow', args: { sessionId: 's1' } })
+    assert.equal(forgeStreamResponse.status, 200, 'forgePanel/follow stream is allowed')
+    const forgeLines = await linesOf(forgeStreamResponse)
+    assert.equal(forgeLines[0].type, 'item')
+    assert.equal(forgeLines[0].value.directory, '/work/a', 'forgePanel frames pass through the hub')
+    assert.equal(forgeLines[forgeLines.length - 1].type, 'end')
+    const forgeOpen = [...dshA.state.followOpens].reverse().find(entry => entry.endpoint === 'forgePanel/follow')
+    assert.deepEqual(forgeOpen.args, { sessionId: 's1' })
 
     dshA.state.streamScripts['session/control'] = [
       { value: { type: 'baseline', value: { projections: { s1: { asOfSeq: 1, values: { title: 'Alpha' } } } } } },
@@ -3277,6 +3312,129 @@ await test('Transport router composes session lists, routes virtual RPCs, and wr
   assert.equal(typeof sandbox.__DSH_TRANSPORT__.fetch, 'function')
   assert.equal(typeof sandbox.__DSH_TRANSPORT__.createWebSocket, 'function')
   assert.equal(typeof sandbox.__DSH_FILE_UPLOAD__.fetch, 'function', 'browser script installs the upload hook')
+})
+
+await test('Transport router routes forgePanel session streams and RPCs to the remote host', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transportCore.js')).href)
+  const encoder = new TextEncoder()
+  const streamBodies = []
+  const rpcBodies = []
+  const localBodies = []
+  const streamResponse = (parts) => new Response(new ReadableStream({
+    start(controller) {
+      for (const part of parts) controller.enqueue(encoder.encode(part))
+      controller.close()
+    },
+  }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+  const forgeState = {
+    directory: '/work/a',
+    checkout: { state: 'none' },
+    repository: null,
+    readiness: null,
+    changeRequests: [],
+    worktree: { created: null, missing: null, restoration: null },
+    local: null,
+  }
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let body = null
+    if (typeof init?.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = null }
+    }
+    if (url.includes('/transport/stream')) {
+      streamBodies.push(body)
+      return streamResponse([
+        `${JSON.stringify({ type: 'item', value: forgeState })}\n`,
+        `${JSON.stringify({ type: 'end' })}\n`,
+      ])
+    }
+    if (url.includes('/transport/rpc')) {
+      rpcBodies.push(body)
+      return new Response(JSON.stringify({ ok: true, value: { files: [] } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    localBodies.push({ url, body })
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: { local: true } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({ fetch: fakeFetch, WebSocket: FakeWebSocket, baseURI: 'http://local.test/' })
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[0]
+  const messages = []
+  socket.addEventListener('message', event => messages.push(JSON.parse(event.data)))
+
+  socket.send(JSON.stringify({
+    type: 'open',
+    streamId: 'forge-1',
+    endpoint: 'forgePanel/follow',
+    payload: { args: { sessionId: 'mhh:host-1:s1' } },
+  }))
+  await waitFor(() => messages.some(message => message.streamId === 'forge-1' && message.type === 'end'), 'forgePanel/follow stream is forwarded')
+  assert.equal(streamBodies.length, 1)
+  assert.equal(streamBodies[0].hostId, 'host-1')
+  assert.equal(streamBodies[0].endpoint, 'forgePanel/follow')
+  assert.deepEqual(streamBodies[0].args, { sessionId: 's1' })
+  const forgeFrame = messages.find(message => message.streamId === 'forge-1' && message.type === 'item')
+  assert.deepEqual(forgeFrame.value, forgeState, 'ForgePanelState frames pass through unchanged')
+  assert.ok(!real.sent.some(frame => frame.includes('forge-1')), 'remote forge stream opens never reach the local mux')
+
+  const rpcRequest = (rpcId, method, args) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }),
+  })
+  const localDiff = await router.fetch('api/forgePanel/localDiff', rpcRequest('forge-rpc-1', 'forgePanel/localDiff', {
+    sessionId: 'mhh:host-1:s1',
+    scope: { kind: 'unstaged' },
+  }))
+  const localDiffData = await localDiff.json()
+  assert.equal(rpcBodies.length, 1)
+  assert.equal(rpcBodies[0].hostId, 'host-1')
+  assert.equal(rpcBodies[0].endpoint, 'forgePanel/localDiff')
+  assert.deepEqual(rpcBodies[0].args, { sessionId: 's1', scope: { kind: 'unstaged' } }, 'virtual session ids become raw ids in forge RPC args')
+  assert.equal(localDiffData.rpcId, 'forge-rpc-1')
+  assert.equal(localDiffData.result.ok, true)
+
+  const changeRequestStates = await router.fetch('api/forgePanel/changeRequestStates', rpcRequest('forge-rpc-2', 'forgePanel/changeRequestStates', {}))
+  const changeRequestStatesData = await changeRequestStates.json()
+  assert.equal(localBodies.length, 1, 'host-wide forge endpoints without session ids stay on the local mux')
+  assert.equal(changeRequestStatesData.result.value.local, true)
+  assert.equal(rpcBodies.length, 1, 'host-wide forge endpoints do not reach the hub')
 })
 
 await test('Transport router merges remote $events frames and routes event results', async () => {
@@ -7609,6 +7767,11 @@ await test('Host provides the multiHostHub service with secret-free views and in
     const result = await remote.call('session/cancel', { request: { sessionId: 'svc-1' } })
     assert.equal(result.ok, true, 'an allowed unary call succeeds')
     assert.ok(invalidations > beforeCall, 'successful mutating calls notify listeners')
+    const forgeResult = await remote.call('forgePanel/localDiff', { sessionId: 'svc-1', scope: { kind: 'unstaged' } })
+    assert.equal(forgeResult.ok, true, 'forgePanel unary endpoints are allowed')
+    const forgeStream = await remote.openStream('forgePanel/follow', { sessionId: 'svc-1' })
+    assert.equal(typeof forgeStream.cancel, 'function', 'forgePanel stream endpoints are allowed')
+    forgeStream.cancel()
     await assert.rejects(() => remote.call('notallowed/run', {}), error => error?.code === 'bad-request', 'call rejects disallowed endpoints')
     await assert.rejects(() => remote.call('$events/result', {}), error => error?.code === 'bad-request', 'call rejects the event result endpoint')
     await assert.rejects(() => remote.openStream('notallowed/run', {}), error => error?.code === 'bad-request', 'openStream rejects disallowed endpoints')

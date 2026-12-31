@@ -24,6 +24,7 @@ export const TRANSPORT_RPC_PREFIXES = [
   'toolResults/',
   'messageFeedback/',
   'sessionFeedback/',
+  'forgePanel/',
 ] as const
 
 export const TRANSPORT_STREAM_PREFIXES = [
@@ -39,6 +40,7 @@ export const TRANSPORT_STREAM_PREFIXES = [
   'toolResults/',
   'sessionAutoResume/',
   'subagents/',
+  'forgePanel/',
 ] as const
 
 function validTransportEndpoint(endpoint: string): boolean {

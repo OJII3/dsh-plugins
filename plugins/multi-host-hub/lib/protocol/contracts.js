@@ -21,7 +21,8 @@ const TRANSPORT_RPC_PREFIXES = [
 	"sessionAutoResume/",
 	"toolResults/",
 	"messageFeedback/",
-	"sessionFeedback/"
+	"sessionFeedback/",
+	"forgePanel/"
 ];
 const TRANSPORT_STREAM_PREFIXES = [
 	"session/",
@@ -35,7 +36,8 @@ const TRANSPORT_STREAM_PREFIXES = [
 	"job/",
 	"toolResults/",
 	"sessionAutoResume/",
-	"subagents/"
+	"subagents/",
+	"forgePanel/"
 ];
 function validTransportEndpoint(endpoint) {
 	if (endpoint === "" || endpoint.length > 200) return false;
