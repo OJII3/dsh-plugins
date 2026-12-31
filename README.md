@@ -8,6 +8,7 @@ DeepSeek Harness plugins.
 - [project-model-memory](plugins/project-model-memory/README.md)
 - [multi-host-hub](plugins/multi-host-hub/README.md)
 - [pwa-push](plugins/pwa-push/README.md)
+- [mobile-sidebar](plugins/mobile-sidebar/README.md)
 
 ## Install
 

@@ -33,9 +33,13 @@
         "typescript": "^7",
       },
     },
+    "plugins/mobile-sidebar": {
+      "name": "@ojii3/dsh-plugin-mobile-sidebar",
+      "version": "0.1.0",
+    },
     "plugins/multi-host-hub": {
       "name": "@ojii3/dsh-plugin-multi-host-hub",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@deepseek-ai/schemastery": "~3.21.0",
       },
@@ -219,6 +223,8 @@
     "@eslint-community/regexpp": ["@eslint-community/regexpp@4.12.4", "", {}, "sha512-1qH3WeISXHFS8P3QI0lntHlMrlfTh1OarxlRbPNDEkSCqoyXC3apBE7MDyRKOL8HpuW48aQtff30wvEFww/4ww=="],
 
     "@js-temporal/polyfill": ["@js-temporal/polyfill@0.5.1", "", { "dependencies": { "jsbi": "^4.3.0" } }, "sha512-hloP58zRVCRSpgDxmqCWJNlizAlUgJFqG2ypq79DCvyv9tHjRYMDOcPFjzfl/A1/YxDvRCZz8wvZvmapQnKwFQ=="],
+
+    "@ojii3/dsh-plugin-mobile-sidebar": ["@ojii3/dsh-plugin-mobile-sidebar@workspace:plugins/mobile-sidebar"],
 
     "@ojii3/dsh-plugin-multi-host-hub": ["@ojii3/dsh-plugin-multi-host-hub@workspace:plugins/multi-host-hub"],
 
