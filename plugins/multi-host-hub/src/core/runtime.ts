@@ -66,11 +66,18 @@ export function createCore(deps: CreateHubDeps): HubRuntime {
       }
     }
   }
-  const monitor = createMonitor({ fetchImpl, authFor: auth.authFor, onCompleted })
+  const monitor = createMonitor({
+    fetchImpl,
+    authFor: auth.authFor,
+    cookieFor: auth.cookieFor,
+    invalidateDshCookie: auth.invalidateDshCookie,
+    onCompleted,
+  })
   const remote = createRemote({
     fetchImpl,
-    now,
     authFor: auth.authFor,
+    cookieFor: auth.cookieFor,
+    invalidateDshCookie: auth.invalidateDshCookie,
     findHost: id => links.findHost(id),
     refreshHosts: () => links.refreshHosts(),
     getMonitor: id => links.getMonitor(id),

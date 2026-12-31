@@ -58,8 +58,18 @@ export function normalizeLocale(raw: unknown): Locale {
 
 export function readPayload(record: unknown): StoredPayload | null {
   if (!isRecord(record) || record.kind !== 'grant' || !isRecord(record.payload)) return null
-  const { name, url, dshToken, token, oauth, oauthPending } = record.payload
-  return { name, url, dshToken, token, oauth, oauthPending }
+  const { name, url, dshToken, token, oauth, oauthPending, dshCookie } = record.payload
+  return { name, url, dshToken, token, oauth, oauthPending, dshCookie }
+}
+
+export function normalizeDshCookie(raw: unknown): { cookie: string; expiresAt: number } | null {
+  if (!isRecord(raw)) return null
+  if (typeof raw.cookie !== 'string') return null
+  const cookie = raw.cookie.trim()
+  if (cookie === '' || cookie.length > 8192) return null
+  if (/[\u0000-\u001f\u007f]/.test(cookie)) return null
+  if (typeof raw.expiresAt !== 'number' || !Number.isFinite(raw.expiresAt)) return null
+  return { cookie, expiresAt: raw.expiresAt }
 }
 
 export function readAuthFields(payload: { dshToken: unknown; token: unknown }): { dshToken: string; url?: string } | { error: 'token' } {

@@ -42,6 +42,7 @@ function createRegistry(deps) {
 			}
 			deps.auth.syncOAuthState(id, payload.oauth, url.value);
 			await deps.auth.restorePendingFlow(id, payload.oauthPending);
+			deps.auth.syncDshCookie(id, payload.dshCookie);
 			result.push({
 				id,
 				name,
@@ -123,6 +124,7 @@ function createRegistry(deps) {
 				if (urlChanged) {
 					delete payload.oauth;
 					delete payload.oauthPending;
+					delete payload.dshCookie;
 				}
 				return {
 					...current,

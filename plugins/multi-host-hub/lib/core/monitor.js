@@ -1,5 +1,5 @@
 import { HostError, toHostError } from "../protocol/errors.js";
-import { connectApi, followSessionStatus } from "../remote.js";
+import { followSessionStatus } from "../remote.js";
 import { MAX_READ_RECORDS } from "./constants.js";
 import { isRecord } from "../protocol/http.js";
 import { normalizeReadState, sleep } from "./util.js";
@@ -17,8 +17,6 @@ function createMonitor(deps) {
 			abort: controller.signal,
 			controller,
 			stopped: false,
-			httpCookie: null,
-			cookiePromise: null,
 			records: /* @__PURE__ */ new Map(),
 			notifications: "pending",
 			notificationsError: null,
@@ -72,13 +70,14 @@ function createMonitor(deps) {
 		let attempt = 0;
 		while (!monitor.stopped) {
 			let stream = null;
+			let cookie;
 			try {
 				const forceAccess = monitor.forceAccess === true;
 				monitor.forceAccess = false;
 				const auth = await deps.authFor(monitor.host, monitor.abort, forceAccess);
-				const connection = await connectApi(monitor.host.url, auth, monitor.abort, deps.fetchImpl);
+				cookie = await deps.cookieFor(monitor.host, auth, monitor.abort);
 				if (monitor.stopped) break;
-				stream = await followSessionStatus(monitor.host.url, auth, connection.cookie, monitor.abort);
+				stream = await followSessionStatus(monitor.host.url, auth, cookie, monitor.abort);
 				monitor.stream = stream;
 				let resolveDone = () => {};
 				const done = new Promise((resolve) => {
@@ -107,6 +106,7 @@ function createMonitor(deps) {
 			} catch (error) {
 				const failure = toHostError(error);
 				if (failure.accessRefresh) markAccessRefresh(monitor);
+				if (cookie !== void 0 && (failure.refresh || failure.code === "auth-failed")) await deps.invalidateDshCookie(monitor.host.id, cookie);
 				if (!monitor.stopped) {
 					monitor.notifications = "error";
 					monitor.notificationsError = failure;

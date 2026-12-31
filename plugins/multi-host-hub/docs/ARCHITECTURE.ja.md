@@ -13,7 +13,7 @@
 
 ## 設計判断
 
-- core は 1 サービスに保つ。ホストレコード・モニター・OAuth 状態・cookie キャッシュは相互参照が強く（`cookieFor` がモニターの cookie を読み、CRUD がモニターと集約を更新する）、OAuth や remote を別行に切り出すと共有状態をサービス越しに持つことになり、分割の利点より結合コストが大きい。
+- core は 1 サービスに保つ。ホストレコード・モニター・OAuth 状態・DSH セッション cookie（auth のメモリと credentials の `payload.dshCookie` に保持）は相互参照が強く（`cookieFor` が auth の cookie を読み、CRUD がモニターと集約を更新する）、OAuth や remote を別行に切り出すと共有状態をサービス越しに持つことになり、分割の利点より結合コストが大きい。
 - `multiHostHub` サービスは transport 行が必要とする最小限だけを公開する。ホストの秘密（DSH token、OAuth token、cookie）はサービスに載せず、管理操作（`saveHost` / `deleteHost` / OAuth 開始・完了）は core の HTTP ルートから内部関数を呼び、Cordis サービスには公開しない。
 - transport の `call` / `openStream` / `openEvents` / `eventsResult` / `upload` は、protocol の endpoint 許可リストと入力検証を core サービス側でも適用する。transport relay の検証は HTTP ステータスを返すためだけに使い、サービス経由で許可リストを迂回できないようにする。
 - `hasEventConnection(hostId, connectionId)` を公開するのは、transport が `$events/result` を中継するときに、ホストが解決できなくても core 側に接続が残っていれば 404 `not-found`、接続自体が存在しなければ 200 の `events/unavailable` を返す判定を、core の内部 Map を覗かずに行えるようにするため。
@@ -29,7 +29,7 @@
 ## 維持する契約
 
 - HTTP のパス、method、ペイロード形。ブラウザ側と Host 側の境界は HTTP とする。`/hosts` の GET は UI と transport ブラウザの両方が使う。
-- credentials のキー `multi-host-hub/host-*` とレコード形、OAuth の pending 永続化。
+- credentials のキー `multi-host-hub/host-*` とレコード形、OAuth の pending 永続化、DSH セッション cookie の `payload.dshCookie` 永続化。
 - OAuth コールバック URL `/api/multi-host-hub/oauth/callback`（Cloudflare Access の redirect URI 設定と連動）と postMessage の型。
 - ロケール名前空間 `multi-host-hub`、パネル ID、サイドバー ID。
 - marker 名 `__DSH_MULTI_HOST_TRANSPORT__`（boolean のまま）、DSH のワイヤ定数。プロトコルバージョンは既存の応答形を変えずに導入する。

@@ -973,11 +973,13 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   assert.ok(completions.some(completion =>
     completion.hostId === hostF && completion.sessionId === 'c1' && completion.completedTurn === 5 && completion.failed === false),
   'a changed status frame publishes the completed turn through onSessionCompleted')
-  assert.ok(fakeB.state.requests.some(entry => entry.path === '/connect' && typeof entry.authorization === 'string' && entry.authorization.startsWith('Bearer oauth:access-')), 'OAuth access token reaches the host')
+  assert.ok(fakeB.state.requests.some(entry => entry.path === '/' && typeof entry.authorization === 'string' && entry.authorization.startsWith('Bearer oauth:access-')), 'OAuth access token reaches the host')
   assert.equal(fakeA.state.openSockets.size, 1, 'host A keeps one status stream socket')
   assert.equal(fakeB.state.openSockets.size, 1, 'host B keeps one status stream socket')
   const connectsA = fakeA.state.connects
-  assert.ok(connectsA >= 2, 'HTTP cookie and stream cookie are exchanged separately')
+  assert.equal(connectsA, 0, 'the hub uses the root browser-session cookie instead of /connect')
+  assert.ok(fakeA.state.rootExchanges >= 1, 'the root token exchange obtains the browser-session cookie')
+  const rootExchangesA = fakeA.state.rootExchanges
 
   fakeOAuth.invalidateAccessTokens()
   const renameA = await postHosts(routes, { action: 'save', id: hostA, name: 'Renamed desktop', url: fakeA.url })
@@ -992,6 +994,7 @@ await test('Host routes store settings, authenticate with Cloudflare Access OAut
   }, 'renamed host and refreshed OAuth token in aggregate')
   assert.equal(renamed.sessions.find(session => session.sessionId === 'a1').hostName, 'Renamed desktop')
   assert.equal(fakeA.state.connects, connectsA, 'name-only update keeps the host monitor and cookies')
+  assert.equal(fakeA.state.rootExchanges, rootExchangesA, 'name-only update keeps the stored browser-session cookie')
   const storedA = credentials.records.get(`multi-host-hub/${hostA}`)
   assert.equal(storedA.payload.dshToken, 'tokA', 'DSH token is preserved when omitted')
   const refreshedStoredB = credentials.records.get(`multi-host-hub/${hostB}`)
@@ -1166,6 +1169,7 @@ await test('Host session routes proxy remote follow streams and session actions'
       delayMs: 1,
     }
     const connectsBefore = dsh.state.connects
+    const rootExchangesBefore = dsh.state.rootExchanges
     const followResponse = await follow(`?hostId=${hostId}&sessionId=s1`)
     assert.equal(followResponse.status, 200)
     assert.equal(followResponse.headers.get('content-type'), 'application/x-ndjson; charset=utf-8')
@@ -1188,7 +1192,8 @@ await test('Host session routes proxy remote follow streams and session actions'
     assert.deepEqual(followOpen.args, {
       request: { address: { kind: 'session', sessionId: 's1' }, activate: true, assistantStream: true },
     })
-    assert.ok(dsh.state.connects > connectsBefore, 'follow exchanges a fresh cookie')
+    assert.equal(dsh.state.connects, connectsBefore, 'follow reuses the stored browser-session cookie')
+    assert.equal(dsh.state.rootExchanges, rootExchangesBefore, 'follow needs no new token exchange')
 
     dsh.state.sessionFollow = {
       snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
@@ -1274,6 +1279,523 @@ await test('Host session routes proxy remote follow streams and session actions'
     await wrong.close()
     await oauthFake.close()
   }
+})
+
+await test('Hub keeps remote access after the remote DSH restarts and changes its launch token', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokBefore',
+    sessions: [{ sessionId: 'r1', updatedAt: 1000, running: false, blank: false, cwd: '/restart', projections: { values: { title: 'Restart task' } } }],
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch {}
+    return { status: response.status, data }
+  }
+  const postStream = (body) => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Restart host', url: dsh.url, dshToken: 'tokBefore' })
+    assert.equal(saved.status, 200)
+    const hostId = saved.data.host.id
+    await waitFor(async () => {
+      const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+      const data = await response.json()
+      const host = data.hosts.find(entry => entry.id === hostId)
+      return host?.error === null && host.items.some(item => item.sessionId === 'r1')
+    }, 'initial remote session listing')
+    const rootExchangesBefore = dsh.state.rootExchanges
+    assert.ok(rootExchangesBefore >= 1, 'the initial connection exchanges the launch token')
+
+    dsh.state.peers.clear()
+    dsh.state.token = 'tokAfter'
+
+    const afterRestart = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    const afterRestartData = await afterRestart.json()
+    const hostView = afterRestartData.hosts.find(entry => entry.id === hostId)
+    assert.equal(hostView.error, null)
+    assert.deepEqual(hostView.items.map(item => item.sessionId), ['r1'])
+
+    const rpc = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: 'session/cancel',
+      args: { request: { sessionId: 'r1' } },
+    })
+    assert.equal(rpc.status, 200)
+    assert.deepEqual(rpc.data, { ok: true, value: {} })
+
+    dsh.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      end: true,
+    }
+    const stream = await postStream({ hostId, endpoint: 'session/follow', args: { request: {} } })
+    assert.equal(stream.status, 200)
+    const lines = (await stream.text()).trim().split('\n').filter(line => line !== '').map(line => JSON.parse(line))
+    assert.equal(lines[0].type, 'item')
+    assert.equal(lines[0].value.type, 'snapshot')
+
+    assert.equal(dsh.state.rootExchanges, rootExchangesBefore, 'the stored browser-session cookie needs no token exchange after restart')
+    const record = credentials.records.get(`multi-host-hub/${hostId}`)
+    assert.equal(record.payload.dshToken, 'tokBefore', 'the stored launch token is not rewritten')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Hub restart reuses the persisted browser-session cookie after the remote token changed', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokOld',
+    sessions: [{ sessionId: 'h1', updatedAt: 1000, running: false, blank: false, cwd: '/hub' }],
+  })
+  const credentials = createCredentials(new Map())
+  const first = createHostContext(credentials)
+  await applyPluginRows(first)
+  let hostId = ''
+  try {
+    const saved = await postHosts(first.routes, { action: 'save', name: 'Persisted host', url: dsh.url, dshToken: 'tokOld' })
+    assert.equal(saved.status, 200)
+    hostId = saved.data.host.id
+    await waitFor(async () => {
+      const response = await request(first.routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+      const data = await response.json()
+      const host = data.hosts.find(entry => entry.id === hostId)
+      return host?.error === null && host.items.some(item => item.sessionId === 'h1')
+    }, 'first hub connects and stores the browser-session cookie')
+    const stored = credentials.records.get(`multi-host-hub/${hostId}`)
+    assert.equal(typeof stored.payload.dshCookie?.cookie, 'string')
+    assert.ok(stored.payload.dshCookie.cookie.includes('dsh-browser='))
+  } finally {
+    for (const dispose of first.disposers.reverse()) await dispose()
+  }
+  assert.ok(hostId !== '')
+  await waitFor(() => dsh.state.openSockets.size === 0, 'first hub sockets close')
+
+  dsh.state.peers.clear()
+  dsh.state.token = 'tokNew'
+  const rootExchangesBefore = dsh.state.rootExchanges
+
+  const second = createHostContext(credentials)
+  await applyPluginRows(second)
+  try {
+    const response = await request(second.routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    const hostView = data.hosts.find(entry => entry.id === hostId)
+    assert.equal(hostView.error, null)
+    assert.deepEqual(hostView.items.map(item => item.sessionId), ['h1'])
+    const rpc = await request(second.routes, '/api/multi-host-hub/transport/rpc', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hostId, endpoint: 'session/cancel', args: { request: { sessionId: 'h1' } } }),
+    })
+    assert.equal(rpc.status, 200)
+    assert.deepEqual(await rpc.json(), { ok: true, value: {} })
+    assert.equal(dsh.state.rootExchanges, rootExchangesBefore, 'the new hub reuses the persisted browser-session cookie')
+    assert.equal(credentials.records.get(`multi-host-hub/${hostId}`).payload.dshToken, 'tokOld')
+  } finally {
+    for (const dispose of second.disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Hub re-exchanges a revoked browser-session cookie with the still-valid launch token', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokValid',
+    sessions: [{ sessionId: 'c1', updatedAt: 1000, running: false, blank: false, cwd: '/cookie' }],
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch {}
+    return { status: response.status, data }
+  }
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Cookie host', url: dsh.url, dshToken: 'tokValid' })
+    const hostId = saved.data.host.id
+    await waitFor(async () => {
+      const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+      const data = await response.json()
+      const host = data.hosts.find(entry => entry.id === hostId)
+      return host?.error === null && host.items.some(item => item.sessionId === 'c1')
+    }, 'initial cookie connection')
+    const firstCookie = credentials.records.get(`multi-host-hub/${hostId}`).payload.dshCookie.cookie
+    const rootExchangesBefore = dsh.state.rootExchanges
+
+    dsh.state.browserSessions.clear()
+    const rpc = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: 'session/cancel',
+      args: { request: { sessionId: 'c1' } },
+    })
+    assert.equal(rpc.status, 200)
+    assert.deepEqual(rpc.data, { ok: true, value: {} })
+    assert.equal(dsh.state.rootExchanges, rootExchangesBefore + 1, 'the revoked cookie is re-exchanged once')
+    const secondCookie = credentials.records.get(`multi-host-hub/${hostId}`).payload.dshCookie.cookie
+    assert.notEqual(secondCookie, firstCookie, 'the stored browser-session cookie is replaced')
+
+    dsh.state.browserSessions.clear()
+    const sessionsResponse = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    const sessionsData = await sessionsResponse.json()
+    const hostView = sessionsData.hosts.find(entry => entry.id === hostId)
+    assert.equal(hostView.error, null)
+    assert.deepEqual(hostView.items.map(item => item.sessionId), ['c1'])
+    assert.equal(dsh.state.rootExchanges, rootExchangesBefore + 2, 'the session list recovers through a new browser-session cookie')
+    const thirdCookie = credentials.records.get(`multi-host-hub/${hostId}`).payload.dshCookie.cookie
+    assert.notEqual(thirdCookie, secondCookie)
+
+    dsh.state.sessionFollow = {
+      snapshot: { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] },
+      end: true,
+    }
+    dsh.state.browserSessions.clear()
+    const streamResponse = await request(routes, '/api/multi-host-hub/transport/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hostId, endpoint: 'session/follow', args: { request: {} } }),
+    })
+    assert.equal(streamResponse.status, 200)
+    const streamLines = (await streamResponse.text()).trim().split('\n').filter(line => line !== '').map(line => JSON.parse(line))
+    assert.equal(streamLines[0].type, 'item')
+    assert.equal(streamLines[0].value.type, 'snapshot')
+    assert.equal(dsh.state.rootExchanges, rootExchangesBefore + 3, 'a stream 401 recovers through a new browser-session cookie')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Host credentials persist the DSH session cookie without exposing it to the browser', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokSecret',
+    sessions: [{ sessionId: 'd1', updatedAt: 1000, running: false, blank: false, cwd: '/secret' }],
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Secret host', url: dsh.url, dshToken: 'tokSecret' })
+    const hostId = saved.data.host.id
+    await waitFor(async () => {
+      const record = credentials.records.get(`multi-host-hub/${hostId}`)
+      return typeof record?.payload?.dshCookie?.cookie === 'string' && record.payload.dshCookie.cookie !== ''
+    }, 'DSH session cookie is persisted')
+    const record = credentials.records.get(`multi-host-hub/${hostId}`)
+    const cookie = record.payload.dshCookie.cookie
+    assert.ok(cookie.includes('dsh-browser='), 'the record stores the browser-session cookie')
+    assert.equal(typeof record.payload.dshCookie.expiresAt, 'number')
+    assert.ok(Number.isFinite(record.payload.dshCookie.expiresAt))
+    assert.ok(record.payload.dshCookie.expiresAt > Date.now(), 'the cookie expiry is in the future')
+    assert.equal(record.payload.dshToken, 'tokSecret')
+    const hosts = await getHosts(routes)
+    assert.equal(hosts.status, 200)
+    const hostsText = JSON.stringify(hosts.data)
+    assert.ok(!hostsText.includes(cookie), 'GET /hosts hides the DSH session cookie')
+    assert.ok(!hostsText.includes('dshCookie'), 'GET /hosts omits the DSH session cookie field')
+    assert.ok(!hostsText.includes('tokSecret'), 'GET /hosts hides the launch token')
+    const aggregate = await waitFor(async () => {
+      const { data } = await getAggregate(routes)
+      const host = data.hosts.find(entry => entry.id === hostId)
+      return host?.status === 'ok' ? data : null
+    }, 'aggregate for the cookie host')
+    const aggregateText = JSON.stringify(aggregate)
+    assert.ok(!aggregateText.includes(cookie), 'aggregate hides the DSH session cookie')
+    assert.ok(!aggregateText.includes('dshCookie'), 'aggregate omits the DSH session cookie field')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Hub falls back to /connect when the root token exchange returns no cookie', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokFallback',
+    rootExchange: false,
+    sessions: [{ sessionId: 'f1', updatedAt: 1000, running: false, blank: false, cwd: '/fallback' }],
+  })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Fallback host', url: dsh.url, dshToken: 'tokFallback' })
+    assert.equal(saved.status, 200)
+    const hostId = saved.data.host.id
+    await waitFor(async () => {
+      const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+      const data = await response.json()
+      const host = data.hosts.find(entry => entry.id === hostId)
+      return host?.error === null && host.items.some(item => item.sessionId === 'f1')
+    }, 'fallback host session listing')
+    assert.equal(dsh.state.rootExchanges, 0, 'the root exchange returned no cookie')
+    assert.ok(dsh.state.connects >= 1, 'the hub falls back to /connect')
+    assert.equal(dsh.state.connectInteractions.at(-1), 'answer', 'the fallback exchange requests answer interactions')
+    const record = credentials.records.get(`multi-host-hub/${hostId}`)
+    assert.ok(record.payload.dshCookie.cookie.includes('dsh-fake='), 'the fallback API cookie is persisted')
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Hub re-exchanges a persisted expired DSH session cookie on load', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokExpired',
+    sessions: [{ sessionId: 'e1', updatedAt: 1000, running: false, blank: false, cwd: '/expired' }],
+  })
+  const records = new Map()
+  records.set('multi-host-hub/host-expired-cookie', {
+    kind: 'grant',
+    payload: {
+      name: 'Expired cookie host',
+      url: dsh.url,
+      dshToken: 'tokExpired',
+      dshCookie: { cookie: 'dsh-browser=expired', expiresAt: Date.now() - 1000 },
+    },
+  })
+  const credentials = createCredentials(records)
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  try {
+    const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+    const data = await response.json()
+    const host = data.hosts.find(entry => entry.id === 'host-expired-cookie')
+    assert.equal(host.error, null)
+    assert.deepEqual(host.items.map(item => item.sessionId), ['e1'])
+    assert.ok(dsh.state.rootExchanges >= 1, 'the expired cookie is replaced through the root exchange')
+    const record = records.get('multi-host-hub/host-expired-cookie')
+    assert.ok(record.payload.dshCookie.cookie.includes('dsh-browser='))
+    assert.notEqual(record.payload.dshCookie.cookie, 'dsh-browser=expired')
+    assert.ok(record.payload.dshCookie.expiresAt > Date.now())
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Hub exchanges the browser-session cookie under a base URL path', async () => {
+  const dsh = await startFakeDsh({
+    token: 'tokPath',
+    basePath: '/ui',
+    sessions: [{ sessionId: 'p1', updatedAt: 1000, running: false, blank: false, cwd: '/path' }],
+  })
+  const base = `${dsh.url}/ui`
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Path host', url: base, dshToken: 'tokPath' })
+    assert.equal(saved.status, 200)
+    const hostId = saved.data.host.id
+    await waitFor(async () => {
+      const response = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+      const data = await response.json()
+      const host = data.hosts.find(entry => entry.id === hostId)
+      return host?.error === null && host.items.some(item => item.sessionId === 'p1')
+    }, 'path host session listing')
+    assert.ok(dsh.state.rootExchanges >= 1, 'the root exchange runs under the base path')
+    assert.ok(dsh.state.requests.some(entry => entry.path === '/ui/'), 'the root exchange uses the base path')
+    assert.ok(!dsh.state.requests.some(entry => entry.path === '/'), 'the root exchange does not hit the bare origin')
+    const record = credentials.records.get(`multi-host-hub/${hostId}`)
+    assert.ok(record.payload.dshCookie.cookie.includes('dsh-browser='))
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('Events streams recover from a 401 and events results invalidate the event cookie', async () => {
+  const dsh = await startFakeDsh({ token: 'tokEventAuth', sessions: [] })
+  const credentials = createCredentials(new Map())
+  const context = createHostContext(credentials)
+  await applyPluginRows(context)
+  const { routes, disposers } = context
+  const postJson = async (path, body) => {
+    const response = await request(routes, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let data = null
+    try { data = await response.json() } catch {}
+    return { status: response.status, data }
+  }
+  const postStream = (body) => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  try {
+    const saved = await postHosts(routes, { action: 'save', name: 'Event auth host', url: dsh.url, dshToken: 'tokEventAuth' })
+    const hostId = saved.data.host.id
+    const firstStream = await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'auth-1' })
+    assert.equal(firstStream.status, 200)
+    const firstReader = firstStream.body.getReader()
+    const firstChunk = await firstReader.read()
+    assert.ok(!firstChunk.done && new TextDecoder().decode(firstChunk.value).includes('"ready"'))
+    dsh.state.browserSessions.clear()
+    const rootExchangesBefore = dsh.state.rootExchanges
+    const recoveredStream = await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'auth-2' })
+    assert.equal(recoveredStream.status, 200)
+    const recoveredReader = recoveredStream.body.getReader()
+    const recoveredChunk = await recoveredReader.read()
+    assert.ok(!recoveredChunk.done && new TextDecoder().decode(recoveredChunk.value).includes('"ready"'))
+    assert.equal(dsh.state.rootExchanges, rootExchangesBefore + 1, 'an events 401 recovers through a new browser-session cookie')
+    const clientId = dsh.state.eventOpens.at(-1).clientId
+    const beforeResult = dsh.state.rootExchanges
+    dsh.state.browserSessions.clear()
+    const result = await postJson('/api/multi-host-hub/transport/rpc', {
+      hostId,
+      endpoint: '$events/result',
+      args: { clientId, eventId: 'missing', outcome: { kind: 'next' } },
+      connectionId: 'auth-2',
+    })
+    assert.equal(result.status, 401)
+    assert.equal(result.data.error.code, 'auth-failed')
+    assert.equal(dsh.state.rootExchanges, beforeResult, 'events result does not re-exchange the cookie')
+    assert.equal(credentials.records.get(`multi-host-hub/${hostId}`).payload.dshCookie, undefined, 'the event cookie is invalidated')
+    await recoveredReader.cancel()
+    await firstReader.cancel()
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+    await dsh.close()
+  }
+})
+
+await test('DSH session cookie exchange drops stale in-flight results after host changes', async () => {
+  const authModule = await import(pathToFileURL(join(pkgDir, 'lib', 'core', 'auth.js')).href)
+  const records = new Map()
+  records.set('multi-host-hub/host-1', { kind: 'grant', payload: { name: 'Host 1', url: 'http://old.example', dshToken: 'tok1' } })
+  records.set('multi-host-hub/host-2', { kind: 'grant', payload: { name: 'Host 2', url: 'http://retain.example', dshToken: 'tok2' } })
+  const credentials = createCredentials(records)
+  const gates = new Map()
+  const gateFor = (hostname) => {
+    const gate = { promise: null, resolve: null }
+    gate.promise = new Promise(resolve => { gate.resolve = resolve })
+    gates.set(hostname, gate)
+    return gate
+  }
+  let fetchCount = 0
+  const fetchImpl = async (input) => {
+    const url = new URL(String(input))
+    fetchCount += 1
+    const gate = gates.get(url.hostname)
+    if (gate !== undefined) await gate.promise
+    const headers = new Headers()
+    headers.append('set-cookie', `dsh-browser=${url.hostname}-${fetchCount}; Path=/; HttpOnly; Max-Age=3600`)
+    return new Response(null, { status: 303, headers })
+  }
+  const auth = authModule.createAuth({
+    credentials,
+    fetchImpl,
+    now: () => Date.now(),
+    warn: () => {},
+    findHost: () => undefined,
+    refreshHosts: async () => {},
+    awaitHostsSettled: async () => {},
+    stopMonitor: () => {},
+    invalidate: () => {},
+  })
+  const host1 = { id: 'host-1', name: 'Host 1', url: 'http://old.example', dshToken: 'tok1' }
+  const host2 = { id: 'host-2', name: 'Host 2', url: 'http://retain.example', dshToken: 'tok2' }
+  const authInput = { dshToken: 'tok1' }
+  auth.retainHosts([host1, host2])
+  const oldGate = gateFor('old.example')
+  const dropped = auth.cookieFor(host1, authInput, undefined)
+  await waitFor(() => fetchCount === 1, 'old host exchange starts')
+  auth.dropHost('host-1')
+  oldGate.resolve()
+  await assert.rejects(() => dropped, error => error?.code === 'auth-failed', 'a stale exchange after dropHost fails')
+  assert.equal(records.get('multi-host-hub/host-1').payload.dshCookie, undefined, 'the stale cookie is not persisted')
+  const freshHost1 = { ...host1, url: 'http://new.example' }
+  const fresh = await auth.cookieFor(freshHost1, authInput, undefined)
+  assert.equal(fresh, 'dsh-browser=new.example-2')
+  assert.equal(records.get('multi-host-hub/host-1').payload.dshCookie.cookie, fresh)
+  const retainGate = gateFor('retain.example')
+  const removed = auth.cookieFor(host2, { dshToken: 'tok2' }, undefined)
+  await waitFor(() => fetchCount === 3, 'retain host exchange starts')
+  auth.retainHosts([freshHost1])
+  retainGate.resolve()
+  await assert.rejects(() => removed, error => error?.code === 'auth-failed', 'a stale exchange after retainHosts removal fails')
+  assert.equal(records.get('multi-host-hub/host-2').payload.dshCookie, undefined, 'the removed host cookie is not persisted')
+})
+
+await test('DSH session cookie invalidation compare-and-deletes without removing a newer cookie', async () => {
+  const authModule = await import(pathToFileURL(join(pkgDir, 'lib', 'core', 'auth.js')).href)
+  const records = new Map()
+  records.set('multi-host-hub/host-1', { kind: 'grant', payload: { name: 'Host 1', url: 'http://host.example', dshToken: 'tok1' } })
+  const baseCredentials = createCredentials(records)
+  let holdNextModify = false
+  let releaseHold = null
+  const credentials = {
+    listRecords: baseCredentials.listRecords,
+    readRecord: baseCredentials.readRecord,
+    deleteRecord: baseCredentials.deleteRecord,
+    async modifyRecord(key, mutate) {
+      if (holdNextModify) {
+        holdNextModify = false
+        await new Promise(resolve => { releaseHold = resolve })
+      }
+      return baseCredentials.modifyRecord(key, mutate)
+    },
+  }
+  let fetchCount = 0
+  const fetchImpl = async () => {
+    fetchCount += 1
+    const headers = new Headers()
+    headers.append('set-cookie', `dsh-browser=cookie-${fetchCount}; Path=/; HttpOnly; Max-Age=3600`)
+    return new Response(null, { status: 303, headers })
+  }
+  const auth = authModule.createAuth({
+    credentials,
+    fetchImpl,
+    now: () => Date.now(),
+    warn: () => {},
+    findHost: () => undefined,
+    refreshHosts: async () => {},
+    awaitHostsSettled: async () => {},
+    stopMonitor: () => {},
+    invalidate: () => {},
+  })
+  const host = { id: 'host-1', name: 'Host 1', url: 'http://host.example', dshToken: 'tok1' }
+  const authInput = { dshToken: 'tok1' }
+  auth.retainHosts([host])
+  const first = await auth.cookieFor(host, authInput, undefined)
+  assert.equal(first, 'dsh-browser=cookie-1')
+  holdNextModify = true
+  const invalidating = auth.invalidateDshCookie('host-1', 'dsh-browser=cookie-1')
+  await waitFor(() => releaseHold !== null, 'invalidation waits before reading the record')
+  const second = await auth.cookieFor(host, authInput, undefined)
+  assert.equal(second, 'dsh-browser=cookie-2')
+  assert.equal(records.get('multi-host-hub/host-1').payload.dshCookie.cookie, 'dsh-browser=cookie-2')
+  releaseHold()
+  await invalidating
+  assert.equal(records.get('multi-host-hub/host-1').payload.dshCookie.cookie, 'dsh-browser=cookie-2', 'a stale invalidation keeps the newer stored cookie')
+  const reused = await auth.cookieFor(host, authInput, undefined)
+  assert.equal(reused, 'dsh-browser=cookie-2', 'a stale invalidation keeps the newer memory cookie')
+  assert.equal(fetchCount, 2)
 })
 
 await test('Host workspace route initializes a registered host default workspace', async () => {
@@ -2116,7 +2638,6 @@ await test('Host transport routes proxy remote $events streams and results', asy
     const streamResponse = await postStream({ hostId, endpoint: '$events', args: {}, connectionId: 'conn-1' })
     assert.equal(streamResponse.status, 200)
     assert.equal(streamResponse.headers.get('content-type'), 'application/x-ndjson; charset=utf-8')
-    assert.equal(dsh.state.connectInteractions.at(-1), 'answer', 'events connect requests answer interactions')
     const reader = streamResponse.body.getReader()
     const decoder = new TextDecoder()
     const lines = []
@@ -2152,6 +2673,8 @@ await test('Host transport routes proxy remote $events streams and results', asy
     const eventOpen = dsh.state.eventOpens.at(-1)
     assert.equal(eventOpen.endpoint, '$events')
     assert.deepEqual(eventOpen.args, {})
+    assert.equal(dsh.state.connects, 0, 'events use the browser-session cookie instead of /connect')
+    assert.ok(dsh.state.browserSessions.has(eventOpen.peerId), 'events open runs as the browser session peer')
     const clientId = eventOpen.clientId
 
     const acceptedArgs = { clientId, eventId: 'evt-2', outcome: { kind: 'result', value: 'allowed-once' } }
@@ -5471,6 +5994,7 @@ await test('Host save accepts a DSH sign-in URL as the token source', async () =
     assert.equal(updated.payload.dshToken, 'tokNew')
     assert.equal(updated.payload.url, dsh2.url, 'the derived URL replaces the stored host URL')
     assert.equal(updated.payload.oauth, undefined, 'a URL change discards the stored OAuth tokens')
+    assert.equal(updated.payload.dshCookie, undefined, 'a URL change discards the stored DSH session cookie')
     assert.ok(!JSON.stringify(updated).includes('?token='), 'edited record does not store the sign-in URL')
     const afterEdit = await getHosts(context.routes)
     assert.equal(afterEdit.data.hosts.find(host => host.id === hostId).oauth.connected, false, 'GET /hosts reports the discarded OAuth state')
