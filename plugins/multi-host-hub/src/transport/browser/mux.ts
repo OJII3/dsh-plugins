@@ -286,9 +286,16 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     }
     return emitted
   }
+  const emitSyntheticSessionStatus = (sessionId: string, running: boolean): boolean => {
+    if (socketClosed || eventsStreamId === null || !localEventsReady || sessionId === '') return false
+    emitEventValue({ type: 'emit', event: 'api-session/status', args: [sessionId, running] })
+    return true
+  }
   context.setRemoteSessionEmitter(emitSyntheticSessionAdded)
+  context.setRemoteSessionStatusEmitter(emitSyntheticSessionStatus)
   const clearRemoteSessionEmitter = (): void => {
     context.clearRemoteSessionEmitter(emitSyntheticSessionAdded)
+    context.clearRemoteSessionStatusEmitter(emitSyntheticSessionStatus)
   }
   const clearRemoteEventRetry = (host: RemoteEventHost): void => {
     if (host.retryTimer === null) return

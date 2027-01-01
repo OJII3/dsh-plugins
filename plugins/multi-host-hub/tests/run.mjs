@@ -3472,10 +3472,20 @@ await test('Transport row caches sessions, clears the cache, and cancels relay s
     await sessions()
     assert.equal(hub.calls.listSessions.length, 2, 'mutating calls clear the sessions cache')
 
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: 'session/updateQueue', args: {} })).status, 200)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    await sessions()
+    assert.equal(hub.calls.listSessions.length, 3, 'queue updates clear the sessions cache')
+
+    assert.equal((await postJson('/api/multi-host-hub/transport/rpc', { hostId: 'host-a', endpoint: 'session/resumeQueue', args: {} })).status, 200)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    await sessions()
+    assert.equal(hub.calls.listSessions.length, 4, 'queue resume clears the sessions cache')
+
     hub.invalidate()
     await new Promise(resolve => setTimeout(resolve, 30))
     await sessions()
-    assert.equal(hub.calls.listSessions.length, 3, 'invalidation clears the sessions cache')
+    assert.equal(hub.calls.listSessions.length, 5, 'invalidation clears the sessions cache')
 
     const streamResponse = await postStream({ hostId: 'host-a', endpoint: 'terminal/attach', args: {}, connectionId: 'c1' })
     assert.equal(streamResponse.status, 200)
@@ -3520,6 +3530,92 @@ await test('Transport row caches sessions, clears the cache, and cancels relay s
   }
 })
 
+await test('Transport row updates cached session running from relayed status events', async () => {
+  const hub = createFakeHubService({
+    hosts: [{ id: 'host-a', name: 'Host A' }],
+    rows: { 'host-a': [{ sessionId: 'a1', running: false }, { sessionId: 'a2', running: false }] },
+  })
+  const context = await createTransportOnlyContext(hub.service, { transportSessionsFreshnessMs: 60000 })
+  const { routes, disposers } = context
+  const sessions = () => request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+  const postStream = body => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  try {
+    const initial = await (await sessions()).json()
+    assert.equal(initial.hosts[0].items.find(item => item.sessionId === 'a1').running, false)
+    assert.equal(hub.calls.listSessions.length, 1)
+
+    const eventsResponse = await postStream({ hostId: 'host-a', endpoint: '$events', args: {}, connectionId: 'ev-status' })
+    assert.equal(eventsResponse.status, 200)
+    const eventsStream = hub.streams.at(-1)
+    eventsStream.emit('item', { type: 'emit', event: 'api-session/status', args: ['a1', true] })
+    const updated = await (await sessions()).json()
+    assert.equal(updated.hosts[0].items.find(item => item.sessionId === 'a1').running, true, 'relayed status updates the cached running state')
+    assert.equal(updated.hosts[0].items.find(item => item.sessionId === 'a2').running, false)
+    assert.equal(hub.calls.listSessions.length, 1, 'the updated cache is served without a new host listing')
+
+    eventsStream.emit('item', { type: 'emit', event: 'api-session/status', args: ['a1', true] })
+    eventsStream.emit('item', { type: 'emit', event: 'api-session/status', args: ['a2', false] })
+    eventsStream.emit('item', { type: 'emit', event: 'api-session/added', args: [{ sessionId: 'a1', running: false }] })
+    const unchanged = await (await sessions()).json()
+    assert.equal(unchanged.hosts[0].items.find(item => item.sessionId === 'a1').running, true, 'duplicate status events keep the cached running state')
+    assert.equal(hub.calls.listSessions.length, 1, 'duplicate status events do not force a new host listing')
+    await eventsResponse.body.cancel()
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+  }
+})
+
+await test('Transport row preserves relayed running status over an in-flight host listing', async () => {
+  let resolveListing
+  let listCalls = 0
+  const hub = createFakeHubService({
+    hosts: [{ id: 'host-a', name: 'Host A' }],
+    remotes: {
+      'host-a': {
+        listSessions: () => {
+          listCalls += 1
+          if (listCalls === 1) return Promise.resolve([{ sessionId: 'a1', running: false }])
+          return new Promise((resolve) => { resolveListing = resolve })
+        },
+      },
+    },
+  })
+  const context = await createTransportOnlyContext(hub.service, { transportSessionsFreshnessMs: 100 })
+  const { routes, disposers } = context
+  const sessions = () => request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
+  const postStream = body => request(routes, '/api/multi-host-hub/transport/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  try {
+    const first = await (await sessions()).json()
+    assert.equal(first.hosts[0].items[0].running, false)
+    assert.equal(listCalls, 1)
+    const eventsResponse = await postStream({ hostId: 'host-a', endpoint: '$events', args: {}, connectionId: 'ev-race' })
+    assert.equal(eventsResponse.status, 200)
+    const eventsStream = hub.streams.at(-1)
+    await new Promise(resolve => setTimeout(resolve, 130))
+    hub.invalidate()
+    const stale = await (await sessions()).json()
+    assert.equal(stale.hosts[0].items[0].running, false)
+    assert.ok(typeof resolveListing === 'function', 'the background listing is in flight')
+    assert.equal(listCalls, 2)
+    eventsStream.emit('item', { type: 'emit', event: 'api-session/status', args: ['a1', true] })
+    resolveListing([{ sessionId: 'a1', running: false }])
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const afterListing = await (await sessions()).json()
+    assert.equal(afterListing.hosts[0].items[0].running, true, 'the in-flight listing does not overwrite the relayed status')
+    assert.equal(listCalls, 2, 'the merged cache is served without another listing')
+    await eventsResponse.body.cancel()
+  } finally {
+    for (const dispose of disposers.reverse()) await dispose()
+  }
+})
 await test('Transport row cancels an in-flight stream open after dispose', async () => {
   let resolveOpen
   const opened = createFakeStatusStream()
@@ -4645,6 +4741,320 @@ await test('Transport router repairs sessions from stale host responses with err
   }
 })
 
+await test('Transport router reconciles remote running state through synthetic api-session/status events', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
+  let hubHandler = async () => new Response('down', { status: 500 })
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url.includes('/api/multi-host-hub/transport/sessions')) return hubHandler()
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify({ hosts: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: { items: [{ sessionId: 'local-1', updatedAt: 5 }] } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close() {
+      this.closed = true
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    sessionsTimeoutMs: 400,
+    eventsRetryMs: 20,
+    eventsRetryMaxMs: 80,
+  })
+  const mux = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances.at(-1)
+  const received = []
+  mux.addEventListener('message', (event) => {
+    try { received.push(JSON.parse(event.data)) } catch {}
+  })
+  mux.send(JSON.stringify({ type: 'open', streamId: 'events-running', endpoint: '$events', payload: { args: {} } }))
+  real.emit('message', { data: JSON.stringify({ type: 'item', streamId: 'events-running', value: { type: 'ready', clientId: 'local-client', host: { home: '/home/local' } } }) })
+  const listRequest = (rpcId) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method: 'session/list', payload: { args: { _request: {} } } }),
+  })
+  const remoteHost = (items, extra = {}) => new Response(JSON.stringify({
+    hosts: [{ id: 'host-1', name: 'Host 1', error: null, ...extra, items }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const statusEvents = () => received
+    .filter(frame => frame?.streamId === 'events-running' && frame?.value?.type === 'emit' && frame?.value?.event === 'api-session/status')
+    .map(frame => frame.value.args)
+  const addedIds = () => received
+    .filter(frame => frame?.streamId === 'events-running' && frame?.value?.type === 'emit' && frame?.value?.event === 'api-session/added')
+    .map(frame => frame.value.args[0].sessionId)
+  try {
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: false, agentAvailable: true },
+      { sessionId: 's2', updatedAt: 200, blank: false, running: false, agentAvailable: true },
+    ])
+    await (await router.fetch('api/session/list', listRequest('first'))).json()
+    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.deepEqual(statusEvents(), [], 'the initial list does not emit status events')
+
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: true, agentAvailable: true },
+      { sessionId: 's2', updatedAt: 200, blank: false, running: false, agentAvailable: true },
+    ])
+    await (await router.fetch('api/session/list', listRequest('second'))).json()
+    await waitFor(() => statusEvents().some(args => args[0] === 'mhh:host-1:s1' && args[1] === true), 'a list change emits a synthetic status event')
+    assert.deepEqual(statusEvents(), [['mhh:host-1:s1', true]], 'only the changed session emits status')
+    await (await router.fetch('api/session/list', listRequest('third'))).json()
+    await new Promise(resolve => setTimeout(resolve, 40))
+    assert.deepEqual(statusEvents(), [['mhh:host-1:s1', true]], 'unchanged running does not emit duplicate status')
+
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: true, agentAvailable: true },
+      { sessionId: 's2', updatedAt: 200, blank: false, running: false, agentAvailable: true },
+    ], { stale: true })
+    await (await router.fetch('api/session/list', listRequest('stale'))).json()
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: true, agentAvailable: true },
+      { sessionId: 's2', updatedAt: 200, blank: false, running: true, agentAvailable: true },
+      { sessionId: 's3', updatedAt: 300, blank: false, running: false, agentAvailable: true },
+    ])
+    await waitFor(() => statusEvents().some(args => args[0] === 'mhh:host-1:s2' && args[1] === true), 'recovery emits changed running for a known session')
+    await waitFor(() => addedIds().includes('mhh:host-1:s3'), 'recovery adds the new session')
+    assert.deepEqual(statusEvents().filter(args => args[0] === 'mhh:host-1:s1'), [['mhh:host-1:s1', true]], 'stale unchanged running emits no status')
+    assert.deepEqual(statusEvents().filter(args => args[0] === 'mhh:host-1:s3'), [], 'a newly added session gets no status event')
+
+    hubHandler = async () => new Response('down', { status: 500 })
+    await (await router.fetch('api/session/list', listRequest('down'))).json()
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: false, agentAvailable: true },
+      { sessionId: 's2', updatedAt: 200, blank: false, running: true, agentAvailable: true },
+      { sessionId: 's3', updatedAt: 300, blank: false, running: false, agentAvailable: true },
+    ])
+    await waitFor(() => statusEvents().some(args => args[0] === 'mhh:host-1:s1' && args[1] === false), 're-added known sessions emit status for changed running')
+    assert.ok(addedIds().includes('mhh:host-1:s1'), 'known sessions are re-added after a failed list')
+  } finally {
+    mux.close()
+  }
+})
+
+await test('Transport router ignores stale running changes until a fresh recovery response arrives', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
+  let hubHandler = async () => new Response('down', { status: 500 })
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url.includes('/api/multi-host-hub/transport/sessions')) return hubHandler()
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify({ hosts: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: { items: [{ sessionId: 'local-1', updatedAt: 5 }] } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close() {
+      this.closed = true
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    sessionsTimeoutMs: 400,
+    eventsRetryMs: 50,
+    eventsRetryMaxMs: 120,
+  })
+  const mux = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances.at(-1)
+  const received = []
+  mux.addEventListener('message', (event) => {
+    try { received.push(JSON.parse(event.data)) } catch {}
+  })
+  mux.send(JSON.stringify({ type: 'open', streamId: 'events-stale-running', endpoint: '$events', payload: { args: {} } }))
+  real.emit('message', { data: JSON.stringify({ type: 'item', streamId: 'events-stale-running', value: { type: 'ready', clientId: 'local-client', host: { home: '/home/local' } } }) })
+  const listRequest = (rpcId) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method: 'session/list', payload: { args: { _request: {} } } }),
+  })
+  const remoteHost = (items, extra = {}) => new Response(JSON.stringify({
+    hosts: [{ id: 'host-1', name: 'Host 1', error: null, ...extra, items }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const statusEvents = () => received
+    .filter(frame => frame?.streamId === 'events-stale-running' && frame?.value?.type === 'emit' && frame?.value?.event === 'api-session/status')
+    .map(frame => frame.value.args)
+  try {
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: true, agentAvailable: true },
+    ])
+    await (await router.fetch('api/session/list', listRequest('fresh'))).json()
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: false, agentAvailable: true },
+      { sessionId: 's2', updatedAt: 200, blank: false, running: false, agentAvailable: true },
+    ], { stale: true })
+    const staleResponse = await router.fetch('api/session/list', listRequest('stale'))
+    const staleData = await staleResponse.json()
+    const staleItems = staleData.result.value.items
+    assert.equal(staleItems.find(item => item.sessionId === 'mhh:host-1:s1').running, true, 'a stale response keeps the newer running value')
+    assert.equal(staleItems.find(item => item.sessionId === 'mhh:host-1:s2').running, false, 'a first-time stale session keeps its listed running value')
+    assert.deepEqual(statusEvents(), [], 'stale responses do not emit status events')
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: false, agentAvailable: true },
+      { sessionId: 's2', updatedAt: 200, blank: false, running: true, agentAvailable: true },
+    ])
+    await waitFor(() => statusEvents().some(args => args[0] === 'mhh:host-1:s1' && args[1] === false), 'fresh recovery emits the changed running for the known session')
+    await waitFor(() => statusEvents().some(args => args[0] === 'mhh:host-1:s2' && args[1] === true), 'fresh recovery emits the changed running for the stale-baselined session')
+    assert.deepEqual(statusEvents().sort(), [['mhh:host-1:s1', false], ['mhh:host-1:s2', true]])
+  } finally {
+    mux.close()
+  }
+})
+await test('Transport router retries synthetic running status until the events stream is ready', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
+  let hubHandler = async () => new Response('down', { status: 500 })
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url.includes('/api/multi-host-hub/transport/sessions')) return hubHandler()
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify({ hosts: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: { items: [{ sessionId: 'local-1', updatedAt: 5 }] } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close() {
+      this.closed = true
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    sessionsTimeoutMs: 400,
+    eventsRetryMs: 10,
+    eventsRetryMaxMs: 40,
+  })
+  const mux = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances.at(-1)
+  const received = []
+  mux.addEventListener('message', (event) => {
+    try { received.push(JSON.parse(event.data)) } catch {}
+  })
+  mux.send(JSON.stringify({ type: 'open', streamId: 'events-pending', endpoint: '$events', payload: { args: {} } }))
+  const listRequest = (rpcId) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId, method: 'session/list', payload: { args: { _request: {} } } }),
+  })
+  const remoteHost = (items, extra = {}) => new Response(JSON.stringify({
+    hosts: [{ id: 'host-1', name: 'Host 1', error: null, ...extra, items }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const statusEvents = () => received
+    .filter(frame => frame?.streamId === 'events-pending' && frame?.value?.type === 'emit' && frame?.value?.event === 'api-session/status')
+    .map(frame => frame.value.args)
+  try {
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: false, agentAvailable: true },
+    ])
+    await (await router.fetch('api/session/list', listRequest('initial'))).json()
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: false, agentAvailable: true },
+    ], { stale: true })
+    await (await router.fetch('api/session/list', listRequest('stale'))).json()
+    hubHandler = async () => remoteHost([
+      { sessionId: 's1', updatedAt: 100, blank: false, running: true, agentAvailable: true },
+    ])
+    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.deepEqual(statusEvents(), [], 'status frames are not queued before the events stream is ready')
+    real.emit('message', { data: JSON.stringify({ type: 'item', streamId: 'events-pending', value: { type: 'ready', clientId: 'local-client', host: { home: '/home/local' } } }) })
+    await waitFor(() => statusEvents().some(args => args[0] === 'mhh:host-1:s1' && args[1] === true), 'recovery emits the status after the events stream becomes ready')
+    assert.deepEqual(statusEvents(), [['mhh:host-1:s1', true]])
+  } finally {
+    mux.close()
+  }
+})
 await test('Transport router recovers missed sessions after a local failure and late $events readiness', async () => {
   const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   let hubCalls = 0
@@ -5558,7 +5968,7 @@ await test('Transport router composes host-wide streams and routes workspace cal
       type: 'baseline',
       value: {
         projections: {
-          s1: { asOfSeq: 1, values: { title: 'R1', subagentCatalog: [{ id: 'child-1', mode: 'one-shot' }] } },
+          s1: { asOfSeq: 1, values: { title: 'R1', subagentCatalog: [{ id: 'child-1', mode: 'one-shot' }], inbox: { 'next-turn': [{ source: { kind: 'user', rpcId: 'rpc-1' } }], 'next-step': [] } } },
         },
       },
     },
@@ -5574,6 +5984,7 @@ await test('Transport router composes host-wide streams and routes workspace cal
   assert.deepEqual(Object.keys(controlProjections).sort(), ['local-s', 'mhh:host-1:s1', 'mhh:host-2:s2'])
   assert.equal(controlProjections['mhh:host-1:s1'].values.title, 'R1')
   assert.equal(controlProjections['mhh:host-1:s1'].values.subagentCatalog[0].id, 'mhh:host-1:child-1', 'control baseline subagentCatalog ids are virtualized')
+  assert.equal(controlProjections['mhh:host-1:s1'].values.inbox['next-turn'][0].source.rpcId, 'rpc-1', 'inbox rpcId is not virtualized')
   latestStream('session/control', 'host-1').push({
     type: 'item',
     value: {

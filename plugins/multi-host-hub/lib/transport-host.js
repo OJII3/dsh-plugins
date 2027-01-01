@@ -39,6 +39,8 @@ function apply(ctx, config = {}) {
 	let sessionsGeneration = 0;
 	const lastSessions = /* @__PURE__ */ new Map();
 	const activeListings = /* @__PURE__ */ new Map();
+	const runningOverrides = /* @__PURE__ */ new Map();
+	let statusVersion = 0;
 	let disposed = false;
 	const streamConnections = /* @__PURE__ */ new Map();
 	const openStreams = /* @__PURE__ */ new Set();
@@ -47,13 +49,28 @@ function apply(ctx, config = {}) {
 		sessionsGeneration += 1;
 	}
 	const unsubscribe = hub.onInvalidate(clearSessionsCache);
-	function updateLastSessions(hostId, fingerprint, rows) {
+	function updateLastSessions(hostId, fingerprint, rows, listingVersion) {
 		if (disposed) return;
 		if (hub.hosts().find((entry) => entry.id === hostId) === void 0) return;
 		if (hub.hostFingerprint(hostId) !== fingerprint) return;
+		const overrides = runningOverrides.get(hostId);
+		const items = rows.slice(0, sessionsMaxPerHost).map((row) => {
+			if (!isRecord(row) || typeof row.sessionId !== "string") return row;
+			const override = overrides?.get(row.sessionId);
+			if (override === void 0 || override.version <= listingVersion) return row;
+			if (row.running === override.running) return row;
+			return {
+				...row,
+				running: override.running
+			};
+		});
+		if (overrides !== void 0) {
+			for (const [sessionId, override] of [...overrides]) if (override.version <= listingVersion) overrides.delete(sessionId);
+			if (overrides.size === 0) runningOverrides.delete(hostId);
+		}
 		lastSessions.set(hostId, {
 			fingerprint,
-			items: rows.slice(0, sessionsMaxPerHost),
+			items,
 			error: null,
 			at: Date.now()
 		});
@@ -72,9 +89,43 @@ function apply(ctx, config = {}) {
 			}
 		});
 	}
+	function applySessionStatusToCache(hostId, value) {
+		if (!isRecord(value) || value.type !== "emit" || value.event !== "api-session/status") return;
+		if (!Array.isArray(value.args)) return;
+		const sessionId = value.args[0];
+		const running = value.args[1];
+		if (typeof sessionId !== "string" || sessionId === "" || typeof running !== "boolean") return;
+		let overrides = runningOverrides.get(hostId);
+		if (overrides === void 0) {
+			overrides = /* @__PURE__ */ new Map();
+			runningOverrides.set(hostId, overrides);
+		}
+		overrides.set(sessionId, {
+			running,
+			version: ++statusVersion
+		});
+		const cached = lastSessions.get(hostId);
+		if (cached === void 0) return;
+		let changed = false;
+		const items = cached.items.map((item) => {
+			if (!isRecord(item) || item.sessionId !== sessionId) return item;
+			if (item.running === running) return item;
+			changed = true;
+			return {
+				...item,
+				running
+			};
+		});
+		if (!changed) return;
+		lastSessions.set(hostId, {
+			...cached,
+			items
+		});
+		hub.invalidateAggregate();
+	}
 	function startHostListing(hostId, fingerprint, remote) {
 		const existing = activeListings.get(hostId);
-		if (existing !== void 0 && existing.fingerprint === fingerprint) return existing.promise;
+		if (existing !== void 0 && existing.fingerprint === fingerprint) return existing;
 		if (existing !== void 0) try {
 			existing.controller.abort();
 		} catch {}
@@ -82,18 +133,21 @@ function apply(ctx, config = {}) {
 		const backgroundMs = Math.max(sessionsTimeoutMs, BACKGROUND_SESSIONS_TIMEOUT_MS);
 		const timeout = AbortSignal.timeout(backgroundMs);
 		const signal = typeof AbortSignal.any === "function" ? AbortSignal.any([controller.signal, timeout]) : timeout;
+		const version = statusVersion;
 		const promise = remote.listSessions(signal);
-		activeListings.set(hostId, {
+		const entry = {
 			fingerprint,
 			promise,
-			controller
-		});
+			controller,
+			version
+		};
+		activeListings.set(hostId, entry);
 		const cleanup = () => {
 			const current = activeListings.get(hostId);
 			if (current !== void 0 && current.promise === promise) activeListings.delete(hostId);
 		};
 		promise.then(cleanup, cleanup);
-		return promise;
+		return entry;
 	}
 	function raceListingTimeout(promise, timeoutMs) {
 		return new Promise((resolve) => {
@@ -127,7 +181,10 @@ function apply(ctx, config = {}) {
 	async function computeSessions() {
 		const currentHosts = [...hub.hosts()];
 		const currentById = new Map(currentHosts.map((host) => [host.id, host]));
-		for (const [hostId, cached] of [...lastSessions.entries()]) if (currentById.get(hostId) === void 0 || hub.hostFingerprint(hostId) !== cached.fingerprint) lastSessions.delete(hostId);
+		for (const [hostId, cached] of [...lastSessions.entries()]) if (currentById.get(hostId) === void 0 || hub.hostFingerprint(hostId) !== cached.fingerprint) {
+			lastSessions.delete(hostId);
+			runningOverrides.delete(hostId);
+		}
 		for (const [hostId, active] of [...activeListings.entries()]) {
 			if (currentById.has(hostId)) continue;
 			activeListings.delete(hostId);
@@ -174,8 +231,8 @@ function apply(ctx, config = {}) {
 				stale: false
 			};
 			const listing = startHostListing(host.id, fingerprint, remote);
-			listing.then((rows) => {
-				updateLastSessions(host.id, fingerprint, rows);
+			listing.promise.then((rows) => {
+				updateLastSessions(host.id, fingerprint, rows, listing.version);
 			}, (error) => {
 				updateLastSessionsError(host.id, fingerprint, toHostError(error));
 			});
@@ -189,7 +246,7 @@ function apply(ctx, config = {}) {
 				},
 				stale: true
 			};
-			const outcome = await raceListingTimeout(listing, sessionsTimeoutMs);
+			const outcome = await raceListingTimeout(listing.promise, sessionsTimeoutMs);
 			if (outcome.kind === "timeout") return {
 				host: failed(new HostError("timeout", "")),
 				stale: false
@@ -198,7 +255,7 @@ function apply(ctx, config = {}) {
 				host: failed(toHostError(outcome.error)),
 				stale: false
 			};
-			updateLastSessions(host.id, fingerprint, outcome.rows);
+			updateLastSessions(host.id, fingerprint, outcome.rows, listing.version);
 			return {
 				host: {
 					id: host.id,
@@ -371,6 +428,9 @@ function apply(ctx, config = {}) {
 			} catch {}
 			return errorResponse(ERROR_CODES.notFound, 404);
 		}
+		if (input.endpoint === "$events") stream.on("item", (value) => {
+			applySessionStatusToCache(hostId, value);
+		});
 		const encoder = new TextEncoder();
 		const encode = (value) => encoder.encode(`${JSON.stringify(value)}\n`);
 		let controllerRef = null;
@@ -656,6 +716,7 @@ function apply(ctx, config = {}) {
 		streamConnections.clear();
 		sessionsCache = null;
 		lastSessions.clear();
+		runningOverrides.clear();
 		for (const active of activeListings.values()) try {
 			active.controller.abort();
 		} catch {}

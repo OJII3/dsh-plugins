@@ -121,7 +121,8 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 		"input",
 		"body",
 		"cwd",
-		"assistantStream"
+		"assistantStream",
+		"rpcId"
 	]);
 	function isIdKey(key) {
 		return ID_KEY_SET.has(key) || /(?:Id|Ids)$/.test(key) || key === "parentSession" || key === "childId";
@@ -432,6 +433,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 		const baselineTimeoutMs = typeof baselineTimeoutOption === "number" && Number.isFinite(baselineTimeoutOption) ? Math.max(1, baselineTimeoutOption) : 2e3;
 		const eventMap = /* @__PURE__ */ new Map();
 		let remoteSessionEmitter = null;
+		let remoteSessionStatusEmitter = null;
 		const remoteSessionEmitterWaiters = /* @__PURE__ */ new Set();
 		const workspacePathOwners = /* @__PURE__ */ new Map();
 		const localWorkspacePathOwners = /* @__PURE__ */ new Map();
@@ -569,6 +571,15 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			emitRemoteSessionsAdded(items) {
 				return remoteSessionEmitter === null ? false : remoteSessionEmitter(items);
 			},
+			setRemoteSessionStatusEmitter(emitter) {
+				remoteSessionStatusEmitter = emitter;
+			},
+			clearRemoteSessionStatusEmitter(emitter) {
+				if (remoteSessionStatusEmitter === emitter) remoteSessionStatusEmitter = null;
+			},
+			emitRemoteSessionStatus(sessionId, running) {
+				return remoteSessionStatusEmitter === null ? false : remoteSessionStatusEmitter(sessionId, running);
+			},
 			whenRemoteSessionEmitter(listener) {
 				if (remoteSessionEmitter !== null) {
 					listener();
@@ -629,6 +640,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				const data = await response.json();
 				if (!isRecord(data) || !Array.isArray(data.hosts)) return null;
 				let incomplete = false;
+				const freshHosts = [];
 				for (const host of data.hosts) {
 					if (!isRecord(host) || typeof host.id !== "string" || host.id === "" || !Array.isArray(host.items)) {
 						incomplete = true;
@@ -636,9 +648,13 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 					}
 					if (host.error !== null && host.error !== void 0) incomplete = true;
 					if (host.stale === true) incomplete = true;
+					if ((host.error === null || host.error === void 0) && host.stale !== true) freshHosts.push(host);
 				}
+				const freshIds = /* @__PURE__ */ new Set();
+				for (const item of collectRemoteSessionItems(freshHosts)) if (isRecord(item) && typeof item.sessionId === "string" && item.sessionId !== "") freshIds.add(item.sessionId);
 				return {
 					items: collectRemoteSessionItems(data.hosts),
+					freshIds,
 					incomplete
 				};
 			} catch {
@@ -667,10 +683,12 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			}
 			if (last === null) return {
 				items: null,
+				freshIds: /* @__PURE__ */ new Set(),
 				incomplete: true
 			};
 			return {
 				items: last.items,
+				freshIds: last.freshIds,
 				incomplete: last.incomplete
 			};
 		};
@@ -679,17 +697,56 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			return item.sessionId;
 		};
 		let deliveredRemoteIds = /* @__PURE__ */ new Set();
+		const deliveredRunning = /* @__PURE__ */ new Map();
 		let recoveryTimer = null;
 		let recoveryWaitUnsubscribe = null;
 		let recoveryDelayMs = eventsRetryMs;
 		let recoveryAttempts = 0;
 		let recoveryToken = 0;
-		const setDeliveredRemoteItems = (items) => {
+		const sanitizeStaleRunning = (items, freshIds) => {
+			let changed = false;
+			const out = items.map((item) => {
+				const id = remoteSessionId(item);
+				if (id === null || freshIds.has(id)) return item;
+				if (!isRecord(item) || typeof item.running !== "boolean") return item;
+				const known = deliveredRunning.get(id);
+				if (known === void 0 || known === item.running) return item;
+				changed = true;
+				return {
+					...item,
+					running: known
+				};
+			});
+			return changed ? out : items;
+		};
+		const reconcileRemoteRunning = (items, updateWithoutEmit) => {
+			let pending = false;
+			for (const item of items) {
+				if (!isRecord(item) || typeof item.sessionId !== "string" || item.sessionId === "") continue;
+				if (typeof item.running !== "boolean") continue;
+				const sessionId = item.sessionId;
+				const running = item.running;
+				const previous = deliveredRunning.get(sessionId);
+				if (previous === void 0) {
+					deliveredRunning.set(sessionId, running);
+					continue;
+				}
+				if (previous === running) continue;
+				if (context.emitRemoteSessionStatus(sessionId, running) || updateWithoutEmit) deliveredRunning.set(sessionId, running);
+				else pending = true;
+			}
+			return pending;
+		};
+		const setDeliveredRemoteItems = (items, pruneRunning) => {
 			deliveredRemoteIds = /* @__PURE__ */ new Set();
 			for (const item of items) {
 				const id = remoteSessionId(item);
 				if (id !== null) deliveredRemoteIds.add(id);
 			}
+			if (pruneRunning) {
+				for (const id of deliveredRunning.keys()) if (!deliveredRemoteIds.has(id)) deliveredRunning.delete(id);
+			}
+			reconcileRemoteRunning(items, true);
 		};
 		function resetRecoveryBackoff() {
 			recoveryAttempts = 0;
@@ -732,8 +789,10 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			}
 			const result = await fetchHubSessions(void 0);
 			if (token !== recoveryToken) return;
+			let pendingRunning = false;
 			if (result.items !== null) {
-				const missing = result.items.filter((item) => {
+				const items = sanitizeStaleRunning(result.items, result.freshIds);
+				const missing = items.filter((item) => {
 					const id = remoteSessionId(item);
 					return id !== null && !deliveredRemoteIds.has(id);
 				});
@@ -741,8 +800,13 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 					const id = remoteSessionId(item);
 					if (id !== null) deliveredRemoteIds.add(id);
 				}
+				const delivered = items.filter((item) => {
+					const id = remoteSessionId(item);
+					return id !== null && deliveredRemoteIds.has(id);
+				});
+				pendingRunning = reconcileRemoteRunning(delivered, false);
 			}
-			if (result.items !== null && !result.incomplete && result.items !== null && result.items.every((item) => {
+			if (result.items !== null && !result.incomplete && !pendingRunning && result.items !== null && result.items.every((item) => {
 				const id = remoteSessionId(item);
 				return id === null || deliveredRemoteIds.has(id);
 			}) || recoveryAttempts >= MAX_SESSION_RECOVERY_ATTEMPTS) {
@@ -777,12 +841,12 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				text = await local.text();
 			} catch (error) {
 				const hub = await hubPromise;
-				const remoteItems = hub.items;
+				const remoteItems = hub.items === null ? null : sanitizeStaleRunning(hub.items, hub.freshIds);
 				if (remoteItems === null) {
 					if (hub.incomplete) scheduleSessionRecovery();
 					throw error;
 				}
-				setDeliveredRemoteItems(remoteItems);
+				setDeliveredRemoteItems(remoteItems, !hub.incomplete);
 				if (hub.incomplete) scheduleSessionRecovery();
 				return jsonServerResponse(request.rpcId, {
 					ok: true,
@@ -790,9 +854,9 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				});
 			}
 			const hub = await hubPromise;
-			const remoteItems = hub.items;
+			const remoteItems = hub.items === null ? null : sanitizeStaleRunning(hub.items, hub.freshIds);
 			const remoteOnly = (items) => {
-				setDeliveredRemoteItems(items);
+				setDeliveredRemoteItems(items, !hub.incomplete);
 				if (hub.incomplete) scheduleSessionRecovery();
 				return jsonServerResponse(request.rpcId, {
 					ok: true,
@@ -800,7 +864,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				});
 			};
 			const localOnly = () => {
-				setDeliveredRemoteItems([]);
+				setDeliveredRemoteItems([], false);
 				if (hub.incomplete) scheduleSessionRecovery();
 				return rebuiltResponse(local, text);
 			};
@@ -817,7 +881,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			const value = result.value;
 			if (!isRecord(value) || !Array.isArray(value.items)) return remoteItems === null ? localOnly() : remoteOnly(remoteItems);
 			if (remoteItems === null) return localOnly();
-			setDeliveredRemoteItems(remoteItems);
+			setDeliveredRemoteItems(remoteItems, !hub.incomplete);
 			if (hub.incomplete) scheduleSessionRecovery();
 			const merged = {
 				...envelope,
@@ -1347,9 +1411,20 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			}
 			return emitted;
 		};
+		const emitSyntheticSessionStatus = (sessionId, running) => {
+			if (socketClosed || eventsStreamId === null || !localEventsReady || sessionId === "") return false;
+			emitEventValue({
+				type: "emit",
+				event: "api-session/status",
+				args: [sessionId, running]
+			});
+			return true;
+		};
 		context.setRemoteSessionEmitter(emitSyntheticSessionAdded);
+		context.setRemoteSessionStatusEmitter(emitSyntheticSessionStatus);
 		const clearRemoteSessionEmitter = () => {
 			context.clearRemoteSessionEmitter(emitSyntheticSessionAdded);
+			context.clearRemoteSessionStatusEmitter(emitSyntheticSessionStatus);
 		};
 		const clearRemoteEventRetry = (host) => {
 			if (host.retryTimer === null) return;

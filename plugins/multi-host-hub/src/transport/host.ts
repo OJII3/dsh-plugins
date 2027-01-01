@@ -107,7 +107,9 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
   let sessionsInFlight: Promise<TransportSessionsBody> | null = null
   let sessionsGeneration = 0
   const lastSessions = new Map<string, { fingerprint: string; items: unknown[]; error: { code: string; detail: string } | null; at: number }>()
-  const activeListings = new Map<string, { fingerprint: string; promise: Promise<unknown[]>; controller: AbortController }>()
+  const activeListings = new Map<string, { fingerprint: string; promise: Promise<unknown[]>; controller: AbortController; version: number }>()
+  const runningOverrides = new Map<string, Map<string, { running: boolean; version: number }>>()
+  let statusVersion = 0
   let disposed = false
   const streamConnections = new Map<string, TransportStreamConnection>()
   const openStreams = new Set<{ stop: () => void }>()
@@ -119,12 +121,26 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
 
   const unsubscribe = hub.onInvalidate(clearSessionsCache)
 
-  function updateLastSessions(hostId: string, fingerprint: string, rows: unknown[]): void {
+  function updateLastSessions(hostId: string, fingerprint: string, rows: unknown[], listingVersion: number): void {
     if (disposed) return
     const host = hub.hosts().find(entry => entry.id === hostId)
     if (host === undefined) return
     if (hub.hostFingerprint(hostId) !== fingerprint) return
-    lastSessions.set(hostId, { fingerprint, items: rows.slice(0, sessionsMaxPerHost), error: null, at: Date.now() })
+    const overrides = runningOverrides.get(hostId)
+    const items = rows.slice(0, sessionsMaxPerHost).map((row) => {
+      if (!isRecord(row) || typeof row.sessionId !== 'string') return row
+      const override = overrides?.get(row.sessionId)
+      if (override === undefined || override.version <= listingVersion) return row
+      if (row.running === override.running) return row
+      return { ...row, running: override.running }
+    })
+    if (overrides !== undefined) {
+      for (const [sessionId, override] of [...overrides]) {
+        if (override.version <= listingVersion) overrides.delete(sessionId)
+      }
+      if (overrides.size === 0) runningOverrides.delete(hostId)
+    }
+    lastSessions.set(hostId, { fingerprint, items, error: null, at: Date.now() })
   }
 
   function updateLastSessionsError(hostId: string, fingerprint: string, failure: HostError): void {
@@ -137,9 +153,35 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     lastSessions.set(hostId, { ...cached, error: { code: failure.code, detail: failure.detail } })
   }
 
-  function startHostListing(hostId: string, fingerprint: string, remote: MultiHostRemote): Promise<unknown[]> {
+  function applySessionStatusToCache(hostId: string, value: unknown): void {
+    if (!isRecord(value) || value.type !== 'emit' || value.event !== 'api-session/status') return
+    if (!Array.isArray(value.args)) return
+    const sessionId = value.args[0]
+    const running = value.args[1]
+    if (typeof sessionId !== 'string' || sessionId === '' || typeof running !== 'boolean') return
+    let overrides = runningOverrides.get(hostId)
+    if (overrides === undefined) {
+      overrides = new Map()
+      runningOverrides.set(hostId, overrides)
+    }
+    overrides.set(sessionId, { running, version: ++statusVersion })
+    const cached = lastSessions.get(hostId)
+    if (cached === undefined) return
+    let changed = false
+    const items = cached.items.map((item) => {
+      if (!isRecord(item) || item.sessionId !== sessionId) return item
+      if (item.running === running) return item
+      changed = true
+      return { ...item, running }
+    })
+    if (!changed) return
+    lastSessions.set(hostId, { ...cached, items })
+    hub.invalidateAggregate()
+  }
+
+  function startHostListing(hostId: string, fingerprint: string, remote: MultiHostRemote): { fingerprint: string; promise: Promise<unknown[]>; controller: AbortController; version: number } {
     const existing = activeListings.get(hostId)
-    if (existing !== undefined && existing.fingerprint === fingerprint) return existing.promise
+    if (existing !== undefined && existing.fingerprint === fingerprint) return existing
     if (existing !== undefined) {
       try { existing.controller.abort() } catch {}
     }
@@ -147,14 +189,16 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     const backgroundMs = Math.max(sessionsTimeoutMs, BACKGROUND_SESSIONS_TIMEOUT_MS)
     const timeout = AbortSignal.timeout(backgroundMs)
     const signal = typeof AbortSignal.any === 'function' ? AbortSignal.any([controller.signal, timeout]) : timeout
+    const version = statusVersion
     const promise = remote.listSessions(signal)
-    activeListings.set(hostId, { fingerprint, promise, controller })
+    const entry = { fingerprint, promise, controller, version }
+    activeListings.set(hostId, entry)
     const cleanup = (): void => {
       const current = activeListings.get(hostId)
       if (current !== undefined && current.promise === promise) activeListings.delete(hostId)
     }
     void promise.then(cleanup, cleanup)
-    return promise
+    return entry
   }
 
   type ListingOutcome =
@@ -195,7 +239,10 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     const currentById = new Map(currentHosts.map(host => [host.id, host] as const))
     for (const [hostId, cached] of [...lastSessions.entries()]) {
       const host = currentById.get(hostId)
-      if (host === undefined || hub.hostFingerprint(hostId) !== cached.fingerprint) lastSessions.delete(hostId)
+      if (host === undefined || hub.hostFingerprint(hostId) !== cached.fingerprint) {
+        lastSessions.delete(hostId)
+        runningOverrides.delete(hostId)
+      }
     }
     for (const [hostId, active] of [...activeListings.entries()]) {
       if (currentById.has(hostId)) continue
@@ -222,17 +269,17 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
         return { host: { id: host.id, name: host.name, items: cached.items, error: null }, stale: false }
       }
       const listing = startHostListing(host.id, fingerprint, remote)
-      void listing.then(
-        rows => { updateLastSessions(host.id, fingerprint, rows) },
+      void listing.promise.then(
+        rows => { updateLastSessions(host.id, fingerprint, rows, listing.version) },
         error => { updateLastSessionsError(host.id, fingerprint, toHostError(error)) },
       )
       if (cached !== undefined) {
         return { host: { id: host.id, name: host.name, items: cached.items, error: cached.error, stale: true }, stale: true }
       }
-      const outcome = await raceListingTimeout(listing, sessionsTimeoutMs)
+      const outcome = await raceListingTimeout(listing.promise, sessionsTimeoutMs)
       if (outcome.kind === 'timeout') return { host: failed(new HostError('timeout', '')), stale: false }
       if (outcome.kind === 'error') return { host: failed(toHostError(outcome.error)), stale: false }
-      updateLastSessions(host.id, fingerprint, outcome.rows)
+      updateLastSessions(host.id, fingerprint, outcome.rows, listing.version)
       return { host: { id: host.id, name: host.name, items: outcome.rows.slice(0, sessionsMaxPerHost), error: null }, stale: false }
     }))
     return {
@@ -390,6 +437,9 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     if (disposed) {
       try { stream.cancel() } catch {}
       return errorResponse(ERROR_CODES.notFound, 404)
+    }
+    if (input.endpoint === REMOTE_EVENT_STREAM_ENDPOINT) {
+      stream.on('item', (value) => { applySessionStatusToCache(hostId, value) })
     }
     const encoder = new TextEncoder()
     const encode = (value: unknown): Uint8Array => encoder.encode(`${JSON.stringify(value)}\n`)
@@ -655,6 +705,7 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     streamConnections.clear()
     sessionsCache = null
     lastSessions.clear()
+    runningOverrides.clear()
     for (const active of activeListings.values()) {
       try { active.controller.abort() } catch {}
     }

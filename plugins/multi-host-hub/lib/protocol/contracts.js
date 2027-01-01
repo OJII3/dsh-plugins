@@ -65,6 +65,8 @@ const AGGREGATE_CACHE_MS = 1500;
 const CACHE_INVALIDATING_ENDPOINTS = /* @__PURE__ */ new Set([
 	"session/prompt",
 	"session/cancel",
+	"session/updateQueue",
+	"session/resumeQueue",
 	"sessionStatus/mark"
 ]);
 const ERROR_CODES = {
