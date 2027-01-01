@@ -1,12 +1,12 @@
-import { useCallback, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import type { PushSnapshot } from './state.ts'
+import { useCallback, useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { testOutcomeFor, type PushSnapshot, type TestResult } from './state.ts'
 
 export interface PushRowProps {
   t: (key: string) => string
   getSnapshot: () => PushSnapshot
   subscribe: (listener: () => void) => () => void
   setEnabled: (enabled: boolean) => Promise<void>
-  testNow: () => Promise<number>
+  testNow: () => Promise<TestResult>
 }
 
 const rowStyle: CSSProperties = {
@@ -95,12 +95,20 @@ function Switch({ checked, disabled, label, onChange }: {
 
 export function PushRow({ t, getSnapshot, subscribe, setEnabled, testNow }: PushRowProps) {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot)
-  const [testState, setTestState] = useState<'idle' | 'testing' | 'sent' | 'none' | 'failed'>('idle')
-  const changeEnabled = useCallback((next: boolean): void => { void setEnabled(next) }, [setEnabled])
+  const [testState, setTestState] = useState<'idle' | 'testing' | 'sent' | 'partial' | 'none' | 'failed'>('idle')
+  const changeEnabled = useCallback((next: boolean): void => {
+    setTestState('idle')
+    void setEnabled(next)
+  }, [setEnabled])
+  useEffect(() => {
+    if (snapshot.state !== 'active') setTestState('idle')
+  }, [snapshot.state])
   const sendTest = useCallback((): void => {
     setTestState('testing')
     void testNow().then(
-      (sent) => { setTestState(sent > 0 ? 'sent' : 'none') },
+      ({ sent, total }) => {
+        setTestState(testOutcomeFor({ sent, total }))
+      },
       () => { setTestState('failed') },
     )
   }, [testNow])
@@ -132,6 +140,7 @@ export function PushRow({ t, getSnapshot, subscribe, setEnabled, testNow }: Push
   }
   if (snapshot.installHint) hints.push({ text: t('settings.install'), error: false })
   if (testState === 'sent') hints.push({ text: t('settings.testSent'), error: false })
+  if (testState === 'partial') hints.push({ text: t('settings.testPartial'), error: false })
   if (testState === 'none') hints.push({ text: t('settings.testNone'), error: false })
   if (testState === 'failed') hints.push({ text: t('settings.testFailed'), error: true })
   return <div style={rowStyle}>

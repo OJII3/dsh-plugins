@@ -20,11 +20,12 @@ export interface SubscriptionRecord {
   locale: string
   createdAt: number
   updatedAt: number
+  vapid?: string
 }
 
 const SCOPE = 'pwa-push'
 const SUBSCRIPTION_PREFIX = `${SCOPE}/sub-`
-const VAPID_KEY = `${SCOPE}/vapid`
+export const VAPID_KEY = `${SCOPE}/vapid`
 const MAX_ENDPOINT_LENGTH = 2048
 const LOCALE = /^[A-Za-z0-9-]{1,35}$/u
 const BASE64URL = /^[A-Za-z0-9_-]+$/u
@@ -98,7 +99,7 @@ function recordKey(endpoint: string): string {
 
 function parseRecord(value: unknown): SubscriptionRecord | undefined {
   if (!isRecord(value) || value.kind !== 'grant' || !isRecord(value.payload)) return undefined
-  const { endpoint, expirationTime, keys, locale, createdAt, updatedAt } = value.payload
+  const { endpoint, expirationTime, keys, locale, createdAt, updatedAt, vapid } = value.payload
   if (!isValidPushEndpoint(endpoint) || !isValidLocale(locale)) return undefined
   if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return undefined
   if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return undefined
@@ -115,6 +116,7 @@ function parseRecord(value: unknown): SubscriptionRecord | undefined {
     locale,
     createdAt,
     updatedAt,
+    ...(validVapidPublicKey(vapid) ? { vapid } : {}),
   }
 }
 
@@ -145,8 +147,11 @@ export class PushSubscriptionStore {
     return parseRecord(await this.credentials.readRecord(recordKey(endpoint)))
   }
 
-  async upsert(subscription: PushSubscriptionJson, locale: string, now: number): Promise<void> {
+  async upsert(subscription: PushSubscriptionJson, locale: string, now: number, vapid?: string): Promise<void> {
     if (!isValidLocale(locale)) throw new PushStoreError('locale is invalid', 'invalid')
+    if (vapid !== undefined && !validVapidPublicKey(vapid)) {
+      throw new PushStoreError('vapid key is invalid', 'invalid')
+    }
     const normalized = normalizeSubscription(subscription)
     const existing = await this.get(normalized.endpoint)
     if (existing === undefined && (await this.load()).length >= this.maxSubscriptions) {
@@ -162,6 +167,7 @@ export class PushSubscriptionStore {
         locale,
         createdAt,
         updatedAt: now,
+        ...(vapid === undefined ? {} : { vapid }),
       },
     }))
   }
@@ -178,19 +184,44 @@ export class PushSubscriptionStore {
   }
 }
 
+function validVapidPublicKey(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const key = decodeBase64Url(value)
+  return key?.length === 65 && key[0] === 0x04
+}
+
 function validVapidKeys(value: unknown): value is VapidKeys {
   if (!isRecord(value)) return false
   const { publicKey, privateKey } = value
-  if (typeof publicKey !== 'string' || typeof privateKey !== 'string') return false
-  const pub = decodeBase64Url(publicKey)
-  const priv = decodeBase64Url(privateKey)
-  return pub?.length === 65 && pub[0] === 0x04 && priv?.length === 32
+  if (!validVapidPublicKey(publicKey) || typeof privateKey !== 'string') return false
+  return decodeBase64Url(privateKey)?.length === 32
 }
 
 export class VapidKeyStore {
+  private cached: VapidKeys | undefined
+  private pending: Promise<VapidKeys> | undefined
+  private generation = 0
+
   constructor(private readonly credentials: CredentialsService) {}
 
-  async loadOrCreate(generate: () => VapidKeys): Promise<VapidKeys> {
+  loadOrCreate(generate: () => VapidKeys): Promise<VapidKeys> {
+    if (this.cached !== undefined) return Promise.resolve(this.cached)
+    if (this.pending === undefined) {
+      const generation = this.generation
+      this.pending = this.load(generate, generation).finally(() => {
+        if (this.generation === generation) this.pending = undefined
+      })
+    }
+    return this.pending
+  }
+
+  invalidate(): void {
+    this.generation += 1
+    this.cached = undefined
+    this.pending = undefined
+  }
+
+  private async load(generate: () => VapidKeys, generation: number): Promise<VapidKeys> {
     let resolved: VapidKeys | undefined
     await this.credentials.modifyRecord(VAPID_KEY, (current) => {
       if (isRecord(current) && current.kind === 'grant' && isRecord(current.payload)
@@ -206,6 +237,7 @@ export class VapidKeyStore {
       return { kind: 'grant', payload: generated }
     })
     if (resolved === undefined) throw new Error('VAPID key generation did not produce a key pair')
+    if (this.generation === generation) this.cached = resolved
     return resolved
   }
 }

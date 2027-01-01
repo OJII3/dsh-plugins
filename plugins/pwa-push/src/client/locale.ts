@@ -17,6 +17,7 @@ export const en = {
   'settings.test': 'Send test notification',
   'settings.testing': 'Sending…',
   'settings.testSent': 'Test notification sent.',
+  'settings.testPartial': 'Test notification reached only some devices.',
   'settings.testNone': 'No subscribed devices.',
   'settings.testFailed': 'Test notification could not be sent.',
 }
@@ -38,7 +39,7 @@ export const ja = {
   'settings.test': 'テスト通知を送信',
   'settings.testing': '送信中…',
   'settings.testSent': 'テスト通知を送信しました。',
+  'settings.testPartial': '一部のデバイスにのみテスト通知を送信しました。',
   'settings.testNone': '購読中のデバイスはありません。',
   'settings.testFailed': 'テスト通知を送信できませんでした。',
 }
-

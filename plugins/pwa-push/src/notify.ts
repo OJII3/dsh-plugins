@@ -21,6 +21,11 @@ export interface NotificationDraft {
   event: NotificationEvent
 }
 
+export interface DeliveryReport {
+  sent: number
+  total: number
+}
+
 type CopyKey =
   | 'turnCompleted'
   | 'turnFailed'
@@ -126,7 +131,10 @@ export function buildPayload(
   const titleBudget = Math.max(1, Math.min(titleMaxBytes, MAX_PUSH_PAYLOAD_BYTES))
   let title = truncateUtf8(titleSource, titleBudget)
   if (title === '') title = truncateUtf8(fallbackTitle, titleBudget)
-  let payload = { version: 1, sessionId, title, body, tag }
+  let payload: { version: number; sessionId: string; title: string; body: string; tag: string; test?: boolean }
+    = draft.event.kind === 'test'
+      ? { version: 1, sessionId, title, body, tag, test: true }
+      : { version: 1, sessionId, title, body, tag }
   let json = JSON.stringify(payload)
   while (Buffer.byteLength(json, 'utf8') > MAX_PUSH_PAYLOAD_BYTES && title.length > 0) {
     title = truncateUtf8(title, Math.max(0, Buffer.byteLength(title, 'utf8') - 8))
@@ -143,21 +151,38 @@ export class NotificationService {
   constructor(private readonly options: NotificationServiceOptions) {}
 
   async deliver(draft: NotificationDraft): Promise<number> {
-    if (this.closing) return 0
-    let keys: VapidKeys
-    let subscriptions
     try {
-      keys = await this.options.vapid.loadOrCreate(generateVapidKeys)
-      subscriptions = await this.options.store.load()
+      return (await this.deliverDetailed(draft)).sent
     } catch (error) {
-      this.options.logger.warn(`pwa-push: push storage is unavailable (${error instanceof Error ? error.name : 'unknown'})`)
+      this.options.logger.warn(`pwa-push: push delivery is unavailable (${error instanceof Error ? error.name : 'unknown'})`)
       return 0
     }
-    if (subscriptions.length === 0) return 0
+  }
+
+  async deliverDetailed(draft: NotificationDraft): Promise<DeliveryReport> {
+    if (this.closing) return { sent: 0, total: 0 }
+    const keys: VapidKeys = await this.options.vapid.loadOrCreate(generateVapidKeys)
+    const subscriptions = await this.options.store.load()
+    const stale: string[] = []
+    const live = subscriptions.filter((subscription) => {
+      if (subscription.vapid !== undefined && subscription.vapid !== keys.publicKey) {
+        stale.push(subscription.endpoint)
+        return false
+      }
+      return true
+    })
+    if (stale.length > 0) {
+      try {
+        await this.options.store.prune(stale)
+      } catch (error) {
+        this.options.logger.warn(`pwa-push: stale subscriptions could not be pruned (${error instanceof Error ? error.name : 'unknown'})`)
+      }
+    }
+    if (live.length === 0) return { sent: 0, total: 0 }
     const send = this.options.send ?? sendPush
     const dead: string[] = []
     let sent = 0
-    await Promise.all(subscriptions.map(async (subscription) => {
+    await Promise.all(live.map(async (subscription) => {
       const payload = buildPayload(draft, subscription.locale, this.options.titleMaxBytes)
       if (payload === undefined) {
         this.options.logger.warn('pwa-push: notification payload exceeds the Web Push size limit')
@@ -190,7 +215,7 @@ export class NotificationService {
         this.options.logger.warn(`pwa-push: expired subscriptions could not be pruned (${error instanceof Error ? error.name : 'unknown'})`)
       }
     }
-    return sent
+    return { sent, total: live.length }
   }
 
   deliverInBackground(draft: NotificationDraft): void {
@@ -201,8 +226,8 @@ export class NotificationService {
     this.pending.add(tracked)
   }
 
-  async sendTest(): Promise<number> {
-    return this.deliver({
+  async sendTest(): Promise<DeliveryReport> {
+    return this.deliverDetailed({
       sessionId: 'pwa-push-test',
       sessionTitle: 'DeepSeek Harness',
       event: { kind: 'test' },

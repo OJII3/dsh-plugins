@@ -88,6 +88,7 @@ export function installNotificationClicks(target: Window, deps: NotificationClic
     const token = ++pendingToken
     releasePending?.()
     releasePending = undefined
+    if (tryOpen(sessionId, [])) return
     void (async () => {
       let hostIds = await deps.getHostIds()
       if (token !== pendingToken) return

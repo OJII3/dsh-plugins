@@ -1,8 +1,10 @@
 import { basename } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { HubNotificationBridge, type HubService } from './hub.ts'
 import { NotificationService } from './notify.ts'
 import {
   INFO_PATH,
+  SERVICE_WORKER_PATH,
   SUBSCRIBE_PATH,
   TEST_PATH,
   UNSUBSCRIBE_PATH,
@@ -13,6 +15,7 @@ import {
 import {
   PushStoreError,
   PushSubscriptionStore,
+  VAPID_KEY,
   VapidKeyStore,
   isValidLocale,
   isValidPushEndpoint,
@@ -75,6 +78,13 @@ function errorResponse(error: string, status: number): Response {
 }
 
 async function readJson(request: Request): Promise<unknown> {
+  const declared = request.headers.get('content-length')
+  if (declared !== null) {
+    const length = Number(declared)
+    if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
+      throw new HttpError('request body is too large', 413)
+    }
+  }
   const text = await request.text()
   if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) throw new HttpError('request body is too large', 413)
   try {
@@ -85,11 +95,13 @@ async function readJson(request: Request): Promise<unknown> {
 }
 
 function titleOf(ctx: HostContext, session: SessionLike): string | undefined {
-  const service = ctx.get?.('sessionTitle') as
-    | { get?: (session: unknown) => { title?: string } | undefined }
-    | undefined
-  const title = service?.get?.(session)?.title
-  if (typeof title === 'string' && title.trim() !== '') return title.trim()
+  try {
+    const service = ctx.get?.('sessionTitle') as
+      | { get?: (session: unknown) => { title?: string } | undefined }
+      | undefined
+    const title = service?.get?.(session)?.title
+    if (typeof title === 'string' && title.trim() !== '') return title.trim()
+  } catch {}
   const cwd = session.header.cwd
   if (typeof cwd === 'string' && cwd !== '') {
     const base = basename(cwd)
@@ -119,7 +131,8 @@ export function apply(ctx: HostContext): void {
 
   ctx.on('session/event', (session: SessionLike, event: any) => {
     if (event?.type !== 'turn/end') return
-    triggers.onTurnEnd(session.id, event.data?.reason?.kind === 'error')
+    if (session?.header?.origin === 'subagent') return
+    triggers.onTurnEnd(session, event.data?.reason?.kind)
   })
   ctx.on('agent/status', (payload: any) => {
     const agent = payload?.agent
@@ -132,6 +145,9 @@ export function apply(ctx: HostContext): void {
   })
   ctx.on('session/disposed', (session: SessionLike) => {
     triggers.forget(session.id)
+  })
+  ctx.on('credentials/record-updated', (key: unknown) => {
+    if (key === VAPID_KEY) vapid.invalidate()
   })
   ctx.on('approval/request', (request: any, next: () => Promise<unknown>) => {
     return triggers.observeInput(request.agent.session, 'approval', next)
@@ -175,7 +191,8 @@ export function apply(ctx: HostContext): void {
       if (!isRecord(body) || !isRecord(body.subscription) || !isValidLocale(body.locale)) {
         throw new HttpError('subscription and locale are required', 400)
       }
-      await store.upsert(body.subscription as any, body.locale, Date.now())
+      const keys = await vapid.loadOrCreate(generateVapidKeys)
+      await store.upsert(body.subscription as any, body.locale, Date.now(), keys.publicKey)
       return jsonResponse({ ok: true })
     } catch (error) {
       if (error instanceof HttpError) return errorResponse(error.message, error.status)
@@ -203,13 +220,36 @@ export function apply(ctx: HostContext): void {
 
   const handleTest = async (): Promise<Response> => {
     try {
-      const sent = await notifications.sendTest()
-      const body: TestResponse = { ok: true, sent }
+      const report = await notifications.sendTest()
+      const body: TestResponse = { ok: true, sent: report.sent, total: report.total }
       return jsonResponse(body)
     } catch (error) {
       logger.warn(`pwa-push: test notification failed (${error instanceof Error ? error.name : 'unknown'})`)
       return errorResponse('test notification failed', 500)
     }
+  }
+
+  const handleServiceWorker = async (): Promise<Response> => {
+    let script: string
+    try {
+      script = readFileSync(new URL('./sw.js', import.meta.url), 'utf8')
+    } catch {
+      logger.warn('pwa-push: service worker script is missing')
+      return new Response('service worker is unavailable', {
+        status: 503,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store',
+        },
+      })
+    }
+    return new Response(script, {
+      status: 200,
+      headers: {
+        'content-type': 'application/javascript; charset=utf-8',
+        'cache-control': 'no-store',
+      },
+    })
   }
 
   ctx.effect(() => ctx.connection.fetch.register({
@@ -236,6 +276,12 @@ export function apply(ctx: HostContext): void {
     requestBody: 'buffered',
     fetch: () => handleTest(),
   }), 'pwa-push: test route')
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: SERVICE_WORKER_PATH,
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: () => handleServiceWorker(),
+  }), 'pwa-push: service worker route')
 
   ctx.inject(['multiHostHub'], (hubCtx: any) => {
     const bridge = new HubNotificationBridge({
@@ -252,6 +298,6 @@ export function apply(ctx: HostContext): void {
 
   ctx.effect(() => () => {
     triggers.dispose()
-    void notifications.shutdown()
+    return notifications.shutdown()
   }, 'pwa-push: notification lifetime')
 }
