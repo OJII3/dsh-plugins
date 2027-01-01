@@ -152,7 +152,7 @@ Custom `reasoningEfforts` maps with arbitrary non-empty keys are allowed. The Mo
 
 `registerModelDiscovery` serves the component's settings namespace. When `request.provider === 'fireworks-nexus'`, discovery answers from the current configured catalog mapped to `LlmDiscoveredModel` with no network call and no credential lookup. Drafts and other providers query `GET ${baseURL}/models` with the configured credential and the harness attribution headers; a missing configured credential (and no draft `apiKey` in the request) returns `[]` without a network call. Non-JSON replies, missing `data`, and HTTP failures fail with `DISCOVERY_FAILED`; response bodies are bounded at 4 MiB, body-read failures are wrapped as `DISCOVERY_FAILED` with cause, and caller aborts fail with `ABORTED`.
 
-The Models card's **Fetch available models** button uses the `llm-pi-ai` namespace's discovery. It therefore does not use this component's saved key, configured headers, or catalog-only `fireworks-nexus` discovery response. Enter the API key in the card before fetching, or edit the model list manually. The component's `registerModelDiscovery(settingsNs='fireworks-nexus')` remains registered for callers that address this namespace directly.
+The Models card's **Fetch available models** button asks the `llm-pi-ai` namespace's discovery. The component bridges that namespace for the `fireworks-nexus` route, so the button queries the configured endpoint with the saved credential, configured headers, and configured base URL; other routes keep pi-ai's own discovery. The component's `registerModelDiscovery(settingsNs='fireworks-nexus')` remains registered for callers that address this namespace directly.
 
 ### Fireworks Nexus limitations
 

@@ -278,6 +278,7 @@ function stubContext(options: {
   duplicateAdapter?: boolean
   configEditor?: { configuration: () => any[]; entries?: () => any[] }
   settings?: { describe: () => any[] }
+  discoveries?: Map<string, any>
 } = {}) {
   const credentials = {
     async resolve(ref: string) {
@@ -321,6 +322,7 @@ function stubContext(options: {
       return () => {}
     },
     llm: {
+      discoveries: options.discoveries,
       listConfigurableProviders() {
         return options.existingDirectory ?? []
       },
@@ -1403,6 +1405,32 @@ describe('plugin apply', () => {
     const harness = stubContext()
     plugin.apply(harness.ctx, Config({}))
     expect(harness.calls.directory[0][0].settingsNs).toBe('fireworks-nexus')
+  })
+
+  test('bridges pi-ai discovery for the route so the Models card uses the stored credential', async () => {
+    const requests: Array<{ url: string; headers: any }> = []
+    globalThis.fetch = (async (url: any, init: any) => {
+      requests.push({ url: String(url), headers: init.headers })
+      return jsonResponse({ data: [{ id: 'accounts/fireworks/models/x', name: 'X' }] }, 200)
+    }) as unknown as typeof fetch
+    const fallbackCalls: any[] = []
+    const discoveries = new Map<string, any>()
+    discoveries.set('llm-pi-ai', async (request: any) => {
+      fallbackCalls.push(request)
+      return [{ id: 'other' }]
+    })
+    const harness = stubContext({ discoveries, credentials: { FIREWORKS_API_KEY: 'fw_fallback' } })
+    plugin.apply(harness.ctx, Config({}))
+    const bridged = discoveries.get('llm-pi-ai')
+    const models = await bridged({ provider: ROUTE, baseURL: DEFAULT_BASE_URL })
+    expect(models.map((model: any) => model.id)).toEqual(['accounts/fireworks/models/x'])
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.url).toBe(`${DEFAULT_BASE_URL}/models`)
+    expect(requests[0]?.headers.authorization).toBe('Bearer fw_fallback')
+    expect(fallbackCalls).toHaveLength(0)
+    const other = await bridged({ provider: 'openai', baseURL: 'https://api.openai.com/v1' })
+    expect(other).toEqual([{ id: 'other' }])
+    expect(fallbackCalls).toHaveLength(1)
   })
 
   test('skips its directory entry when another plugin already declares the route', () => {
