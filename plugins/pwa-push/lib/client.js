@@ -459,7 +459,7 @@ var PushSync = class {
 		this.running = run;
 		return run;
 	}
-	async setEnabled(next) {
+	setEnabled = async (next) => {
 		if (!this.supported) return;
 		if (!next) {
 			this.writePreference(false);
@@ -506,21 +506,21 @@ var PushSync = class {
 			enabled: true
 		});
 		await this.syncNow(true);
-	}
-	async testNow() {
+	};
+	testNow = async () => {
 		const body = await this.postJson(TEST_PATH, {});
 		return {
 			sent: isRecord(body) && typeof body.sent === "number" ? body.sent : 0,
 			total: isRecord(body) && typeof body.total === "number" ? body.total : 0
 		};
-	}
-	async getHostIds() {
+	};
+	getHostIds = async () => {
 		try {
 			return (await this.fetchInfo()).hosts.map((host) => host.id);
 		} catch {
 			return [];
 		}
-	}
+	};
 	async refresh(force) {
 		const permission = this.currentPermission();
 		const preference = this.readPreference();

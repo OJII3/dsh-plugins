@@ -331,7 +331,7 @@ export class PushSync {
     return run
   }
 
-  async setEnabled(next: boolean): Promise<void> {
+  readonly setEnabled = async (next: boolean): Promise<void> => {
     if (!this.supported) return
     if (!next) {
       this.writePreference(false)
@@ -361,14 +361,14 @@ export class PushSync {
     await this.syncNow(true)
   }
 
-  async testNow(): Promise<TestResult> {
+  readonly testNow = async (): Promise<TestResult> => {
     const body = await this.postJson(TEST_PATH, {})
     const sent = isRecord(body) && typeof body.sent === 'number' ? body.sent : 0
     const total = isRecord(body) && typeof body.total === 'number' ? body.total : 0
     return { sent, total }
   }
 
-  async getHostIds(): Promise<string[]> {
+  readonly getHostIds = async (): Promise<string[]> => {
     try {
       return (await this.fetchInfo()).hosts.map(host => host.id)
     } catch {
