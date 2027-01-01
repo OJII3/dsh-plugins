@@ -1,12 +1,10 @@
 {
   "name": "@ojii3/dsh-plugin-llm-providers",
   "version": "0.1.0",
-  "description": "Adds the ChatGPT and Fireworks Nexus LLM providers as separate components in one bundle: a ChatGPT provider card using the built-in Sign in with ChatGPT flow, and a self-contained OpenAI-compatible Fireworks Nexus adapter.",
+  "description": "Adds the ChatGPT LLM provider component: a ChatGPT provider card using the built-in Sign in with ChatGPT flow.",
   "keywords": [
     "chatgpt",
     "openai",
-    "fireworks",
-    "nexus",
     "llm",
     "provider",
     "oauth",
@@ -18,14 +16,11 @@
   "type": "module",
   "exports": {
     "./chatgpt": "./lib/chatgpt.js",
-    "./fireworks-nexus": "./lib/fireworks-nexus.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./chatgpt/locale/*.json": "./locale/chatgpt/*.json",
     "./chatgpt/icon": "./chatgpt-icon.svg",
-    "./fireworks-nexus/locale/*.json": "./locale/fireworks-nexus/*.json",
-    "./fireworks-nexus/icon": "./fireworks-nexus-icon.svg",
     "./package.json": "./package.json"
   },
   "icon": "./icon.svg",
@@ -37,10 +32,8 @@
     "cordis.patch.yml",
     "locale/*.json",
     "locale/chatgpt/*.json",
-    "locale/fireworks-nexus/*.json",
     "icon.svg",
     "chatgpt-icon.svg",
-    "fireworks-nexus-icon.svg",
     "README.md"
   ],
   "dsh": {

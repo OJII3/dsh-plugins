@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Fireworks Nexus",
-    "description": "Adds the Fireworks Nexus provider as a self-contained OpenAI-compatible Chat Completions adapter. Configure it in Settings → Models; if pi-ai already configures fireworks-nexus, this plugin defers to pi-ai."
-  }
-}

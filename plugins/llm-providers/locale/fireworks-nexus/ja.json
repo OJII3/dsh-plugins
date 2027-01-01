@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Fireworks Nexus",
-    "description": "Fireworks Nexus プロバイダーを自己完結型の OpenAI 互換 Chat Completions アダプターとして追加します。設定 → Models で構成できます。pi-ai がすでに fireworks-nexus を構成している場合、このプラグインは pi-ai に従います。"
-  }
-}
