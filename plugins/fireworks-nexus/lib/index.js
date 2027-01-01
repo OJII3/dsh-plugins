@@ -1042,7 +1042,6 @@ const DEFAULT_MODELS = [
 		defaultReasoningEffort: "high"
 	}
 ];
-/** The built-in catalog in the pi-ai profile shape the Models page edits. */
 const DEFAULT_MODEL_PROFILES = DEFAULT_MODELS.map(({ inputModalities, reasoningEfforts, ...model }) => ({
 	...model,
 	...inputModalities === void 0 ? {} : { input: [...inputModalities] },
@@ -1480,7 +1479,6 @@ function declaresProviderRoute(config) {
 	if (typeof providers !== "object" || providers === null || Array.isArray(providers)) return false;
 	return Object.hasOwn(providers, "fireworks-nexus") && providers["fireworks-nexus"] !== void 0;
 }
-/** Whether another composed entry (llm-pi-ai) already configures this route. */
 function piAiOwnsRoute(ctx, settingsNs) {
 	const pluginName = "@ojii3/dsh-plugin-fireworks-nexus";
 	const configEditor = ctx.get("configEditor");
@@ -1507,7 +1505,6 @@ function piAiOwnsRoute(ctx, settingsNs) {
 	}
 	return false;
 }
-/** Ask the owning llm-pi-ai entry to retry its route and directory registration. */
 function retriggerPiAi(ctx) {
 	const configEditor = ctx.get("configEditor");
 	if (typeof configEditor?.entries !== "function") return;

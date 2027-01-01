@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Fireworks Nexus",
-    "description": "Adds the Fireworks Nexus LLM provider as a self-contained OpenAI-compatible Chat Completions adapter. Its configuration uses the pi-ai profile field set, so Settings → Models edits its API key, models, reasoning levels, base URL, display name, protocol, and retry policy in the built-in card. Configurable models, reasoning effort mapping, headers, image limits, session affinity, and endpoint model discovery. Does not depend on pi-ai or the built-in fireworks-nexus route."
+    "description": "Adds the Fireworks Nexus LLM provider as a self-contained OpenAI-compatible Chat Completions adapter. Settings → Models edits its API key, models, reasoning levels, base URL, display name, protocol, and retry policy in the built-in card. Configurable models, reasoning effort mapping, headers, image limits, session affinity, and endpoint model discovery. Does not depend on pi-ai or the built-in fireworks-nexus route."
   }
 }

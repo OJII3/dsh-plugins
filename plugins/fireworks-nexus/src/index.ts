@@ -100,7 +100,6 @@ function declaresProviderRoute(config: unknown): boolean {
   return Object.hasOwn(providers, ROUTE) && (providers as Record<string, unknown>)[ROUTE] !== undefined
 }
 
-/** Whether another composed entry (llm-pi-ai) already configures this route. */
 function piAiOwnsRoute(ctx: Context, settingsNs: string): boolean {
   const pluginName = '@ojii3/dsh-plugin-fireworks-nexus'
   const configEditor = ctx.get('configEditor') as ConfigEditorLike | undefined
@@ -133,7 +132,6 @@ function piAiOwnsRoute(ctx: Context, settingsNs: string): boolean {
   return false
 }
 
-/** Ask the owning llm-pi-ai entry to retry its route and directory registration. */
 function retriggerPiAi(ctx: Context): void {
   const configEditor = ctx.get('configEditor') as ConfigEditorLike | undefined
   if (typeof configEditor?.entries !== 'function') return
