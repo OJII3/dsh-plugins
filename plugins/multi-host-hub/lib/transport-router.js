@@ -593,6 +593,7 @@ const SESSION_LIST_MAX_ATTEMPTS = 2;
 const MAX_SESSION_RECOVERY_ATTEMPTS = 5;
 function createFetchRouter(context) {
 	const { originalFetch, hubUrl, eventMap, sessionsTimeoutMs, eventsHostsTimeoutMs, eventsRetryMs, eventsRetryMaxMs, hostForResourcePath, isLocalWorkspaceResourcePath, currentBaseURI } = context;
+	const projectMergeEnabled = globalThis[PROJECT_MERGE_MARKER] === true;
 	const sleep = (ms, signal) => {
 		if (ms <= 0) return Promise.resolve();
 		return new Promise((resolve) => {
@@ -1129,6 +1130,37 @@ function createFetchRouter(context) {
 				if (targetHost !== null) break;
 			}
 			if (targetHost !== null) return callHubRpc(request, targetHost, rewriteVirtualToRaw(args, targetHost), init?.signal);
+		}
+		if (projectMergeEnabled && request.method === "session/create") {
+			const requestRecord = isRecord(args.request) ? args.request : null;
+			const workspaceId = requestRecord !== null && typeof requestRecord.workspaceId === "string" ? requestRecord.workspaceId : "";
+			const sessionId = requestRecord !== null && typeof requestRecord.sessionId === "string" ? requestRecord.sessionId : "";
+			if (requestRecord !== null && workspaceId !== "" && sessionId !== "") {
+				const workspaceHost = parseVirtualSessionId(workspaceId)?.hostId ?? null;
+				if (workspaceHost !== (parseVirtualSessionId(sessionId)?.hostId ?? null)) {
+					const modifiedRequest = { ...requestRecord };
+					delete modifiedRequest.sessionId;
+					const modifiedArgs = {
+						...args,
+						request: modifiedRequest
+					};
+					if (workspaceHost !== null) return callHubRpc(request, workspaceHost, rewriteVirtualToRaw(modifiedArgs, workspaceHost), init?.signal);
+					const payloadRecord = isRecord(request.payload) ? request.payload : {};
+					const body = JSON.stringify({
+						type: request.type,
+						rpcId: request.rpcId,
+						method: request.method,
+						payload: {
+							...payloadRecord,
+							args: modifiedArgs
+						}
+					});
+					return originalFetch(input, {
+						...init ?? {},
+						body
+					});
+				}
+			}
 		}
 		const refs = [];
 		collectVirtualRefs(args, refs);

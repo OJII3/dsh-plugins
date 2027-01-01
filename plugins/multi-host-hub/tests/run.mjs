@@ -3840,6 +3840,68 @@ await test('Transport router composes session lists, routes virtual RPCs, and wr
   assert.equal(mixedData.result.error.code, 'mhh/mixed-hosts')
   assert.equal(calls.length, 0, 'mixed-host requests never reach the hub or local host')
 
+  const markerKey = '__DSH_MULTI_HOST_PROJECT_MERGE__'
+  const previousMarker = globalThis[markerKey]
+  globalThis[markerKey] = true
+  const mergeRouter = transport.createTransportRouter({ fetch: fakeFetch, WebSocket: FakeWebSocket, baseURI: 'http://local.test/' })
+  try {
+    rpcBodies = []
+    calls.length = 0
+    hubRpcHandler = async (body) => {
+      rpcBodies.push(body)
+      return new Response(JSON.stringify({ ok: true, value: { sessionId: 'created-raw' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const crossVirtual = await mergeRouter.fetch('api/session/create', rpcRequest('m1', 'session/create', {
+      request: { workspaceId: 'mhh:host-1:w1', sessionId: 'mhh:host-2:s2' },
+    }))
+    const crossVirtualData = await crossVirtual.json()
+    assert.equal(crossVirtualData.result.ok, true)
+    assert.equal(rpcBodies.length, 1)
+    assert.equal(rpcBodies[0].hostId, 'host-1', 'virtual workspace routes session/create to the workspace host')
+    assert.equal(rpcBodies[0].endpoint, 'session/create')
+    assert.deepEqual(rpcBodies[0].args, { request: { workspaceId: 'w1' } }, 'foreign-host sessionId is dropped and workspaceId is rewritten raw')
+    assert.equal('sessionId' in rpcBodies[0].args.request, false)
+
+    rpcBodies = []
+    calls.length = 0
+    hubRpcHandler = async (body) => {
+      rpcBodies.push(body)
+      return new Response(JSON.stringify({ ok: true, value: {} }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const crossLocal = await mergeRouter.fetch('api/session/create', rpcRequest('m2', 'session/create', {
+      request: { workspaceId: 'local-w', sessionId: 'mhh:host-2:s2' },
+    }))
+    const crossLocalData = await crossLocal.json()
+    assert.equal(crossLocalData.result.ok, true)
+    assert.equal(rpcBodies.length, 0, 'local raw workspace never reaches the hub')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, 'api/session/create')
+    const localCreateBody = JSON.parse(calls[0].init.body)
+    assert.equal(localCreateBody.type, 'client-request')
+    assert.equal(localCreateBody.rpcId, 'm2')
+    assert.equal(localCreateBody.method, 'session/create')
+    assert.deepEqual(localCreateBody.payload.args, { request: { workspaceId: 'local-w' } }, 'local fetch body drops the foreign-host sessionId')
+    assert.equal('sessionId' in localCreateBody.payload.args.request, false)
+
+    rpcBodies = []
+    calls.length = 0
+    hubRpcHandler = async (body) => {
+      rpcBodies.push(body)
+      return new Response(JSON.stringify({ ok: true, value: { sessionId: 'created-raw' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const sameHost = await mergeRouter.fetch('api/session/create', rpcRequest('m3', 'session/create', {
+      request: { workspaceId: 'mhh:host-1:w1', sessionId: 'mhh:host-1:s1' },
+    }))
+    const sameHostData = await sameHost.json()
+    assert.equal(sameHostData.result.ok, true)
+    assert.equal(rpcBodies.length, 1)
+    assert.equal(rpcBodies[0].hostId, 'host-1')
+    assert.deepEqual(rpcBodies[0].args, { request: { workspaceId: 'w1', sessionId: 's1' } }, 'same-host sessionId is preserved and rewritten raw')
+  } finally {
+    if (previousMarker === undefined) delete globalThis[markerKey]
+    else globalThis[markerKey] = previousMarker
+  }
+
   calls.length = 0
   const localUnary = await router.fetch('api/session/events', rpcRequest('r8', 'session/events', { request: { sessionId: 'local-1' } }))
   const localUnaryData = await localUnary.json()
