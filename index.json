@@ -12,9 +12,9 @@
         "zh": "ChatGPT 提供商"
       },
       "description": {
-        "en": "Adds a ChatGPT provider to Models, preconfigured with ChatGPT models and the built-in Sign in with ChatGPT flow. It uses the shipped llm-pi-ai adapter and its openai route, with no extra code or dependencies. OpenAI decides plan eligibility and its Sign in with ChatGPT Terms apply.",
-        "ja": "ChatGPT モデルと組み込みの Sign in with ChatGPT を設定済みの ChatGPT プロバイダーを Models に追加します。同梱の llm-pi-ai アダプターと openai ルートを使い、追加のコードや依存関係はありません。プランの対象は OpenAI が決め、OpenAI の Sign in with ChatGPT 規約が適用されます。",
-        "zh": "在 Models 中添加预配置了 ChatGPT 模型和内置 Sign in with ChatGPT 的 ChatGPT 提供商。它使用自带的 llm-pi-ai 适配器及其 openai 路由，不需要额外代码或依赖。套餐资格由 OpenAI 决定，并适用 OpenAI 的 Sign in with ChatGPT 条款。"
+        "en": "Adds a ChatGPT provider to Models, preconfigured with ChatGPT models and the built-in Sign in with ChatGPT flow. OpenAI decides plan eligibility and its Sign in with ChatGPT Terms apply.",
+        "ja": "ChatGPT モデルと組み込みの Sign in with ChatGPT を設定済みの ChatGPT プロバイダーを Models に追加します。プランの対象は OpenAI が決め、OpenAI の Sign in with ChatGPT 規約が適用されます。",
+        "zh": "在 Models 中添加预配置了 ChatGPT 模型和内置 Sign in with ChatGPT 的 ChatGPT 提供商。套餐资格由 OpenAI 决定，并适用 OpenAI 的 Sign in with ChatGPT 条款。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNNiAxMGE0IDQgMCAwIDEgNC00aDE2YTQgNCAwIDAgMSA0IDR2MTBhNCA0IDAgMCAxLTQgNGgtOC41TDExIDMwdi02aC0xYTQgNCAwIDAgMS00LTRWMTBaIiBzdHJva2U9IiM0RjQ2RTUiIHN0cm9rZS13aWR0aD0iMS44IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iMTMiIGN5PSIxNSIgcj0iMS44IiBmaWxsPSIjNEY0NkU1Ii8+CiAgPGNpcmNsZSBjeD0iMTgiIGN5PSIxNSIgcj0iMS44IiBmaWxsPSIjNEY0NkU1Ii8+CiAgPGNpcmNsZSBjeD0iMjMiIGN5PSIxNSIgcj0iMS44IiBmaWxsPSIjNEY0NkU1Ii8+Cjwvc3ZnPgo=",
       "author": "OJII3",
@@ -36,11 +36,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798780023,
+          "publishTimestamp": 1798788189,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "0145fd6fb24da0a59c7aca590924da8fb3abddda",
+            "commit": "703829536b30164c1fe5f80a2382a3139ed54bb6",
             "path": "plugins/chatgpt"
           },
           "engines": {
@@ -56,8 +56,8 @@
         "ja": "Fireworks Nexus"
       },
       "description": {
-        "en": "Adds the Fireworks Nexus LLM provider as a self-contained OpenAI-compatible Chat Completions adapter. Its configuration uses the pi-ai profile field set, so Settings → Models edits its API key, models, reasoning levels, base URL, display name, protocol, and retry policy in the built-in card. Configurable models, reasoning effort mapping, headers, image limits, session affinity, and endpoint model discovery. Does not depend on pi-ai or the built-in fireworks-nexus route.",
-        "ja": "Fireworks Nexus LLM プロバイダーを自己完結型の OpenAI 互換 Chat Completions アダプターとして追加します。設定は pi-ai プロファイルと同じフィールド構成なので、設定 → Models の組み込みカードから API キー、モデル、推論レベル、baseURL、表示名、プロトコル、リトライポリシーを編集できます。モデル、推論エフォートのマッピング、ヘッダー、画像制限、セッションアフィニティ、エンドポイントからのモデル取得を設定できます。pi-ai や組み込みの fireworks-nexus ルートには依存しません。"
+        "en": "Adds the Fireworks Nexus LLM provider as a self-contained OpenAI-compatible Chat Completions adapter. Settings → Models edits its API key, models, reasoning levels, base URL, display name, protocol, and retry policy in the built-in card. Configurable models, reasoning effort mapping, headers, image limits, session affinity, and endpoint model discovery. Does not depend on pi-ai or the built-in fireworks-nexus route.",
+        "ja": "Fireworks Nexus LLM プロバイダーを自己完結型の OpenAI 互換 Chat Completions アダプターとして追加します。設定 → Models の組み込みカードから API キー、モデル、推論レベル、baseURL、表示名、プロトコル、リトライポリシーを編集できます。モデル、推論エフォートのマッピング、ヘッダー、画像制限、セッションアフィニティ、エンドポイントからのモデル取得を設定できます。pi-ai や組み込みの fireworks-nexus ルートには依存しません。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNMTggNGMxLjggNC42IDYuMiA2LjQgNi4yIDEyLjFBNi4yIDYuMiAwIDAgMSAxOCAyMi4zYTYuMiA2LjIgMCAwIDEtNi4yLTYuMkMxMS44IDEwLjQgMTYuMiA4LjYgMTggNFoiIHN0cm9rZT0iI0Y5NzMxNiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNMTggMjIuM2MxLjEgMS40IDEuOCAyLjcgMS44IDQuMWExLjggMS44IDAgMCAxLTMuNiAwYzAtMS40LjctMi43IDEuOC00LjFaIiBmaWxsPSIjRkI5MjNDIi8+CiAgPHBhdGggZD0iTTcgMjguNWgyMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iMjcuNSIgY3k9IjkiIHI9IjIiIGZpbGw9IiM0RDZCRkUiLz4KICA8cGF0aCBkPSJNMjcuNSAxMi41djRNMjUuNSAxNC41aDQiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K",
       "author": "OJII3",
@@ -80,11 +80,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798783685,
+          "publishTimestamp": 1798788189,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "1b594ebc43ed9bc69d5d1d4ee589e819d8233b83",
+            "commit": "703829536b30164c1fe5f80a2382a3139ed54bb6",
             "path": "plugins/fireworks-nexus"
           },
           "engines": {
