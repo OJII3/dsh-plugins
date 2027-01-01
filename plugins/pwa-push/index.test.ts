@@ -1004,13 +1004,64 @@ describe('browser helpers and settings', () => {
     expect(registered).toEqual([{ script: '/api/pwa-push/sw.js', scope: '/api/pwa-push/' }])
     expect(registered.some(call => call.script === '/sw.js')).toBe(false)
     expect(updates).toBe(0)
-    expect(await controller.testNow()).toEqual({ sent: 1, total: 2 })
+    const { setEnabled, testNow } = controller
+    expect(await testNow()).toEqual({ sent: 1, total: 2 })
 
-    await controller.setEnabled(false)
+    await setEnabled(false)
     expect(controller.getSnapshot().state).toBe('inactive')
     expect(unsubscribed).toBe(true)
     expect(calls.some(call => call.path === '/api/pwa-push/unsubscribe')).toBe(true)
     expect(lookedUp).toEqual(['/api/pwa-push/', '/api/pwa-push/'])
+    controller.dispose()
+  })
+
+  test('turns notifications on from a detached switch callback', async () => {
+    const publicKey = Buffer.from([0x04, ...new Uint8Array(64).fill(5)]).toString('base64url')
+    const subscription = browserSubscription(publicKey, 'https://push.example.test/send/on')
+    const registration = {
+      scope: 'https://dsh.example.test/api/pwa-push/',
+      active: {},
+      update: async () => {},
+      pushManager: {
+        getSubscription: async () => null,
+        subscribe: async () => subscription,
+      },
+    }
+    const container = {
+      getRegistration: async () => registration,
+      register: async () => registration,
+      getRegistrations: async () => [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }
+    const calls: Array<{ path: string; body?: any }> = []
+    const controller = new PushSync({
+      target: clientTarget({
+        container,
+        preference: '0',
+        permission: 'granted',
+        fetch: async (input: any, init?: RequestInit) => {
+          const path = String(input)
+          calls.push({ path, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined })
+          if (path === '/api/pwa-push/info') {
+            return new Response(JSON.stringify({ enabled: true, publicKey, subscriptions: 0, hub: false, hosts: [] }))
+          }
+          return new Response(JSON.stringify({ ok: true }))
+        },
+      }),
+      locale: { getLocale: () => ({ active: 'ja' }), subscribe: () => () => {} },
+      warn: () => {},
+    })
+    await controller.syncNow(true)
+    expect(controller.getSnapshot().preference).toBe(false)
+    expect(controller.getSnapshot().state).toBe('inactive')
+    const { setEnabled } = controller
+    await setEnabled(true)
+    expect(controller.getSnapshot().preference).toBe(true)
+    expect(controller.getSnapshot().permission).toBe('granted')
+    expect(controller.getSnapshot().enabled).toBe(true)
+    expect(controller.getSnapshot().state).toBe('active')
+    expect(calls.some(call => call.path === '/api/pwa-push/subscribe' && call.body?.locale === 'ja')).toBe(true)
     controller.dispose()
   })
 
