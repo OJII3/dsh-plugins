@@ -11,8 +11,8 @@
         "ja": "LLM プロバイダー"
       },
       "description": {
-        "en": "Adds the ChatGPT and Fireworks Nexus providers as separate components in one bundle: a ChatGPT provider card using the built-in Sign in with ChatGPT flow, and a self-contained OpenAI-compatible Fireworks Nexus adapter.",
-        "ja": "ChatGPT と Fireworks Nexus のプロバイダーを 1 つのバンドル内の別コンポーネントとして追加します。組み込みの Sign in with ChatGPT を使う ChatGPT プロバイダーカードと、自己完結型の OpenAI 互換 Fireworks Nexus アダプターを提供します。"
+        "en": "Adds the ChatGPT LLM provider component: a ChatGPT provider card using the built-in Sign in with ChatGPT flow.",
+        "ja": "ChatGPT プロバイダーコンポーネントを追加します。組み込みの Sign in with ChatGPT を使う ChatGPT プロバイダーカードを提供します。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cmVjdCB4PSI0IiB5PSI2IiB3aWR0aD0iMTMiIGhlaWdodD0iMTAiIHJ4PSIzIiBzdHJva2U9IiM0RjQ2RTUiIHN0cm9rZS13aWR0aD0iMS44Ii8+CiAgPHBhdGggZD0iTTggMTZ2NGw0LjUtNCIgc3Ryb2tlPSIjNEY0NkU1IiBzdHJva2Utd2lkdGg9IjEuOCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjguNSIgY3k9IjExIiByPSIxLjIiIGZpbGw9IiM0RjQ2RTUiLz4KICA8Y2lyY2xlIGN4PSIxMSIgY3k9IjExIiByPSIxLjIiIGZpbGw9IiM0RjQ2RTUiLz4KICA8Y2lyY2xlIGN4PSIxMy41IiBjeT0iMTEiIHI9IjEuMiIgZmlsbD0iIzRGNDZFNSIvPgogIDxwYXRoIGQ9Ik0yNSA1YzEuMiAzLjEgNC4yIDQuMyA0LjIgOC4yYTQuMiA0LjIgMCAwIDEtOC40IDBDMjAuOCA5LjMgMjMuOCA4LjEgMjUgNVoiIHN0cm9rZT0iI0Y5NzMxNiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNMjUgMTcuNWMuOCAxIDEuMyAxLjkgMS4zIDIuOWExLjMgMS4zIDAgMCAxLTIuNiAwYzAtMSAuNS0xLjkgMS4zLTIuOVoiIGZpbGw9IiNGQjkyM0MiLz4KICA8cGF0aCBkPSJNNyAyNy41aDIyIiBzdHJva2U9IiM0RDZCRkUiIHN0cm9rZS13aWR0aD0iMS44IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==",
       "author": "OJII3",
@@ -25,8 +25,6 @@
         "keywords": [
           "chatgpt",
           "openai",
-          "fireworks",
-          "nexus",
           "llm",
           "provider",
           "oauth",
@@ -39,11 +37,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798818040,
+          "publishTimestamp": 1798819351,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "e8ee7b8de308d33444b3f4c0d7cc1bc1f22aacb6",
+            "commit": "b47f459d2432d56ae813de3c66dd65c44cde0dbc",
             "path": "plugins/llm-providers"
           },
           "engines": {
