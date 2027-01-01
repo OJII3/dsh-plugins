@@ -41,11 +41,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798796389,
+          "publishTimestamp": 1798796989,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "de354152daa53a1d72cdef5c74d96f719151e582",
+            "commit": "a53882346b537c3e5755245118af2e1e190f6d49",
             "path": "plugins/llm-providers"
           },
           "engines": {
