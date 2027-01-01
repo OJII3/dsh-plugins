@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  SWIPE_CLAIM_DISTANCE,
   SWIPE_FLING_VELOCITY,
+  SWIPE_HORIZONTAL_RATIO,
   SWIPE_OPEN_DISTANCE,
   SWIPE_OPEN_FRACTION,
   SWIPE_SLOP,
@@ -20,18 +22,35 @@ describe('gesture direction', () => {
     expect(classifyMove(true, 4, -(SWIPE_SLOP + 1))).toBe('vertical')
   })
 
+  test('a vertical scroll with leftward drift stays pending or vertical', () => {
+    expect(classifyMove(true, -10, 4)).toBe('pending')
+    expect(classifyMove(true, -12, 12)).toBe('pending')
+    expect(classifyMove(true, -13, 20)).toBe('vertical')
+  })
+
   test('opening claims rightward travel and rejects leftward travel', () => {
-    expect(classifyMove(false, SWIPE_SLOP + 1, 0)).toBe('claim')
+    expect(classifyMove(false, SWIPE_CLAIM_DISTANCE + 1, 0)).toBe('claim')
     expect(classifyMove(false, -(SWIPE_SLOP + 1), 0)).toBe('opposite')
-    expect(classifyMove(false, SWIPE_SLOP, 0)).toBe('pending')
-    expect(classifyMove(false, SWIPE_SLOP + 2, SWIPE_SLOP + 1)).toBe('claim')
+    expect(classifyMove(false, SWIPE_CLAIM_DISTANCE, 0)).toBe('pending')
+    expect(classifyMove(false, SWIPE_CLAIM_DISTANCE + 1, SWIPE_CLAIM_DISTANCE + 1)).toBe('pending')
+    expect(classifyMove(false, 30, 10)).toBe('claim')
+    expect(classifyMove(false, 30, 30)).toBe('pending')
   })
 
   test('closing claims leftward travel and rejects rightward travel', () => {
-    expect(classifyMove(true, -(SWIPE_SLOP + 1), 0)).toBe('claim')
+    expect(classifyMove(true, -(SWIPE_CLAIM_DISTANCE + 1), 0)).toBe('claim')
     expect(classifyMove(true, SWIPE_SLOP + 1, 0)).toBe('opposite')
-    expect(classifyMove(true, -SWIPE_SLOP, 0)).toBe('pending')
-    expect(classifyMove(true, -(SWIPE_SLOP + 2), SWIPE_SLOP + 1)).toBe('claim')
+    expect(classifyMove(true, -SWIPE_CLAIM_DISTANCE, 0)).toBe('pending')
+    expect(classifyMove(true, -(SWIPE_CLAIM_DISTANCE + 1), SWIPE_CLAIM_DISTANCE + 1)).toBe('pending')
+    expect(classifyMove(true, -30, 10)).toBe('claim')
+    expect(classifyMove(true, -30, 30)).toBe('pending')
+  })
+
+  test('horizontal dominance uses the configured ratio', () => {
+    const dy = 20
+    expect(SWIPE_HORIZONTAL_RATIO).toBe(1.5)
+    expect(classifyMove(false, dy * SWIPE_HORIZONTAL_RATIO + 1, dy)).toBe('claim')
+    expect(classifyMove(false, dy * SWIPE_HORIZONTAL_RATIO, dy)).toBe('pending')
   })
 })
 
@@ -87,21 +106,26 @@ describe('release velocity', () => {
 })
 
 describe('rail expansion', () => {
-  test('needs a rightward travel of 60px', () => {
+  test('needs a rightward travel of 60px that dominates vertical travel', () => {
     expect(shouldExpandRail(SWIPE_OPEN_DISTANCE, 0)).toBe(true)
     expect(shouldExpandRail(SWIPE_OPEN_DISTANCE - 1, 0)).toBe(false)
+    expect(shouldExpandRail(SWIPE_OPEN_DISTANCE, 39)).toBe(true)
+    expect(shouldExpandRail(SWIPE_OPEN_DISTANCE, 40)).toBe(false)
     expect(shouldExpandRail(SWIPE_OPEN_DISTANCE, SWIPE_OPEN_DISTANCE)).toBe(false)
     expect(shouldExpandRail(SWIPE_OPEN_DISTANCE, -(SWIPE_OPEN_DISTANCE + 1))).toBe(false)
   })
 })
 
-describe('full-width drawer style', () => {
-  test('targets the drawer column and sidebar root at 480px and below', () => {
+describe('injected stylesheet', () => {
+  test('fills the drawer on phones and keeps touch scrolling native', () => {
     expect(FULL_WIDTH_MAX_PX).toBe(480)
     expect(STYLE_ATTRIBUTE).toBe('data-dsh-mobile-sidebar')
     const css = mobileSidebarStyle()
     expect(css).toContain('@media (max-width: 480px), (pointer: coarse) and (max-height: 480px)')
     expect(css).toContain('[data-sidebar-drawer] > [data-sidebar-mask] + div { width: 100% !important; }')
     expect(css).toContain('[data-sidebar-drawer] [data-shortcut-modal="sidebar"] { width: 100% !important; }')
+    expect(css).toContain('@media (pointer: coarse)')
+    expect(css).toContain('[data-sidebar-drawer] > [data-sidebar-mask] + div { touch-action: pan-y pinch-zoom; }')
+    expect(css).toContain('[data-sidebar-drawer]:not([data-sidebar-collapsed]) [data-sidebar-list-area] { overflow-y: auto !important; }')
   })
 })
