@@ -25,5 +25,3 @@
             contextWindow: 272000
             maxTokens: 128000
             input: [text, image]
-    - id: fireworks-nexus
-      name: '@ojii3/dsh-plugin-llm-providers/fireworks-nexus'

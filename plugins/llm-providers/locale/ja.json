@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "LLM プロバイダー",
-    "description": "ChatGPT と Fireworks Nexus のプロバイダーを 1 つのバンドル内の別コンポーネントとして追加します。組み込みの Sign in with ChatGPT を使う ChatGPT プロバイダーカードと、自己完結型の OpenAI 互換 Fireworks Nexus アダプターを提供します。"
+    "description": "ChatGPT プロバイダーコンポーネントを追加します。組み込みの Sign in with ChatGPT を使う ChatGPT プロバイダーカードを提供します。"
   }
 }
