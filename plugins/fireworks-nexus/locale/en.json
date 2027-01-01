@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fireworks Nexus",
+    "description": "Adds the Fireworks Nexus LLM provider as a self-contained OpenAI-compatible Chat Completions adapter. Configurable models, reasoning effort mapping, image limits, session affinity, and endpoint model discovery. Does not depend on pi-ai or the built-in fireworks-nexus route."
+  }
+}
