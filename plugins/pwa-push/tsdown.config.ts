@@ -15,6 +15,18 @@ export default defineConfig([
     minify: false,
   },
   {
+    name: 'pwa-push-service-worker',
+    entry: { sw: 'src/sw.ts' },
+    format: 'iife',
+    platform: 'browser',
+    outDir: 'lib',
+    outputOptions: { entryFileNames: 'sw.js' },
+    clean: false,
+    dts: false,
+    sourcemap: false,
+    minify: false,
+  },
+  {
     name: 'pwa-push-client',
     entry: { client: 'src/client/index.ts' },
     format: 'cjs',

@@ -73,6 +73,22 @@ function cancelStream(stream: StatusStream | null | undefined): void {
   } catch {}
 }
 
+function describeWatcherError(error: unknown): string {
+  let detail = ''
+  if (error instanceof Error) {
+    detail = error.message === '' ? error.name : `${error.name}: ${error.message}`
+  } else if (typeof error === 'string') {
+    detail = error
+  } else if (isRecord(error)) {
+    const name = typeof error.name === 'string' ? error.name : ''
+    const message = typeof error.message === 'string' ? error.message : ''
+    detail = message === '' ? name : name === '' ? message : `${name}: ${message}`
+  }
+  detail = detail.replace(/\s+/gu, ' ').trim()
+  if (detail === '') return 'event stream failed'
+  return detail.length > 120 ? detail.slice(0, 120) : detail
+}
+
 function parseSessionInfo(row: unknown): { sessionId: string; info: SessionInfo } | undefined {
   if (!isRecord(row)) return undefined
   const sessionId = typeof row.sessionId === 'string' ? row.sessionId : ''
@@ -94,7 +110,7 @@ export class HubNotificationBridge {
   private readonly watchers = new Map<string, WatcherEntry>()
   private readonly inputTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly seenInputs = new Map<string, number>()
-  private readonly cancelledInputs = new Set<string>()
+  private readonly cancelledInputs = new Map<string, number>()
   private readonly summaries = new Map<string, { at: number; sessions: Map<string, SessionInfo> }>()
   private readonly watcherErrors = new Map<string, string>()
   private stopCompleted: (() => void) | undefined
@@ -189,21 +205,22 @@ export class HubNotificationBridge {
           const finish = (): void => {
             if (settled) return
             settled = true
+            entry.controller.signal.removeEventListener('abort', finish)
             resolve()
           }
           stream?.on('item', value => { this.onEventFrame(hostId, value) })
-          stream?.on('error', finish)
+          stream?.on('error', (value) => {
+            if (!entry.stopped && !this.stopped) this.reportWatcherError(hostId, value)
+            finish()
+          })
           stream?.on('end', finish)
           stream?.on('close', finish)
-          entry.controller.signal.addEventListener('abort', finish, { once: true })
+          if (entry.controller.signal.aborted) finish()
+          else entry.controller.signal.addEventListener('abort', finish, { once: true })
         })
       } catch (error) {
         if (entry.stopped || this.stopped) break
-        const message = error instanceof Error ? error.name : 'event stream failed'
-        if (this.watcherErrors.get(hostId) !== message) {
-          this.watcherErrors.set(hostId, message)
-          this.options.logger.warn(`pwa-push: remote input watcher for ${hostId} failed (${message})`)
-        }
+        this.reportWatcherError(hostId, error)
       } finally {
         if (entry.stream === stream) entry.stream = null
         cancelStream(stream)
@@ -220,7 +237,7 @@ export class HubNotificationBridge {
     if (value.type === 'cancel') {
       if (typeof value.eventId !== 'string') return
       const key = `${hostId}:${value.eventId}`
-      this.cancelledInputs.add(key)
+      this.cancelledInputs.set(key, Date.now())
       const timer = this.inputTimers.get(key)
       if (timer !== undefined) {
         clearTimeout(timer)
@@ -311,13 +328,20 @@ export class HubNotificationBridge {
     return undefined
   }
 
+  private reportWatcherError(hostId: string, error: unknown): void {
+    const message = describeWatcherError(error)
+    if (this.watcherErrors.get(hostId) === message) return
+    this.watcherErrors.set(hostId, message)
+    this.options.logger.warn(`pwa-push: remote input watcher for ${hostId} failed (${message})`)
+  }
+
   private pruneSeen(): void {
     const cutoff = Date.now() - SEEN_INPUT_TTL_MS
     for (const [key, at] of this.seenInputs) {
-      if (at < cutoff) {
-        this.seenInputs.delete(key)
-        this.cancelledInputs.delete(key)
-      }
+      if (at < cutoff) this.seenInputs.delete(key)
+    }
+    for (const [key, at] of this.cancelledInputs) {
+      if (at < cutoff) this.cancelledInputs.delete(key)
     }
   }
 }

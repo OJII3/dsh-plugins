@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { readFileSync } from "node:fs";
 import { createCipheriv, createECDH, createHash, createPrivateKey, hkdfSync, randomBytes, randomUUID, sign } from "node:crypto";
 
 // src/shared.ts
@@ -6,6 +7,7 @@ const INFO_PATH = "/api/pwa-push/info";
 const SUBSCRIBE_PATH = "/api/pwa-push/subscribe";
 const UNSUBSCRIBE_PATH = "/api/pwa-push/unsubscribe";
 const TEST_PATH = "/api/pwa-push/test";
+const SERVICE_WORKER_PATH = "/api/pwa-push/sw.js";
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -39,6 +41,19 @@ function cancelStream(stream) {
 		stream?.cancel();
 	} catch {}
 }
+function describeWatcherError(error) {
+	let detail = "";
+	if (error instanceof Error) detail = error.message === "" ? error.name : `${error.name}: ${error.message}`;
+	else if (typeof error === "string") detail = error;
+	else if (isRecord(error)) {
+		const name = typeof error.name === "string" ? error.name : "";
+		const message = typeof error.message === "string" ? error.message : "";
+		detail = message === "" ? name : name === "" ? message : `${name}: ${message}`;
+	}
+	detail = detail.replace(/\s+/gu, " ").trim();
+	if (detail === "") return "event stream failed";
+	return detail.length > 120 ? detail.slice(0, 120) : detail;
+}
 function parseSessionInfo(row) {
 	if (!isRecord(row)) return void 0;
 	const sessionId = typeof row.sessionId === "string" ? row.sessionId : "";
@@ -63,7 +78,7 @@ var HubNotificationBridge = class {
 	watchers = /* @__PURE__ */ new Map();
 	inputTimers = /* @__PURE__ */ new Map();
 	seenInputs = /* @__PURE__ */ new Map();
-	cancelledInputs = /* @__PURE__ */ new Set();
+	cancelledInputs = /* @__PURE__ */ new Map();
 	summaries = /* @__PURE__ */ new Map();
 	watcherErrors = /* @__PURE__ */ new Map();
 	stopCompleted;
@@ -152,23 +167,24 @@ var HubNotificationBridge = class {
 					const finish = () => {
 						if (settled) return;
 						settled = true;
+						entry.controller.signal.removeEventListener("abort", finish);
 						resolve();
 					};
 					stream?.on("item", (value) => {
 						this.onEventFrame(hostId, value);
 					});
-					stream?.on("error", finish);
+					stream?.on("error", (value) => {
+						if (!entry.stopped && !this.stopped) this.reportWatcherError(hostId, value);
+						finish();
+					});
 					stream?.on("end", finish);
 					stream?.on("close", finish);
-					entry.controller.signal.addEventListener("abort", finish, { once: true });
+					if (entry.controller.signal.aborted) finish();
+					else entry.controller.signal.addEventListener("abort", finish, { once: true });
 				});
 			} catch (error) {
 				if (entry.stopped || this.stopped) break;
-				const message = error instanceof Error ? error.name : "event stream failed";
-				if (this.watcherErrors.get(hostId) !== message) {
-					this.watcherErrors.set(hostId, message);
-					this.options.logger.warn(`pwa-push: remote input watcher for ${hostId} failed (${message})`);
-				}
+				this.reportWatcherError(hostId, error);
 			} finally {
 				if (entry.stream === stream) entry.stream = null;
 				cancelStream(stream);
@@ -184,7 +200,7 @@ var HubNotificationBridge = class {
 		if (value.type === "cancel") {
 			if (typeof value.eventId !== "string") return;
 			const key = `${hostId}:${value.eventId}`;
-			this.cancelledInputs.add(key);
+			this.cancelledInputs.set(key, Date.now());
 			const timer = this.inputTimers.get(key);
 			if (timer !== void 0) {
 				clearTimeout(timer);
@@ -274,12 +290,16 @@ var HubNotificationBridge = class {
 			if (base !== "") return base;
 		}
 	}
+	reportWatcherError(hostId, error) {
+		const message = describeWatcherError(error);
+		if (this.watcherErrors.get(hostId) === message) return;
+		this.watcherErrors.set(hostId, message);
+		this.options.logger.warn(`pwa-push: remote input watcher for ${hostId} failed (${message})`);
+	}
 	pruneSeen() {
 		const cutoff = Date.now() - SEEN_INPUT_TTL_MS;
-		for (const [key, at] of this.seenInputs) if (at < cutoff) {
-			this.seenInputs.delete(key);
-			this.cancelledInputs.delete(key);
-		}
+		for (const [key, at] of this.seenInputs) if (at < cutoff) this.seenInputs.delete(key);
+		for (const [key, at] of this.cancelledInputs) if (at < cutoff) this.cancelledInputs.delete(key);
 	}
 };
 
@@ -467,7 +487,14 @@ function buildPayload(draft, locale, titleMaxBytes) {
 	const titleBudget = Math.max(1, Math.min(titleMaxBytes, MAX_PUSH_PAYLOAD_BYTES));
 	let title = truncateUtf8(titleSource, titleBudget);
 	if (title === "") title = truncateUtf8(fallbackTitle, titleBudget);
-	let payload = {
+	let payload = draft.event.kind === "test" ? {
+		version: 1,
+		sessionId,
+		title,
+		body,
+		tag,
+		test: true
+	} : {
 		version: 1,
 		sessionId,
 		title,
@@ -493,21 +520,41 @@ var NotificationService = class {
 		this.options = options;
 	}
 	async deliver(draft) {
-		if (this.closing) return 0;
-		let keys;
-		let subscriptions;
 		try {
-			keys = await this.options.vapid.loadOrCreate(generateVapidKeys);
-			subscriptions = await this.options.store.load();
+			return (await this.deliverDetailed(draft)).sent;
 		} catch (error) {
-			this.options.logger.warn(`pwa-push: push storage is unavailable (${error instanceof Error ? error.name : "unknown"})`);
+			this.options.logger.warn(`pwa-push: push delivery is unavailable (${error instanceof Error ? error.name : "unknown"})`);
 			return 0;
 		}
-		if (subscriptions.length === 0) return 0;
+	}
+	async deliverDetailed(draft) {
+		if (this.closing) return {
+			sent: 0,
+			total: 0
+		};
+		const keys = await this.options.vapid.loadOrCreate(generateVapidKeys);
+		const subscriptions = await this.options.store.load();
+		const stale = [];
+		const live = subscriptions.filter((subscription) => {
+			if (subscription.vapid !== void 0 && subscription.vapid !== keys.publicKey) {
+				stale.push(subscription.endpoint);
+				return false;
+			}
+			return true;
+		});
+		if (stale.length > 0) try {
+			await this.options.store.prune(stale);
+		} catch (error) {
+			this.options.logger.warn(`pwa-push: stale subscriptions could not be pruned (${error instanceof Error ? error.name : "unknown"})`);
+		}
+		if (live.length === 0) return {
+			sent: 0,
+			total: 0
+		};
 		const send = this.options.send ?? sendPush;
 		const dead = [];
 		let sent = 0;
-		await Promise.all(subscriptions.map(async (subscription) => {
+		await Promise.all(live.map(async (subscription) => {
 			const payload = buildPayload(draft, subscription.locale, this.options.titleMaxBytes);
 			if (payload === void 0) {
 				this.options.logger.warn("pwa-push: notification payload exceeds the Web Push size limit");
@@ -529,7 +576,10 @@ var NotificationService = class {
 		} catch (error) {
 			this.options.logger.warn(`pwa-push: expired subscriptions could not be pruned (${error instanceof Error ? error.name : "unknown"})`);
 		}
-		return sent;
+		return {
+			sent,
+			total: live.length
+		};
 	}
 	deliverInBackground(draft) {
 		const tracked = this.deliver(draft).catch((error) => {
@@ -540,7 +590,7 @@ var NotificationService = class {
 		this.pending.add(tracked);
 	}
 	async sendTest() {
-		return this.deliver({
+		return this.deliverDetailed({
 			sessionId: "pwa-push-test",
 			sessionTitle: "DeepSeek Harness",
 			event: { kind: "test" }
@@ -625,7 +675,7 @@ function recordKey(endpoint) {
 }
 function parseRecord(value) {
 	if (!isRecord(value) || value.kind !== "grant" || !isRecord(value.payload)) return void 0;
-	const { endpoint, expirationTime, keys, locale, createdAt, updatedAt } = value.payload;
+	const { endpoint, expirationTime, keys, locale, createdAt, updatedAt, vapid } = value.payload;
 	if (!isValidPushEndpoint(endpoint) || !isValidLocale(locale)) return void 0;
 	if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return void 0;
 	if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt)) return void 0;
@@ -645,7 +695,8 @@ function parseRecord(value) {
 		keys: normalized.keys,
 		locale,
 		createdAt,
-		updatedAt
+		updatedAt,
+		...validVapidPublicKey(vapid) ? { vapid } : {}
 	};
 }
 var PushSubscriptionStore = class {
@@ -675,8 +726,9 @@ var PushSubscriptionStore = class {
 		if (!isValidPushEndpoint(endpoint)) return void 0;
 		return parseRecord(await this.credentials.readRecord(recordKey(endpoint)));
 	}
-	async upsert(subscription, locale, now) {
+	async upsert(subscription, locale, now, vapid) {
 		if (!isValidLocale(locale)) throw new PushStoreError("locale is invalid", "invalid");
+		if (vapid !== void 0 && !validVapidPublicKey(vapid)) throw new PushStoreError("vapid key is invalid", "invalid");
 		const normalized = normalizeSubscription(subscription);
 		const existing = await this.get(normalized.endpoint);
 		if (existing === void 0 && (await this.load()).length >= this.maxSubscriptions) throw new PushStoreError("subscription capacity is full", "capacity");
@@ -689,7 +741,8 @@ var PushSubscriptionStore = class {
 				keys: normalized.keys,
 				locale,
 				createdAt,
-				updatedAt: now
+				updatedAt: now,
+				...vapid === void 0 ? {} : { vapid }
 			}
 		}));
 	}
@@ -701,20 +754,41 @@ var PushSubscriptionStore = class {
 		for (const endpoint of endpoints) if (isValidPushEndpoint(endpoint)) await this.credentials.deleteRecord(recordKey(endpoint));
 	}
 };
+function validVapidPublicKey(value) {
+	if (typeof value !== "string") return false;
+	const key = decodeBase64Url(value);
+	return key?.length === 65 && key[0] === 4;
+}
 function validVapidKeys(value) {
 	if (!isRecord(value)) return false;
 	const { publicKey, privateKey } = value;
-	if (typeof publicKey !== "string" || typeof privateKey !== "string") return false;
-	const pub = decodeBase64Url(publicKey);
-	const priv = decodeBase64Url(privateKey);
-	return pub?.length === 65 && pub[0] === 4 && priv?.length === 32;
+	if (!validVapidPublicKey(publicKey) || typeof privateKey !== "string") return false;
+	return decodeBase64Url(privateKey)?.length === 32;
 }
 var VapidKeyStore = class {
 	credentials;
+	cached;
+	pending;
+	generation = 0;
 	constructor(credentials) {
 		this.credentials = credentials;
 	}
-	async loadOrCreate(generate) {
+	loadOrCreate(generate) {
+		if (this.cached !== void 0) return Promise.resolve(this.cached);
+		if (this.pending === void 0) {
+			const generation = this.generation;
+			this.pending = this.load(generate, generation).finally(() => {
+				if (this.generation === generation) this.pending = void 0;
+			});
+		}
+		return this.pending;
+	}
+	invalidate() {
+		this.generation += 1;
+		this.cached = void 0;
+		this.pending = void 0;
+	}
+	async load(generate, generation) {
 		let resolved;
 		await this.credentials.modifyRecord(VAPID_KEY, (current) => {
 			if (isRecord(current) && current.kind === "grant" && isRecord(current.payload) && validVapidKeys(current.payload)) {
@@ -732,31 +806,51 @@ var VapidKeyStore = class {
 			};
 		});
 		if (resolved === void 0) throw new Error("VAPID key generation did not produce a key pair");
+		if (this.generation === generation) this.cached = resolved;
 		return resolved;
 	}
 };
 
 // src/triggers.ts
+const SUPPRESSED_TURN_REASONS = /* @__PURE__ */ new Set([
+	"aborted",
+	"blocked",
+	"interrupted",
+	"forked"
+]);
 var LocalNotificationTriggers = class {
 	options;
 	running = /* @__PURE__ */ new Set();
 	lastTurnFailed = /* @__PURE__ */ new Map();
+	suppressIdle = /* @__PURE__ */ new Set();
 	inputs = /* @__PURE__ */ new Map();
 	constructor(options) {
 		this.options = options;
 	}
-	onTurnEnd(sessionId, failed) {
-		this.lastTurnFailed.set(sessionId, failed);
+	onTurnEnd(session, reasonKind) {
+		if (session.header.origin === "subagent") return;
+		const sessionId = session.id;
+		if (reasonKind !== void 0 && SUPPRESSED_TURN_REASONS.has(reasonKind)) {
+			this.suppressIdle.add(sessionId);
+			this.lastTurnFailed.delete(sessionId);
+			return;
+		}
+		this.suppressIdle.delete(sessionId);
+		this.lastTurnFailed.set(sessionId, reasonKind === "error");
 	}
 	onAgentStatus(session, status) {
 		if (session.header.origin === "subagent") return;
 		if (status === "running") {
+			this.suppressIdle.delete(session.id);
+			this.lastTurnFailed.delete(session.id);
 			this.running.add(session.id);
 			return;
 		}
 		if (status !== "idle" || !this.running.delete(session.id)) return;
+		const suppressed = this.suppressIdle.delete(session.id);
 		const failed = this.lastTurnFailed.get(session.id) ?? false;
 		this.lastTurnFailed.delete(session.id);
+		if (suppressed) return;
 		this.options.notify({
 			sessionId: session.id,
 			sessionTitle: this.options.titleOf(session),
@@ -812,6 +906,7 @@ var LocalNotificationTriggers = class {
 	forget(sessionId) {
 		this.running.delete(sessionId);
 		this.lastTurnFailed.delete(sessionId);
+		this.suppressIdle.delete(sessionId);
 		const state = this.inputs.get(sessionId);
 		if (state?.timer !== void 0) clearTimeout(state.timer);
 		this.inputs.delete(sessionId);
@@ -821,6 +916,7 @@ var LocalNotificationTriggers = class {
 		this.inputs.clear();
 		this.running.clear();
 		this.lastTurnFailed.clear();
+		this.suppressIdle.clear();
 	}
 	effectiveKind(pending) {
 		let kind = "input";
@@ -866,6 +962,11 @@ function errorResponse(error, status) {
 	}, status);
 }
 async function readJson(request) {
+	const declared = request.headers.get("content-length");
+	if (declared !== null) {
+		const length = Number(declared);
+		if (Number.isFinite(length) && length > MAX_BODY_BYTES) throw new HttpError("request body is too large", 413);
+	}
 	const text = await request.text();
 	if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) throw new HttpError("request body is too large", 413);
 	try {
@@ -875,8 +976,10 @@ async function readJson(request) {
 	}
 }
 function titleOf(ctx, session) {
-	const title = (ctx.get?.("sessionTitle"))?.get?.(session)?.title;
-	if (typeof title === "string" && title.trim() !== "") return title.trim();
+	try {
+		const title = (ctx.get?.("sessionTitle"))?.get?.(session)?.title;
+		if (typeof title === "string" && title.trim() !== "") return title.trim();
+	} catch {}
 	const cwd = session.header.cwd;
 	if (typeof cwd === "string" && cwd !== "") {
 		const base = basename(cwd);
@@ -905,7 +1008,8 @@ function apply(ctx) {
 	});
 	ctx.on("session/event", (session, event) => {
 		if (event?.type !== "turn/end") return;
-		triggers.onTurnEnd(session.id, event.data?.reason?.kind === "error");
+		if (session?.header?.origin === "subagent") return;
+		triggers.onTurnEnd(session, event.data?.reason?.kind);
 	});
 	ctx.on("agent/status", (payload) => {
 		const agent = payload?.agent;
@@ -918,6 +1022,9 @@ function apply(ctx) {
 	});
 	ctx.on("session/disposed", (session) => {
 		triggers.forget(session.id);
+	});
+	ctx.on("credentials/record-updated", (key) => {
+		if (key === "pwa-push/vapid") vapid.invalidate();
 	});
 	ctx.on("approval/request", (request, next) => {
 		return triggers.observeInput(request.agent.session, "approval", next);
@@ -958,7 +1065,8 @@ function apply(ctx) {
 		try {
 			const body = await readJson(request);
 			if (!isRecord(body) || !isRecord(body.subscription) || !isValidLocale(body.locale)) throw new HttpError("subscription and locale are required", 400);
-			await store.upsert(body.subscription, body.locale, Date.now());
+			const keys = await vapid.loadOrCreate(generateVapidKeys);
+			await store.upsert(body.subscription, body.locale, Date.now(), keys.publicKey);
 			return jsonResponse({ ok: true });
 		} catch (error) {
 			if (error instanceof HttpError) return errorResponse(error.message, error.status);
@@ -982,14 +1090,38 @@ function apply(ctx) {
 	};
 	const handleTest = async () => {
 		try {
+			const report = await notifications.sendTest();
 			return jsonResponse({
 				ok: true,
-				sent: await notifications.sendTest()
+				sent: report.sent,
+				total: report.total
 			});
 		} catch (error) {
 			logger.warn(`pwa-push: test notification failed (${error instanceof Error ? error.name : "unknown"})`);
 			return errorResponse("test notification failed", 500);
 		}
+	};
+	const handleServiceWorker = async () => {
+		let script;
+		try {
+			script = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
+		} catch {
+			logger.warn("pwa-push: service worker script is missing");
+			return new Response("service worker is unavailable", {
+				status: 503,
+				headers: {
+					"content-type": "text/plain; charset=utf-8",
+					"cache-control": "no-store"
+				}
+			});
+		}
+		return new Response(script, {
+			status: 200,
+			headers: {
+				"content-type": "application/javascript; charset=utf-8",
+				"cache-control": "no-store"
+			}
+		});
 	};
 	ctx.effect(() => ctx.connection.fetch.register({
 		path: INFO_PATH,
@@ -1015,6 +1147,12 @@ function apply(ctx) {
 		requestBody: "buffered",
 		fetch: () => handleTest()
 	}), "pwa-push: test route");
+	ctx.effect(() => ctx.connection.fetch.register({
+		path: SERVICE_WORKER_PATH,
+		methods: ["GET"],
+		requestBody: "buffered",
+		fetch: () => handleServiceWorker()
+	}), "pwa-push: service worker route");
 	ctx.inject(["multiHostHub"], (hubCtx) => {
 		const bridge = new HubNotificationBridge({
 			hub: hubCtx.multiHostHub,
@@ -1033,7 +1171,7 @@ function apply(ctx) {
 	});
 	ctx.effect(() => () => {
 		triggers.dispose();
-		notifications.shutdown();
+		return notifications.shutdown();
 	}, "pwa-push: notification lifetime");
 }
 

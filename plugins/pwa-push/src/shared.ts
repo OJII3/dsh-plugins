@@ -33,12 +33,15 @@ export interface InfoResponse {
 export interface TestResponse {
   ok: boolean
   sent: number
+  total: number
 }
 
 export const INFO_PATH = '/api/pwa-push/info'
 export const SUBSCRIBE_PATH = '/api/pwa-push/subscribe'
 export const UNSUBSCRIBE_PATH = '/api/pwa-push/unsubscribe'
 export const TEST_PATH = '/api/pwa-push/test'
+export const SERVICE_WORKER_PATH = '/api/pwa-push/sw.js'
+export const SERVICE_WORKER_SCOPE = '/api/pwa-push/'
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

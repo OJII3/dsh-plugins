@@ -1,5 +1,7 @@
 import {
   INFO_PATH,
+  SERVICE_WORKER_PATH,
+  SERVICE_WORKER_SCOPE,
   SUBSCRIBE_PATH,
   TEST_PATH,
   UNSUBSCRIBE_PATH,
@@ -10,6 +12,20 @@ import {
 
 export type PushPermission = NotificationPermission | 'unsupported'
 export type PushState = 'unsupported' | 'inactive' | 'syncing' | 'active' | 'retrying' | 'error'
+
+export interface TestResult {
+  sent: number
+  total: number
+}
+
+export type TestOutcome = 'sent' | 'partial' | 'none' | 'failed'
+
+export function testOutcomeFor(result: TestResult): TestOutcome {
+  if (result.total === 0) return result.sent > 0 ? 'sent' : 'none'
+  if (result.sent >= result.total) return 'sent'
+  if (result.sent > 0) return 'partial'
+  return 'failed'
+}
 
 export interface PushSnapshot {
   supported: boolean
@@ -53,8 +69,6 @@ export interface PushSyncOptions {
 }
 
 const PREFERENCE_KEY = 'dsh.pwa-push.enabled.v1'
-const ROOT_SW_PATH = '/sw.js'
-const ROOT_SW_SCOPE = '/'
 const REFRESH_INTERVAL_MS = 30_000
 const INFO_TIMEOUT_MS = 15_000
 const SUBSCRIBE_TIMEOUT_MS = 20_000
@@ -189,6 +203,8 @@ export class PushSync {
   private releaseListeners: (() => void) | undefined
   private interval: ReturnType<typeof setInterval> | undefined
   private lastSent: SentSubscription | undefined
+  private migratedKey: string | undefined
+  private registrationUpdated = false
 
   constructor(private readonly options: PushSyncOptions) {
     const target = options.target
@@ -278,7 +294,6 @@ export class PushSync {
     this.interval = target.setInterval(() => {
       if (target.document.visibilityState === 'visible') void this.syncNow(false)
     }, REFRESH_INTERVAL_MS)
-    void this.cleanupLegacyRegistrations()
     void this.syncNow(true)
   }
 
@@ -346,9 +361,11 @@ export class PushSync {
     await this.syncNow(true)
   }
 
-  async testNow(): Promise<number> {
+  async testNow(): Promise<TestResult> {
     const body = await this.postJson(TEST_PATH, {})
-    return isRecord(body) && typeof body.sent === 'number' ? body.sent : 0
+    const sent = isRecord(body) && typeof body.sent === 'number' ? body.sent : 0
+    const total = isRecord(body) && typeof body.total === 'number' ? body.total : 0
+    return { sent, total }
   }
 
   async getHostIds(): Promise<string[]> {
@@ -360,12 +377,27 @@ export class PushSync {
   }
 
   private async refresh(force: boolean): Promise<void> {
-    const target = this.options.target
     const permission = this.currentPermission()
     const preference = this.readPreference()
     const enabled = permission === 'granted' && preference
     const refreshingState = force || this.snapshot.state !== 'active' ? 'syncing' : this.snapshot.state
     this.publish({ ...this.snapshot, permission, preference, enabled, state: refreshingState })
+    if (!enabled) {
+      await this.removeSubscription()
+      const info = await this.fetchInfo().catch(() => undefined)
+      if (info !== undefined) await this.migrateLegacyRegistrations(info.publicKey)
+      this.publish({
+        ...this.snapshot,
+        permission,
+        preference,
+        enabled: false,
+        state: 'inactive',
+        subscriptions: info?.subscriptions ?? 0,
+        hub: info?.hub ?? false,
+        hosts: info?.hosts.length ?? 0,
+      })
+      return
+    }
     const info = await this.fetchInfo()
     if (!info.enabled || info.publicKey === null) {
       this.publish({
@@ -381,30 +413,9 @@ export class PushSync {
       })
       return
     }
+    await this.migrateLegacyRegistrations(info.publicKey)
     const registration = await this.ensureRegistration()
     let existing = await registration.pushManager.getSubscription()
-    if (!enabled) {
-      if (existing !== null) {
-        try {
-          await this.postJson(UNSUBSCRIBE_PATH, { endpoint: existing.endpoint })
-        } catch (error) {
-          this.options.warn?.('pwa-push: Host subscription removal failed', error)
-        }
-        await existing.unsubscribe()
-        this.lastSent = undefined
-      }
-      this.publish({
-        ...this.snapshot,
-        permission,
-        preference,
-        enabled: false,
-        state: 'inactive',
-        subscriptions: info.subscriptions,
-        hub: info.hub,
-        hosts: info.hosts.length,
-      })
-      return
-    }
     const publicKey = info.publicKey
     if (existing !== null && !sameKey(existing, publicKey)) {
       try {
@@ -458,28 +469,106 @@ export class PushSync {
   private async ensureRegistration(): Promise<ServiceWorkerRegistration> {
     const container = this.options.target.navigator.serviceWorker
     if (container === undefined) throw new Error('Service Worker support is unavailable')
-    let registration = await container.getRegistration(ROOT_SW_SCOPE)
+    let registration = await this.registrationForScope()
+    let created = false
     if (registration === undefined) {
-      registration = await container.register(ROOT_SW_PATH, { scope: ROOT_SW_SCOPE })
+      registration = await container.register(SERVICE_WORKER_PATH, { scope: SERVICE_WORKER_SCOPE })
+      if (new URL(registration.scope).pathname !== SERVICE_WORKER_SCOPE) {
+        throw new Error('Push Service Worker is not registered for the plugin scope')
+      }
+      created = true
+    }
+    if (created) {
+      this.registrationUpdated = true
+    } else if (!this.registrationUpdated) {
+      this.registrationUpdated = true
+      if (typeof registration.update === 'function') {
+        try {
+          void Promise.resolve(registration.update()).catch(() => {})
+        } catch {}
+      }
     }
     await waitForActive(registration, ACTIVE_TIMEOUT_MS)
     return registration
   }
 
-  private async cleanupLegacyRegistrations(): Promise<void> {
+  private async registrationForScope(): Promise<ServiceWorkerRegistration | undefined> {
     const container = this.options.target.navigator.serviceWorker
-    if (container === undefined || typeof container.getRegistrations !== 'function') return
+    if (container === undefined) return undefined
     try {
-      const registrations = await container.getRegistrations()
-      for (const registration of registrations) {
-        try {
-          if (!new URL(registration.scope).pathname.startsWith('/api/pwa-push/host/')) continue
-          const subscription = await registration.pushManager.getSubscription()
-          if (subscription !== null) await subscription.unsubscribe()
-          await registration.unregister()
-        } catch {}
-      }
+      const registration = await container.getRegistration(SERVICE_WORKER_SCOPE)
+      if (registration === undefined || registration === null) return undefined
+      if (new URL(registration.scope).pathname !== SERVICE_WORKER_SCOPE) return undefined
+      return registration
+    } catch (error) {
+      this.options.warn?.('pwa-push: push registration lookup failed', error)
+      return undefined
+    }
+  }
+
+  private async removeHostSubscription(subscription: PushSubscription): Promise<void> {
+    try {
+      await this.postJson(UNSUBSCRIBE_PATH, { endpoint: subscription.endpoint })
+    } catch (error) {
+      this.options.warn?.('pwa-push: Host subscription removal failed', error)
+    }
+    try {
+      await subscription.unsubscribe()
     } catch {}
+    this.lastSent = undefined
+  }
+
+  private async removeSubscription(): Promise<void> {
+    const registration = await this.registrationForScope()
+    if (registration === undefined) return
+    const pushManager = registration.pushManager
+    if (pushManager === undefined || typeof pushManager.getSubscription !== 'function') return
+    let subscription: PushSubscription | null
+    try {
+      subscription = await pushManager.getSubscription()
+    } catch (error) {
+      this.options.warn?.('pwa-push: push subscription lookup failed', error)
+      return
+    }
+    if (subscription === null) return
+    await this.removeHostSubscription(subscription)
+  }
+
+  private async migrateLegacyRegistrations(publicKey: string | null): Promise<void> {
+    if (publicKey === null || this.migratedKey === publicKey) return
+    const container = this.options.target.navigator.serviceWorker
+    if (container === undefined || typeof container.getRegistrations !== 'function') {
+      this.migratedKey = publicKey
+      return
+    }
+    let registrations: readonly ServiceWorkerRegistration[]
+    try {
+      registrations = await container.getRegistrations()
+    } catch (error) {
+      this.options.warn?.('pwa-push: legacy registration inspection failed', error)
+      return
+    }
+    this.migratedKey = publicKey
+    for (const registration of registrations) {
+      try {
+        const pathname = new URL(registration.scope).pathname
+        if (pathname.startsWith('/api/pwa-push/') && pathname !== SERVICE_WORKER_SCOPE) {
+          const pushManager = registration.pushManager
+          const subscription = pushManager === undefined ? null : await pushManager.getSubscription()
+          if (subscription !== null) await this.removeHostSubscription(subscription)
+          await registration.unregister()
+          continue
+        }
+        if (pathname !== '/') continue
+        const pushManager = registration.pushManager
+        if (pushManager === undefined) continue
+        const subscription = await pushManager.getSubscription()
+        if (subscription === null || !sameKey(subscription, publicKey)) continue
+        await this.removeHostSubscription(subscription)
+      } catch (error) {
+        this.options.warn?.('pwa-push: legacy subscription cleanup failed', error)
+      }
+    }
   }
 
   private async fetchInfo(): Promise<InfoResponse> {
@@ -531,7 +620,7 @@ export class PushSync {
   }
 
   private readPreference(): boolean {
-    return tryStorageGet(this.storage, PREFERENCE_KEY) !== '0'
+    return tryStorageGet(this.storage, PREFERENCE_KEY) === '1'
   }
 
   private writePreference(value: boolean): void {

@@ -21,26 +21,41 @@ export interface LocalTriggerOptions {
   inputDelayMs: number
 }
 
+const SUPPRESSED_TURN_REASONS = new Set(['aborted', 'blocked', 'interrupted', 'forked'])
+
 export class LocalNotificationTriggers {
   private readonly running = new Set<string>()
   private readonly lastTurnFailed = new Map<string, boolean>()
+  private readonly suppressIdle = new Set<string>()
   private readonly inputs = new Map<string, InputState>()
 
   constructor(private readonly options: LocalTriggerOptions) {}
 
-  onTurnEnd(sessionId: string, failed: boolean): void {
-    this.lastTurnFailed.set(sessionId, failed)
+  onTurnEnd(session: SessionLike, reasonKind: string | undefined): void {
+    if (session.header.origin === 'subagent') return
+    const sessionId = session.id
+    if (reasonKind !== undefined && SUPPRESSED_TURN_REASONS.has(reasonKind)) {
+      this.suppressIdle.add(sessionId)
+      this.lastTurnFailed.delete(sessionId)
+      return
+    }
+    this.suppressIdle.delete(sessionId)
+    this.lastTurnFailed.set(sessionId, reasonKind === 'error')
   }
 
   onAgentStatus(session: SessionLike, status: string): void {
     if (session.header.origin === 'subagent') return
     if (status === 'running') {
+      this.suppressIdle.delete(session.id)
+      this.lastTurnFailed.delete(session.id)
       this.running.add(session.id)
       return
     }
     if (status !== 'idle' || !this.running.delete(session.id)) return
+    const suppressed = this.suppressIdle.delete(session.id)
     const failed = this.lastTurnFailed.get(session.id) ?? false
     this.lastTurnFailed.delete(session.id)
+    if (suppressed) return
     this.options.notify({
       sessionId: session.id,
       sessionTitle: this.options.titleOf(session),
@@ -89,6 +104,7 @@ export class LocalNotificationTriggers {
   forget(sessionId: string): void {
     this.running.delete(sessionId)
     this.lastTurnFailed.delete(sessionId)
+    this.suppressIdle.delete(sessionId)
     const state = this.inputs.get(sessionId)
     if (state?.timer !== undefined) clearTimeout(state.timer)
     this.inputs.delete(sessionId)
@@ -101,6 +117,7 @@ export class LocalNotificationTriggers {
     this.inputs.clear()
     this.running.clear()
     this.lastTurnFailed.clear()
+    this.suppressIdle.clear()
   }
 
   private effectiveKind(pending: ReadonlyMap<string, InputKind>): InputKind {
