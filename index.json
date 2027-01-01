@@ -5,6 +5,51 @@
   },
   "plugins": [
     {
+      "name": "@ojii3/dsh-plugin-chatgpt",
+      "title": {
+        "en": "ChatGPT provider",
+        "ja": "ChatGPT プロバイダー",
+        "zh": "ChatGPT 提供商"
+      },
+      "description": {
+        "en": "Adds a ChatGPT provider to Models, preconfigured with ChatGPT models and the built-in Sign in with ChatGPT flow. It uses the shipped llm-pi-ai adapter and its openai route, with no extra code or dependencies. OpenAI decides plan eligibility and its Sign in with ChatGPT Terms apply.",
+        "ja": "ChatGPT モデルと組み込みの Sign in with ChatGPT を設定済みの ChatGPT プロバイダーを Models に追加します。同梱の llm-pi-ai アダプターと openai ルートを使い、追加のコードや依存関係はありません。プランの対象は OpenAI が決め、OpenAI の Sign in with ChatGPT 規約が適用されます。",
+        "zh": "在 Models 中添加预配置了 ChatGPT 模型和内置 Sign in with ChatGPT 的 ChatGPT 提供商。它使用自带的 llm-pi-ai 适配器及其 openai 路由，不需要额外代码或依赖。套餐资格由 OpenAI 决定，并适用 OpenAI 的 Sign in with ChatGPT 条款。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNNiAxMGE0IDQgMCAwIDEgNC00aDE2YTQgNCAwIDAgMSA0IDR2MTBhNCA0IDAgMCAxLTQgNGgtOC41TDExIDMwdi02aC0xYTQgNCAwIDAgMS00LTRWMTBaIiBzdHJva2U9IiM0RjQ2RTUiIHN0cm9rZS13aWR0aD0iMS44IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iMTMiIGN5PSIxNSIgcj0iMS44IiBmaWxsPSIjNEY0NkU1Ii8+CiAgPGNpcmNsZSBjeD0iMTgiIGN5PSIxNSIgcj0iMS44IiBmaWxsPSIjNEY0NkU1Ii8+CiAgPGNpcmNsZSBjeD0iMjMiIGN5PSIxNSIgcj0iMS44IiBmaWxsPSIjNEY0NkU1Ii8+Cjwvc3ZnPgo=",
+      "author": "OJII3",
+      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/chatgpt#readme",
+      "repository": {
+        "url": "https://github.com/ojii3/dsh-plugins",
+        "directory": "plugins/chatgpt"
+      },
+      "metadata": {
+        "keywords": [
+          "chatgpt",
+          "openai",
+          "llm",
+          "provider",
+          "oauth",
+          "sign-in"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798780023,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/ojii3/dsh-plugins",
+            "commit": "0145fd6fb24da0a59c7aca590924da8fb3abddda",
+            "path": "plugins/chatgpt"
+          },
+          "engines": {
+            "dsh": "^0.4.1-alpha.1"
+          }
+        }
+      ]
+    },
+    {
       "name": "@ojii3/dsh-plugin-fireworks-nexus",
       "title": {
         "en": "Fireworks Nexus",
@@ -16,9 +61,9 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNMTggNGMxLjggNC42IDYuMiA2LjQgNi4yIDEyLjFBNi4yIDYuMiAwIDAgMSAxOCAyMi4zYTYuMiA2LjIgMCAwIDEtNi4yLTYuMkMxMS44IDEwLjQgMTYuMiA4LjYgMTggNFoiIHN0cm9rZT0iI0Y5NzMxNiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNMTggMjIuM2MxLjEgMS40IDEuOCAyLjcgMS44IDQuMWExLjggMS44IDAgMCAxLTMuNiAwYzAtMS40LjctMi43IDEuOC00LjFaIiBmaWxsPSIjRkI5MjNDIi8+CiAgPHBhdGggZD0iTTcgMjguNWgyMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iMjcuNSIgY3k9IjkiIHI9IjIiIGZpbGw9IiM0RDZCRkUiLz4KICA8cGF0aCBkPSJNMjcuNSAxMi41djRNMjUuNSAxNC41aDQiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K",
       "author": "OJII3",
-      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/fireworks-nexus#readme",
+      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/fireworks-nexus#readme",
       "repository": {
-        "url": "https://github.com/OJII3/dsh-plugins",
+        "url": "https://github.com/ojii3/dsh-plugins",
         "directory": "plugins/fireworks-nexus"
       },
       "metadata": {
@@ -38,7 +83,7 @@
           "publishTimestamp": 1798778624,
           "source": {
             "type": "git",
-            "url": "https://github.com/OJII3/dsh-plugins",
+            "url": "https://github.com/ojii3/dsh-plugins",
             "commit": "0e51504aa89560164933b97957bbdbb7859ad040",
             "path": "plugins/fireworks-nexus"
           },
@@ -62,9 +107,9 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cmVjdCB4PSIxMCIgeT0iNCIgd2lkdGg9IjE2IiBoZWlnaHQ9IjI4IiByeD0iMyIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIvPgogIDxwYXRoIGQ9Ik0xNy4yIDYuOHYyMi40IiBzdHJva2U9IiM3Rjk1RkYiIHN0cm9rZS13aWR0aD0iMS41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMTkuNiAxOGg0LjYiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0yMi40IDE1LjggMjQuNiAxOGwtMi4yIDIuMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=",
       "author": "OJII3",
-      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/mobile-sidebar#readme",
+      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/mobile-sidebar#readme",
       "repository": {
-        "url": "https://github.com/OJII3/dsh-plugins",
+        "url": "https://github.com/ojii3/dsh-plugins",
         "directory": "plugins/mobile-sidebar"
       },
       "metadata": {
@@ -83,7 +128,7 @@
           "publishTimestamp": 1798755889,
           "source": {
             "type": "git",
-            "url": "https://github.com/OJII3/dsh-plugins",
+            "url": "https://github.com/ojii3/dsh-plugins",
             "commit": "499648fed1e384ccf49b938064c92fff935e986d",
             "path": "plugins/mobile-sidebar"
           },
@@ -107,9 +152,9 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2Ij4KICA8cGF0aCBkPSJNMTggMTggOC42IDEwTTE4IDE4IDI3LjQgMTBNMTggMThWMjgiIHN0cm9rZT0iIzI0N2JiZiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTgiIHI9IjQuNiIgZmlsbD0iIzI0N2JiZiIvPgogIDxjaXJjbGUgY3g9IjgiIGN5PSI5LjQiIHI9IjMuMiIgZmlsbD0iIzdmYjJkYyIvPgogIDxjaXJjbGUgY3g9IjI4IiBjeT0iOS40IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI5IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KPC9zdmc+Cg==",
       "author": "OJII3",
-      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/multi-host-hub#readme",
+      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/multi-host-hub#readme",
       "repository": {
-        "url": "https://github.com/OJII3/dsh-plugins",
+        "url": "https://github.com/ojii3/dsh-plugins",
         "directory": "plugins/multi-host-hub"
       },
       "metadata": {
@@ -130,7 +175,7 @@
           "publishTimestamp": 1798771202,
           "source": {
             "type": "git",
-            "url": "https://github.com/OJII3/dsh-plugins",
+            "url": "https://github.com/ojii3/dsh-plugins",
             "commit": "b469f61a0eac4f09cf2549175247feaadd2c3523",
             "path": "plugins/multi-host-hub"
           },
@@ -150,9 +195,9 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8ZyBzdHJva2U9IiM0RDZCRkUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik02IDExLjVBMi41IDIuNSAwIDAgMSA4LjUgOWg2LjZsMi40IDNoMTBBMi41IDIuNSAwIDAgMSAzMCAxNC41djExQTIuNSAyLjUgMCAwIDEgMjcuNSAyOGgtMTlBMi41IDIuNSAwIDAgMSA2IDI1LjV6Ii8+CiAgICA8cGF0aCBkPSJNMTggMTQuNWwzLjQgNS41TDE4IDI1LjUgMTQuNiAyMHoiLz4KICA8L2c+CiAgPGNpcmNsZSBjeD0iMTgiIGN5PSIyMCIgcj0iMS4zIiBmaWxsPSIjNEQ2QkZFIi8+Cjwvc3ZnPgo=",
       "author": "OJII3",
-      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/project-model-memory#readme",
+      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/project-model-memory#readme",
       "repository": {
-        "url": "https://github.com/OJII3/dsh-plugins",
+        "url": "https://github.com/ojii3/dsh-plugins",
         "directory": "plugins/project-model-memory"
       },
       "metadata": {
@@ -171,7 +216,7 @@
           "publishTimestamp": 1798575005,
           "source": {
             "type": "git",
-            "url": "https://github.com/OJII3/dsh-plugins",
+            "url": "https://github.com/ojii3/dsh-plugins",
             "commit": "8b1bd850327de85a5c2acad0363b676c0231900d",
             "path": "plugins/project-model-memory"
           },
@@ -191,9 +236,9 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8ZyBzdHJva2U9IiM0RDZCRkUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik0xMy4yIDcuNEwyMi4zNTQgMjIuNjU2Ii8+CiAgICA8cGF0aCBkPSJNMjIuOCA3LjRMMTMuNjQ2IDIyLjY1NiIvPgogICAgPGNpcmNsZSBjeD0iMTIiIGN5PSIyNS40IiByPSIzLjIiLz4KICAgIDxjaXJjbGUgY3g9IjI0IiBjeT0iMjUuNCIgcj0iMy4yIi8+CiAgPC9nPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTUuNCIgcj0iMS40IiBmaWxsPSIjNEQ2QkZFIi8+Cjwvc3ZnPgo=",
       "author": "OJII3",
-      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/prune-comments-and-docs#readme",
+      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/prune-comments-and-docs#readme",
       "repository": {
-        "url": "https://github.com/OJII3/dsh-plugins",
+        "url": "https://github.com/ojii3/dsh-plugins",
         "directory": "plugins/prune-comments-and-docs"
       },
       "metadata": {
@@ -213,7 +258,7 @@
           "publishTimestamp": 1798575005,
           "source": {
             "type": "git",
-            "url": "https://github.com/OJII3/dsh-plugins",
+            "url": "https://github.com/ojii3/dsh-plugins",
             "commit": "8b1bd850327de85a5c2acad0363b676c0231900d",
             "path": "plugins/prune-comments-and-docs"
           },
@@ -237,9 +282,9 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cmVjdCB4PSI5LjUiIHk9IjUiIHdpZHRoPSIxNyIgaGVpZ2h0PSIyNiIgcng9IjMuMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIvPgogIDxwYXRoIGQ9Ik0xNCAxMi41aDhNMTQgMTYuNWg4IiBzdHJva2U9IiM3Rjk1RkYiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI0LjUiIHI9IjEuNyIgZmlsbD0iIzRENkJGRSIvPgogIDxwYXRoIGQ9Ik0yNS41IDguMmE3LjIgNy4yIDAgMCAxIDMuNyAzLjkiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0yNS4yIDQuOGExMC43IDEwLjcgMCAwIDEgNi4yIDYiIHN0cm9rZT0iIzdGOTVGRiIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K",
       "author": "OJII3",
-      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/pwa-push#readme",
+      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/pwa-push#readme",
       "repository": {
-        "url": "https://github.com/OJII3/dsh-plugins",
+        "url": "https://github.com/ojii3/dsh-plugins",
         "directory": "plugins/pwa-push"
       },
       "metadata": {
@@ -259,7 +304,7 @@
           "publishTimestamp": 1798639940,
           "source": {
             "type": "git",
-            "url": "https://github.com/OJII3/dsh-plugins",
+            "url": "https://github.com/ojii3/dsh-plugins",
             "commit": "2c6ffcd37fbade02e1eedce9e9fb01e05d880f91",
             "path": "plugins/pwa-push"
           },
