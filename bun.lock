@@ -37,6 +37,10 @@
         "typescript": "^7",
       },
     },
+    "plugins/chatgpt": {
+      "name": "@ojii3/dsh-plugin-chatgpt",
+      "version": "0.1.0",
+    },
     "plugins/fireworks-nexus": {
       "name": "@ojii3/dsh-plugin-fireworks-nexus",
       "version": "0.1.0",
@@ -236,6 +240,8 @@
     "@eslint-community/regexpp": ["@eslint-community/regexpp@4.12.4", "", {}, "sha512-1qH3WeISXHFS8P3QI0lntHlMrlfTh1OarxlRbPNDEkSCqoyXC3apBE7MDyRKOL8HpuW48aQtff30wvEFww/4ww=="],
 
     "@js-temporal/polyfill": ["@js-temporal/polyfill@0.5.1", "", { "dependencies": { "jsbi": "^4.3.0" } }, "sha512-hloP58zRVCRSpgDxmqCWJNlizAlUgJFqG2ypq79DCvyv9tHjRYMDOcPFjzfl/A1/YxDvRCZz8wvZvmapQnKwFQ=="],
+
+    "@ojii3/dsh-plugin-chatgpt": ["@ojii3/dsh-plugin-chatgpt@workspace:plugins/chatgpt"],
 
     "@ojii3/dsh-plugin-fireworks-nexus": ["@ojii3/dsh-plugin-fireworks-nexus@workspace:plugins/fireworks-nexus"],
 
