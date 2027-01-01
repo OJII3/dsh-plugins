@@ -422,23 +422,12 @@ const COPY = {
 		input: "入力が求められています",
 		test: "テスト通知",
 		fallbackTitle: "DeepSeek Harness"
-	},
-	zh: {
-		turnCompleted: "回合已完成",
-		turnFailed: "回合失败",
-		approval: "请求批准",
-		question: "等待回答",
-		input: "请求输入",
-		test: "测试通知",
-		fallbackTitle: "DeepSeek Harness"
 	}
 };
 const MAX_PUSH_PAYLOAD_BYTES = 3993;
 const MAX_TAG_BYTES = 128;
 function copyFor(locale) {
-	const language = locale.toLowerCase().split("-")[0];
-	if (language === "ja") return COPY.ja;
-	if (language === "zh") return COPY.zh;
+	if (locale.toLowerCase().split("-")[0] === "ja") return COPY.ja;
 	return COPY.en;
 }
 function truncateUtf8(text, maxBytes) {

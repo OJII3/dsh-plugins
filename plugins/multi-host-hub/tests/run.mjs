@@ -403,7 +403,7 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
   assert.ok(iconSize > 0 && iconSize <= 256 * 1024, 'icon within size limit')
   assert.match(readFileSync(join(pkgDir, 'icon.svg'), 'utf8'), /^<svg[^>]*viewBox="0 0 36 36"/)
   const detailFiles = new Set()
-  for (const locale of ['en', 'ja', 'zh']) {
+  for (const locale of ['en', 'ja']) {
     const meta = JSON.parse(readFileSync(join(pkgDir, 'locale', `${locale}.json`), 'utf8')).meta
     assert.equal(typeof meta.title, 'string')
     assert.ok(meta.title.length > 0)
@@ -419,14 +419,14 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
     assert.ok(imageMatch, 'detail image syntax')
     assert.ok(existsSync(join(pkgDir, 'docs', imageMatch[1])), 'detail image exists')
   }
-  for (const locale of ['en', 'ja', 'zh']) {
+  for (const locale of ['en', 'ja']) {
     const meta = JSON.parse(readFileSync(join(pkgDir, 'locale', 'transport', `${locale}.json`), 'utf8')).meta
     assert.equal(typeof meta.title, 'string')
     assert.ok(meta.title.length > 0, `transport title declared for ${locale}`)
     assert.equal(typeof meta.description, 'string')
     assert.ok(meta.description.length > 0, `transport description declared for ${locale}`)
   }
-  for (const locale of ['en', 'ja', 'zh']) {
+  for (const locale of ['en', 'ja']) {
     const meta = JSON.parse(readFileSync(join(pkgDir, 'locale', 'project-merge', `${locale}.json`), 'utf8')).meta
     assert.equal(typeof meta.title, 'string')
     assert.ok(meta.title.length > 0, `project-merge title declared for ${locale}`)
@@ -8219,8 +8219,10 @@ await test('Client bundle registers the sidebar entry and main page with complet
       return () => {}
     },
     locale: {
-      register(ns, dicts) {
-        localeRegistrations.push({ ns, dicts })
+      register(ns, locale, dictionary) {
+        const registration = localeRegistrations.find(entry => entry.ns === ns)
+        if (registration === undefined) localeRegistrations.push({ ns, dicts: { [locale]: dictionary } })
+        else registration.dicts[locale] = dictionary
         return () => {}
       },
       bind(ns) {
@@ -8252,16 +8254,13 @@ await test('Client bundle registers the sidebar entry and main page with complet
   plugin.apply(ctx)
   assert.equal(localeRegistrations.length, 1)
   assert.equal(localeRegistrations[0].ns, 'multi-host-hub')
-  const { en, ja, zh } = localeRegistrations[0].dicts
+  const { en, ja } = localeRegistrations[0].dicts
   const enKeys = Object.keys(en).sort()
   assert.deepEqual(Object.keys(ja).sort(), enKeys, 'Japanese dictionary key parity')
-  assert.deepEqual(Object.keys(zh).sort(), enKeys, 'Chinese dictionary key parity')
   for (const key of enKeys) {
     assert.ok(typeof en[key] === 'string' && en[key].length > 0, `en.${key} is text`)
     assert.ok(typeof ja[key] === 'string' && ja[key].length > 0, `ja.${key} is text`)
-    assert.ok(typeof zh[key] === 'string' && zh[key].length > 0, `zh.${key} is text`)
     assert.equal((en[key].match(/\{(\w+)\}/g) ?? []).sort().join(','), (ja[key].match(/\{(\w+)\}/g) ?? []).sort().join(','), `placeholder parity for ${key}`)
-    assert.equal((en[key].match(/\{(\w+)\}/g) ?? []).sort().join(','), (zh[key].match(/\{(\w+)\}/g) ?? []).sort().join(','), `placeholder parity for ${key}`)
   }
   const usedKeys = new Set()
   for (const match of source.matchAll(/\bt\(\s*(['"])([^'"]+)\1/g)) usedKeys.add(match[2])
@@ -8900,8 +8899,8 @@ await test('Client sidebar opens remote sessions in the built-in conversation UI
       return typeof disposer === 'function' ? disposer : () => {}
     },
     locale: {
-      register(ns, dicts) {
-        enDict = dicts.en
+      register(ns, locale, dictionary) {
+        if (locale === 'en') enDict = dictionary
         return () => {}
       },
       bind(ns) {
@@ -9183,8 +9182,10 @@ await test('Client new-session host picker selects host workspaces, moves the dr
       return typeof disposer === 'function' ? disposer : () => {}
     },
     locale: {
-      register(ns, value) {
-        dicts.push(value)
+      register(ns, locale, dictionary) {
+        const target = dicts[0] ?? {}
+        target[locale] = dictionary
+        if (dicts.length === 0) dicts.push(target)
         return () => {}
       },
       bind() {
@@ -9383,8 +9384,10 @@ await test('Client probes the transport relay when the marker is present and pro
       return typeof disposer === 'function' ? disposer : () => {}
     },
     locale: {
-      register(ns, value) {
-        dicts.push(value)
+      register(ns, locale, dictionary) {
+        const target = dicts[0] ?? {}
+        target[locale] = dictionary
+        if (dicts.length === 0) dicts.push(target)
         return () => {}
       },
       bind() {
@@ -9594,8 +9597,8 @@ await test('Client marks remote sessions read when opened or shown unread', asyn
         return typeof disposer === 'function' ? disposer : () => {}
       },
       locale: {
-        register(ns, dicts) {
-          enDict = dicts.en
+        register(ns, locale, dictionary) {
+          if (locale === 'en') enDict = dictionary
           return () => {}
         },
         bind() {
@@ -9705,8 +9708,8 @@ await test('Client marks remote sessions read when opened or shown unread', asyn
         return typeof disposer === 'function' ? disposer : () => {}
       },
       locale: {
-        register(ns, dicts) {
-          enDict2 = dicts.en
+        register(ns, locale, dictionary) {
+          if (locale === 'en') enDict2 = dictionary
           return () => {}
         },
         bind() {
@@ -9853,8 +9856,8 @@ await test('Client transcript frames use the remote snapshot shape and ignore re
       return () => {}
     },
     locale: {
-      register(ns, value) {
-        dicts = value
+      register(ns, locale, dictionary) {
+        dicts = { ...dicts, [locale]: dictionary }
         return () => {}
       },
       bind() {

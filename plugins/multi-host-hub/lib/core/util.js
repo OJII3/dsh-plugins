@@ -27,9 +27,7 @@ function normalizeOrigin(raw) {
 }
 function normalizeLocale(raw) {
 	if (typeof raw !== "string") return "en";
-	const lower = raw.trim().toLowerCase();
-	if (lower.startsWith("ja")) return "ja";
-	if (lower.startsWith("zh")) return "zh";
+	if (raw.trim().toLowerCase().startsWith("ja")) return "ja";
 	return "en";
 }
 function readPayload(record) {

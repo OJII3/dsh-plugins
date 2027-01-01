@@ -1,5 +1,5 @@
 import { installNotificationClicks, installVisibilityResponder } from './click.ts'
-import { NS, en, ja, zh } from './locale.ts'
+import { NS, en, ja } from './locale.ts'
 import { PushRow } from './row.tsx'
 import { PushSync, type ClientTarget } from './state.ts'
 
@@ -7,7 +7,7 @@ export const inject = ['slots', 'locale', 'sessions', 'uiWorkspace']
 
 interface ClientContext {
   locale: {
-    register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void
+    register(namespace: string, locale: string, dictionary: Record<string, string>): () => void
     getLocale(): { active: string }
     subscribe(listener: () => void): () => void
   }
@@ -36,7 +36,14 @@ function isEmbeddedCarrier(): boolean {
 
 export function apply(ctx: ClientContext): void {
   if (typeof window === 'undefined' || isEmbeddedCarrier()) return
-  ctx.effect(() => ctx.locale.register(NS, { en, ja, zh }), 'pwa-push: dictionaries')
+  ctx.effect(() => {
+    const disposeEn = ctx.locale.register(NS, 'en', en)
+    const disposeJa = ctx.locale.register(NS, 'ja', ja)
+    return () => {
+      disposeJa()
+      disposeEn()
+    }
+  }, 'pwa-push: dictionaries')
   const controller = new PushSync({
     target: window as unknown as ClientTarget,
     locale: ctx.locale,

@@ -30,7 +30,7 @@ type CopyKey =
   | 'test'
   | 'fallbackTitle'
 
-const COPY: Record<'en' | 'ja' | 'zh', Record<CopyKey, string>> = {
+const COPY: Record<'en' | 'ja', Record<CopyKey, string>> = {
   en: {
     turnCompleted: 'Turn completed',
     turnFailed: 'Turn failed',
@@ -49,15 +49,7 @@ const COPY: Record<'en' | 'ja' | 'zh', Record<CopyKey, string>> = {
     test: 'テスト通知',
     fallbackTitle: 'DeepSeek Harness',
   },
-  zh: {
-    turnCompleted: '回合已完成',
-    turnFailed: '回合失败',
-    approval: '请求批准',
-    question: '等待回答',
-    input: '请求输入',
-    test: '测试通知',
-    fallbackTitle: 'DeepSeek Harness',
-  },
+
 }
 
 const MAX_PUSH_PAYLOAD_BYTES = 3993
@@ -86,7 +78,6 @@ export interface NotificationServiceOptions {
 function copyFor(locale: string): Record<CopyKey, string> {
   const language = locale.toLowerCase().split('-')[0]
   if (language === 'ja') return COPY.ja
-  if (language === 'zh') return COPY.zh
   return COPY.en
 }
 

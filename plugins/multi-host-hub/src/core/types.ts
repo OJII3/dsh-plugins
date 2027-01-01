@@ -15,7 +15,7 @@ export type {
   VisibleSession,
 } from '../protocol/contracts.js'
 
-export type Locale = 'en' | 'ja' | 'zh'
+export type Locale = 'en' | 'ja'
 
 export interface CredentialsService {
   listRecords(): Promise<{ key?: unknown }[]>
