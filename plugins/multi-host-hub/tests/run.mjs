@@ -5639,6 +5639,15 @@ await test('Transport router composes host-wide streams and routes workspace cal
   assert.equal(valuesFor('w1').find(value => value.type === 'environmentRemoved').environmentId, 'mhh:host-1:e3')
   localItem('w1', { type: 'upsert', workspace: workspaceView('lw2', 'le2', '/local/b', 'Local2', ['ls2']) })
   await waitFor(() => valuesFor('w1').some(value => value.type === 'upsert' && value.workspace.workspaceId === 'lw2'), 'local workspace increment passes through unchanged')
+  localItem('w1', { type: 'archived', archivedSessionIds: ['la', 'ls2'] })
+  await waitFor(() => valuesFor('w1').filter(value => value.type === 'archived').length === 2, 'local archived set arrives')
+  assert.deepEqual(valuesFor('w1').filter(value => value.type === 'archived').at(-1).archivedSessionIds, ['la', 'ls2', 'mhh:host-1:s1', 'mhh:host-1:s3'])
+  localItem('w1', { type: 'pinned', pinnedSessionIds: ['lp2'] })
+  await waitFor(() => valuesFor('w1').filter(value => value.type === 'pinned').length === 2, 'local pinned set arrives')
+  assert.deepEqual(valuesFor('w1').filter(value => value.type === 'pinned').at(-1).pinnedSessionIds, ['lp2', 'mhh:host-1:s3'])
+  localItem('w1', { type: 'order', workspaceIds: ['lw2', 'lw1'] })
+  await waitFor(() => valuesFor('w1').some(value => value.type === 'order' && value.workspaceIds[0] === 'lw2'), 'local workspace order arrives')
+  assert.deepEqual(valuesFor('w1').filter(value => value.type === 'order').at(-1).workspaceIds, ['lw2', 'lw1', 'mhh:host-1:w3', 'mhh:host-1:w1'])
 
   rpcResponder = async () => new Response(JSON.stringify({ ok: true, value: { unavailable: [] } }), {
     status: 200,

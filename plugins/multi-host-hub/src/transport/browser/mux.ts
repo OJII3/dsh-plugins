@@ -1128,6 +1128,16 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     if (!isRecord(value) || value.type !== 'baseline' || !isRecord(value.value)) return null
     return virtualizeStructured(value.value, hostId) as Record<string, unknown>
   }
+  const localWorkspaceIncrementFrame = (
+    stream: ComposedStreamState,
+    frame: WorkspaceFollowFrame,
+  ): unknown => {
+    if (frame.type === 'replace') return { type: 'replace', value: mergedWorkspaceBaselineValue(stream) }
+    if (frame.type === 'order') return { type: 'order', workspaceIds: mergedWorkspaceOrder(stream) }
+    if (frame.type === 'archived') return { type: 'archived', archivedSessionIds: mergedArchived(stream) }
+    if (frame.type === 'pinned') return { type: 'pinned', pinnedSessionIds: mergedPinned(stream) }
+    return frame
+  }
   const remoteWorkspaceIncrementFrame = (
     stream: ComposedStreamState,
     hostId: string,
@@ -1417,6 +1427,8 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       if (stream.localWorkspace !== null) {
         applyWorkspaceIncrement(stream.localWorkspace, frame)
         setLocalWorkspacePathsFromSource(stream, stream.localWorkspace)
+        queueComposedValue(stream, localWorkspaceIncrementFrame(stream, frame))
+        return
       }
       queueComposedValue(stream, frame)
       return
