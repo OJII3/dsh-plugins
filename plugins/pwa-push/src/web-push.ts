@@ -1,5 +1,3 @@
-/** Minimal RFC 8030/8291/8292 Web Push sender built on Node crypto. */
-
 import {
   createCipheriv,
   createECDH,
@@ -35,7 +33,6 @@ export function generateVapidKeys(): VapidKeys {
   }
 }
 
-/** Build the VAPID authorization JWT for one push endpoint. */
 export function vapidJwt(endpoint: string, subject: string, keys: VapidKeys): string {
   const now = Math.floor(Date.now() / 1000)
   const header = base64Url(Buffer.from(JSON.stringify({ typ: 'JWT', alg: 'ES256' })))
@@ -90,7 +87,6 @@ export function encryptPayload(plaintext: string, subscription: PushSubscription
   return Buffer.concat([header, ciphertext, cipher.getAuthTag()])
 }
 
-/** Send one encrypted payload to one browser subscription. */
 export async function sendPush(
   subscription: PushSubscriptionJson,
   payload: string,
@@ -120,17 +116,15 @@ export async function sendPush(
     return { ok: false, error: error instanceof Error ? error.name : 'request failed' }
   }
   if (response.status === 201 || response.status === 202) {
-    try {
-      await response.body?.cancel()
-    } catch {
-      // The push service already accepted the message.
-    }
+    await discardBody(response)
     return { ok: true, status: response.status }
   }
+  await discardBody(response)
+  return { ok: false, status: response.status, error: `push service returned ${response.status}` }
+}
+
+async function discardBody(response: Response): Promise<void> {
   try {
     await response.body?.cancel()
-  } catch {
-    // The status is all the diagnostic this sender retains.
-  }
-  return { ok: false, status: response.status, error: `push service returned ${response.status}` }
+  } catch {}
 }

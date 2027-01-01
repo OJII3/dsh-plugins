@@ -575,7 +575,6 @@ describe('plugin', () => {
     const session = createSession('s1')
     const agent = harness.createAgent(session)
     harness.emitSync('agent/inbox/inserted', { agent, message: { id: 'm1' } })
-    // Real order: inbox/inserted -> wakeDriver -> turn/start -> preStep model.current().
     harness.recordSessionEvent(session, { type: 'turn/start', data: { turn: 1 } })
 
     expect(session.events.map(event => event.type)).toEqual(['model/selection', 'turn/start'])
@@ -675,8 +674,6 @@ describe('plugin', () => {
     harness.recordSessionEvent(other, { type: 'model/selection', data: { provider: 'p', model: 'new' } })
     await flush()
     expect(harness.memory('w1')).toEqual({ provider: 'p', model: 'new' })
-    // The blank live session is updated when the workspace memory changes,
-    // before it is reused.
     expect(blank.events.at(-1)).toEqual({ type: 'model/selection', data: { provider: 'p', model: 'new' } })
     expect(harness.appliedSelection('s1')).toEqual({ provider: 'p', model: 'new' })
 
@@ -756,8 +753,6 @@ describe('plugin', () => {
     await flush()
     expect(harness.appliedSelection('s1')).toEqual({ provider: 'p', model: 'old' })
 
-    // Once the session has started a turn it is no longer eligible for memory
-    // updates, so it keeps using the plugin-applied old model.
     harness.recordSessionEvent(session, { type: 'turn/start', data: { turn: 1 } })
 
     const other = createSession('s2')
@@ -773,8 +768,6 @@ describe('plugin', () => {
     expect(harness.memory('w1')).toEqual({ provider: 'p', model: 'new' })
     expect(harness.appliedSelection('s1')).toEqual({ provider: 'p', model: 'old' })
 
-    // A second header in the same session (for example after a resume or a
-    // header change) must not overwrite the newer memory either.
     harness.recordSessionEvent(session, {
       type: 'request/header',
       data: { header: { config: { provider: 'p', model: 'old' } } },
@@ -783,8 +776,6 @@ describe('plugin', () => {
     expect(harness.memory('w1')).toEqual({ provider: 'p', model: 'new' })
     expect(harness.appliedSelection('s1')).toEqual({ provider: 'p', model: 'old' })
 
-    // The session is now used (requested=true), so retaining the marker does
-    // not make it replaceable by a later memory change.
     harness.recordSessionEvent(other, { type: 'model/selection', data: { provider: 'p', model: 'newer' } })
     await flush()
     harness.emitSync('agent/inbox/inserted', { agent, message: { id: 'm2' } })

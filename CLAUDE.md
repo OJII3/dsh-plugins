@@ -21,8 +21,6 @@ Default to using Bun instead of Node.js.
 
 ## Testing
 
-Use `bun test` to run tests.
-
 ```ts#index.test.ts
 import { test, expect } from "bun:test";
 
@@ -56,7 +54,6 @@ Bun.serve({
       },
     },
   },
-  // optional websocket support
   websocket: {
     open: (ws) => {
       ws.send("Hello, world!");
@@ -64,9 +61,7 @@ Bun.serve({
     message: (ws, message) => {
       ws.send(message);
     },
-    close: (ws) => {
-      // handle close
-    }
+    close: (ws) => {},
   },
   development: {
     hmr: true,

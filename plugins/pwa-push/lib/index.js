@@ -18,7 +18,6 @@ function virtualSessionId(hostId, sessionId) {
 }
 
 // src/hub.ts
-/** Hub-side remote turn and input-request observation for push notifications. */
 const SUMMARY_TTL_MS = 3e4;
 const RECONCILE_INTERVAL_MS = 6e4;
 const SEEN_INPUT_TTL_MS = 6e5;
@@ -34,6 +33,11 @@ function sleep(ms, signal) {
 		}
 		signal.addEventListener("abort", done, { once: true });
 	});
+}
+function cancelStream(stream) {
+	try {
+		stream?.cancel();
+	} catch {}
 }
 function parseSessionInfo(row) {
 	if (!isRecord(row)) return void 0;
@@ -54,7 +58,6 @@ function parseSessionInfo(row) {
 		}
 	};
 }
-/** Watches remote Session completions and pending inputs while the hub Host runs. */
 var HubNotificationBridge = class {
 	options;
 	watchers = /* @__PURE__ */ new Map();
@@ -126,9 +129,7 @@ var HubNotificationBridge = class {
 		if (entry === void 0) return;
 		entry.stopped = true;
 		entry.controller.abort();
-		try {
-			entry.stream?.cancel();
-		} catch {}
+		cancelStream(entry.stream);
 		this.watchers.delete(hostId);
 	}
 	async runWatcher(hostId, entry) {
@@ -140,9 +141,7 @@ var HubNotificationBridge = class {
 			try {
 				stream = await remote.openEvents(randomUUID(), entry.controller.signal);
 				if (entry.stopped || this.stopped) {
-					try {
-						stream.cancel();
-					} catch {}
+					cancelStream(stream);
 					break;
 				}
 				entry.stream = stream;
@@ -172,9 +171,7 @@ var HubNotificationBridge = class {
 				}
 			} finally {
 				if (entry.stream === stream) entry.stream = null;
-				try {
-					stream?.cancel();
-				} catch {}
+				cancelStream(stream);
 			}
 			if (entry.stopped || this.stopped) break;
 			attempt = Math.min(attempt + 1, 5);
@@ -287,7 +284,6 @@ var HubNotificationBridge = class {
 };
 
 // src/web-push.ts
-/** Minimal RFC 8030/8291/8292 Web Push sender built on Node crypto. */
 function base64Url(bytes) {
 	return Buffer.from(bytes).toString("base64url");
 }
@@ -300,7 +296,6 @@ function generateVapidKeys() {
 		privateKey: base64Url(ecdh.getPrivateKey())
 	};
 }
-/** Build the VAPID authorization JWT for one push endpoint. */
 function vapidJwt(endpoint, subject, keys) {
 	const now = Math.floor(Date.now() / 1e3);
 	const input = `${base64Url(Buffer.from(JSON.stringify({
@@ -365,7 +360,6 @@ function encryptPayload(plaintext, subscription) {
 		cipher.getAuthTag()
 	]);
 }
-/** Send one encrypted payload to one browser subscription. */
 async function sendPush(subscription, payload, keys, subject, ttlSeconds, timeoutMs, fetchImpl = fetch) {
 	const body = encryptPayload(payload, subscription);
 	let response;
@@ -390,26 +384,26 @@ async function sendPush(subscription, payload, keys, subject, ttlSeconds, timeou
 		};
 	}
 	if (response.status === 201 || response.status === 202) {
-		try {
-			await response.body?.cancel();
-		} catch {}
+		await discardBody(response);
 		return {
 			ok: true,
 			status: response.status
 		};
 	}
-	try {
-		await response.body?.cancel();
-	} catch {}
+	await discardBody(response);
 	return {
 		ok: false,
 		status: response.status,
 		error: `push service returned ${response.status}`
 	};
 }
+async function discardBody(response) {
+	try {
+		await response.body?.cancel();
+	} catch {}
+}
 
 // src/notify.ts
-/** Builds localized notification payloads and delivers them through Web Push. */
 const COPY = {
 	en: {
 		turnCompleted: "Turn completed",
@@ -502,7 +496,6 @@ function buildPayload(draft, locale, titleMaxBytes) {
 	}
 	return Buffer.byteLength(json, "utf8") > MAX_PUSH_PAYLOAD_BYTES ? void 0 : json;
 }
-/** Delivers notification drafts to every stored browser subscription. */
 var NotificationService = class {
 	options;
 	pending = /* @__PURE__ */ new Set();
@@ -571,7 +564,6 @@ var NotificationService = class {
 };
 
 // src/store.ts
-/** Credentials-backed VAPID keys and Web Push subscriptions. */
 const SCOPE = "pwa-push";
 const SUBSCRIPTION_PREFIX = `${SCOPE}/sub-`;
 const VAPID_KEY = `${SCOPE}/vapid`;
@@ -667,7 +659,6 @@ function parseRecord(value) {
 		updatedAt
 	};
 }
-/** Stores one Web Push subscription per endpoint. */
 var PushSubscriptionStore = class {
 	credentials;
 	logger;
@@ -729,7 +720,6 @@ function validVapidKeys(value) {
 	const priv = decodeBase64Url(privateKey);
 	return pub?.length === 65 && pub[0] === 4 && priv?.length === 32;
 }
-/** Loads or creates the Host VAPID key pair under one credentials record. */
 var VapidKeyStore = class {
 	credentials;
 	constructor(credentials) {
@@ -758,8 +748,6 @@ var VapidKeyStore = class {
 };
 
 // src/triggers.ts
-/** Local main-agent turn completion and input-request triggers. */
-/** Observes local Session events and emits one notification per finished agent interval or pending input. */
 var LocalNotificationTriggers = class {
 	options;
 	running = /* @__PURE__ */ new Set();
@@ -856,7 +844,6 @@ var LocalNotificationTriggers = class {
 };
 
 // src/index.ts
-/** Self-contained Web Push notifications for local and Multi-host hub Sessions. */
 const SUBJECT = "https://github.com/OJII3/dsh-plugins";
 const TTL_SECONDS = 86400;
 const TITLE_MAX_BYTES = 120;
@@ -864,9 +851,7 @@ const SEND_TIMEOUT_MS = 1e4;
 const MAX_SUBSCRIPTIONS = 32;
 const INPUT_DELAY_MS = 1500;
 const MAX_BODY_BYTES = 65536;
-/** Stable plugin name. */
 const name = "pwa-push";
-/** Host services required by the PWA push plugin. */
 const inject = ["connection", "credentials"];
 var HttpError = class extends Error {
 	status;

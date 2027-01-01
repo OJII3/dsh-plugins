@@ -15,10 +15,6 @@ The plugin relies on the built-in `ui-layout` and `ui-sidebar` DOM: the frame's 
 
 Install from the custom plugin index, or use **Plugins → Add plugin** with the absolute path to this directory. No configuration is required.
 
-## How it works
-
-The client module injects the `layout` service and registers two effects on the plugin context: an injected stylesheet for the full-width drawer rule and document-level touch listeners. On release it waits one animation frame and checks the frame's current collapsed state before calling `ctx.layout.toggleSidebar()`, so it does not toggle twice when the layout already handled the gesture. If the frame gains `data-sidebar-swiping` during a drag, a layout with its own swipe implementation is present; the plugin then stops writing styles and lets the layout finish the gesture, so that implementation's behavior takes precedence.
-
 ## Limits
 
 - Gestures begin inside the main content for opening and inside the sidebar for closing; a swipe that starts on the header opener, another overlay, or an input control is ignored.

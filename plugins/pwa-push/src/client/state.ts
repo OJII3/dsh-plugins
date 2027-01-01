@@ -1,5 +1,3 @@
-/** Browser-side Web Push subscription lifecycle for the local Host. */
-
 import {
   INFO_PATH,
   SUBSCRIBE_PATH,
@@ -69,7 +67,7 @@ interface SentSubscription {
   locale: string
 }
 
-function storageGet(storage: Storage | undefined, key: string): string | undefined {
+function tryStorageGet(storage: Storage | undefined, key: string): string | undefined {
   if (storage === undefined) return undefined
   try {
     const value = storage.getItem(key)
@@ -79,13 +77,11 @@ function storageGet(storage: Storage | undefined, key: string): string | undefin
   }
 }
 
-function storageSet(storage: Storage | undefined, key: string, value: string): void {
+function tryStorageSet(storage: Storage | undefined, key: string, value: string): void {
   if (storage === undefined) return
   try {
     storage.setItem(key, value)
-  } catch {
-    // Storage refusal keeps the preference in memory for this page only.
-  }
+  } catch {}
 }
 
 function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> | undefined {
@@ -181,7 +177,6 @@ function installHintOf(target: ClientTarget): boolean {
   return target.document.defaultView?.matchMedia?.('(display-mode: standalone)').matches !== true
 }
 
-/** Owns the local preference, PushManager subscription, and Host registration. */
 export class PushSync {
   private readonly supported: boolean
   private readonly storage: Storage | undefined
@@ -234,9 +229,7 @@ export class PushSync {
     for (const listener of [...this.listeners]) {
       try {
         listener()
-      } catch {
-        // A subscriber failure stays with the subscriber.
-      }
+      } catch {}
     }
   }
 
@@ -268,9 +261,7 @@ export class PushSync {
           stopPermission = () => { status.removeEventListener('change', onChange) }
         }, () => {})
       }
-    } catch {
-      // Browsers without the Permissions API refresh on focus and visibility instead.
-    }
+    } catch {}
     target.document.addEventListener('visibilitychange', onVisibility)
     target.addEventListener('focus', onFocus)
     target.addEventListener('online', onOnline)
@@ -486,13 +477,9 @@ export class PushSync {
           const subscription = await registration.pushManager.getSubscription()
           if (subscription !== null) await subscription.unsubscribe()
           await registration.unregister()
-        } catch {
-          // A stale registration is best-effort cleanup only.
-        }
+        } catch {}
       }
-    } catch {
-      // Browsers without registration enumeration keep their existing registrations.
-    }
+    } catch {}
   }
 
   private async fetchInfo(): Promise<InfoResponse> {
@@ -544,10 +531,10 @@ export class PushSync {
   }
 
   private readPreference(): boolean {
-    return storageGet(this.storage, PREFERENCE_KEY) !== '0'
+    return tryStorageGet(this.storage, PREFERENCE_KEY) !== '0'
   }
 
   private writePreference(value: boolean): void {
-    storageSet(this.storage, PREFERENCE_KEY, value ? '1' : '0')
+    tryStorageSet(this.storage, PREFERENCE_KEY, value ? '1' : '0')
   }
 }

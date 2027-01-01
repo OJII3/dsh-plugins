@@ -1,5 +1,3 @@
-/** Translate OpenAI-compatible chat completion chunks into the Harness stream protocol. */
-
 import { EMPTY_RESPONSE_CODE, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { SseEvent } from './sse.ts'

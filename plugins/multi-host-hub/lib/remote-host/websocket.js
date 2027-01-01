@@ -5,7 +5,6 @@ import { createHash, randomBytes } from "node:crypto";
 // src/remote-host/websocket.ts
 /**
 * Minimal RFC 6455 WebSocket client for authenticated Host-to-Host requests.
-* permessage-deflate is never offered, so the peer keeps frames uncompressed.
 */
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const OPCODE = {

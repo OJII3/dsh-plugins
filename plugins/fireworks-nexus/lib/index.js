@@ -5,8 +5,6 @@ import z from "@deepseek-ai/schemastery";
 import { credentialRef, isCredentialRefName, normalizeApiKey, resolveCredentialRef } from "@deepseek-ai/dsh-credentials";
 
 // src/images.ts
-/** Deterministic request-image preparation and budget checks for Fireworks Nexus. */
-/** Resolve the request-image target for one source under the route's image limits. */
 function imageRequestTargetFor(snapshot, image) {
 	const dimensions = requestImageDimensions(image.width, image.height, snapshot.requestImagePixelBudget);
 	const capped = longEdgeDimensions(dimensions.width, dimensions.height, snapshot.requestImageMaxDimension);
@@ -17,7 +15,6 @@ function imageRequestTargetFor(snapshot, image) {
 		imageTargetBytes: snapshot.requestImageLimitBytes
 	};
 }
-/** Project offloaded images and prepare retained request versions within the route budget. */
 async function prepareImages(history, snapshot, model, attachments, resolveImageAccess, signal) {
 	const access = (ref) => attachments === void 0 ? void 0 : resolveImageAccess(attachments, ref);
 	const messages = projectOffloadedImages(history, (ref) => offloadedImageText(ref, access(ref)));
@@ -44,7 +41,6 @@ async function prepareImages(history, snapshot, model, attachments, resolveImage
 }
 
 // src/model-info.ts
-/** Model metadata and reasoning effort presentation. */
 function effortDisplayName(id) {
 	switch (id) {
 		case "off": return "Off";
@@ -98,7 +94,6 @@ function modelInfo(snapshot, provider, model) {
 }
 
 // src/serialize.ts
-/** Map harness history and tools to an OpenAI-compatible Chat Completions body. */
 function unsupported(detail) {
 	throw new LlmError(`Fireworks Nexus cannot represent ${detail}`, "UNSUPPORTED_CONTENT");
 }
@@ -351,7 +346,6 @@ function serialize(options, snapshot, model, history, versions, access) {
 }
 
 // src/sse.ts
-/** Incremental SSE framing for OpenAI-compatible chat completion streams. */
 /** Decode complete SSE frames, ignoring comments and keepalives. */
 async function* parseSse(body) {
 	const reader = body.getReader();
@@ -432,7 +426,6 @@ async function* parseSse(body) {
 }
 
 // src/transport.ts
-/** Normalize Fireworks Nexus HTTP and in-band errors into provider-neutral failures. */
 /**
 * Merge configured provider headers beneath the headers the adapter owns:
 * attribution, content type, accept, and authorization always win.
@@ -445,7 +438,6 @@ function mergeProviderHeaders(base, configured) {
 }
 const REQUEST_ID_HEADERS = ["request-id", "x-request-id"];
 const TRACE_ID_HEADER = "x-firerouter-trace-id";
-/** Read the identifiers the endpoint assigned to one HTTP response. */
 function responseIdentity(headers) {
 	const requestId = REQUEST_ID_HEADERS.map((name) => headers?.get(name)).find((value) => typeof value === "string" && value.length > 0);
 	const traceId = headers?.get(TRACE_ID_HEADER);
@@ -501,7 +493,6 @@ async function readBoundedText(response, maxBytes, url, code) {
 	}
 	return new TextDecoder().decode(bytes);
 }
-/** Error code, type, and message text of one decoded provider error body. */
 function providerErrorDetail(raw) {
 	const envelope = record$1(raw);
 	if (envelope === void 0) return "";
@@ -513,7 +504,6 @@ function providerErrorDetail(raw) {
 		error.message
 	].filter((value) => typeof value === "string" && value.length > 0).join(" ");
 }
-/** Classify a provider error without trusting arbitrary response fields. */
 function providerError(raw, status, headers, cause) {
 	const envelope = record$1(raw);
 	const error = record$1(envelope?.error) ?? (envelope?.error === void 0 ? envelope : void 0);
@@ -553,7 +543,6 @@ function providerError(raw, status, headers, cause) {
 }
 
 // src/translate.ts
-/** Translate OpenAI-compatible chat completion chunks into the Harness stream protocol. */
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -836,7 +825,6 @@ async function* translate(events, model, identity = {}) {
 }
 
 // src/adapter.ts
-/** Direct-fetch Fireworks Nexus LLM adapter using OpenAI-compatible Chat Completions. */
 const MAX_ERROR_BODY_BYTES = 65536;
 function isTimeoutError(error) {
 	if (error instanceof Error) {
@@ -847,6 +835,25 @@ function isTimeoutError(error) {
 }
 function isHeaderSafeSessionId(value) {
 	return value.trim().length > 0 && /^[\x20-\x7e]+$/.test(value);
+}
+function parseJsonOrUndefined(text) {
+	if (text.length === 0) return void 0;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return;
+	}
+}
+async function readErrorBody(response, url, signal, identity) {
+	try {
+		return await readBoundedText(response, MAX_ERROR_BODY_BYTES, url, "TRANSPORT");
+	} catch (error) {
+		if (signal?.aborted) throw new LlmError("Fireworks Nexus request aborted", "ABORTED", {
+			cause: error,
+			...identity
+		});
+		return "";
+	}
 }
 var FireworksNexusAdapter = class extends LlmAdapter {
 	dependencies;
@@ -924,19 +931,8 @@ var FireworksNexusAdapter = class extends LlmAdapter {
 		const identity = responseIdentity(response.headers);
 		try {
 			if (!response.ok) {
-				let text = "";
-				try {
-					text = await readBoundedText(response, MAX_ERROR_BODY_BYTES, url, "TRANSPORT");
-				} catch (error) {
-					if (options.signal?.aborted) throw new LlmError("Fireworks Nexus request aborted", "ABORTED", {
-						cause: error,
-						...identity
-					});
-				}
-				let raw;
-				try {
-					raw = text.length > 0 ? JSON.parse(text) : void 0;
-				} catch (_nonJsonGatewayError) {}
+				const text = await readErrorBody(response, url, options.signal, identity);
+				const raw = parseJsonOrUndefined(text);
 				throw providerError(raw, response.status, response.headers, text.length > 0 ? new Error(text) : void 0);
 			}
 			if (response.body === null) throw new LlmError("Fireworks Nexus returned no response body", "EMPTY_RESPONSE", identity);
@@ -1049,7 +1045,6 @@ const DEFAULT_MODEL_PROFILES = DEFAULT_MODELS.map(({ inputModalities, reasoningE
 }));
 
 // src/config.ts
-/** Plugin configuration schema, volatile value reading, and validation. */
 const reasoningEffortsValueSchema = z.union([z.string(), z.const(null)]);
 const reasoningEffortsSchema = z.union([
 	z.const(false),
@@ -1142,7 +1137,6 @@ function plainOptions(config) {
 		serviceTier: readValue(config.serviceTier)
 	};
 }
-/** Validate and normalize the configured endpoint base URL. */
 function normalizeBaseURL(raw, code = "INVALID_CONFIG") {
 	const trimmed = raw.trim().replace(/\/+$/, "");
 	let parsed;
@@ -1236,7 +1230,6 @@ function resolveModels(rawModels, defaultContextWindow, defaultMaxTokens, defaul
 		};
 	});
 }
-/** Resolve and validate one complete configuration snapshot. */
 function resolveConfig(options) {
 	const apiKeyEnv = options.apiKeyEnv ?? "FIREWORKS_NEXUS_API_KEY";
 	if (typeof apiKeyEnv !== "string" || !isCredentialRefName(apiKeyEnv)) throw new LlmError("fireworks-nexus: apiKeyEnv must be a credential reference name such as FIREWORKS_NEXUS_API_KEY", "INVALID_CONFIG");
@@ -1312,7 +1305,6 @@ async function resolveFireworksApiKey(ctx, apiKeyEnv) {
 }
 
 // src/discovery.ts
-/** Model discovery against an OpenAI-compatible GET /models endpoint. */
 const MAX_DISCOVERY_BYTES = 4194304;
 function record(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
@@ -1358,7 +1350,6 @@ function readListing(body, snapshot) {
 	}
 	return models;
 }
-/** Interrogate one Fireworks-compatible endpoint for its advertised models. */
 async function discoverModels(request, signal, options) {
 	if (request.provider === "fireworks-nexus") return options.snapshot.models.map((model) => ({
 		id: model.id,
@@ -1532,10 +1523,13 @@ function retriggerPiAi(ctx) {
 		});
 	}
 }
+function validateMountedConfig(config) {
+	resolveConfig(plainOptions(config));
+}
 function apply(ctx, config) {
 	const settingsNs = ctx.fiber?.entry?.options?.id ?? "fireworks-nexus";
 	const read = () => resolveConfig(plainOptions(config));
-	read();
+	validateMountedConfig(config);
 	const adapter = new FireworksNexusAdapter({
 		config: read,
 		resolveApiKey: (snapshot) => resolveFireworksApiKey(ctx, snapshot.apiKeyEnv),

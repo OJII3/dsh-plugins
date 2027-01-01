@@ -1,35 +1,15 @@
 import { Buffer } from "node:buffer";
 
 // src/helpers.ts
-/**
-* Pure helpers for the project-model-memory plugin. Kept free of DSH package
-* imports so the bundle stays dependency-free; the plugin consumes the DSH
-* services through `ctx`.
-*/
-/** Storage domain name; must match the storage layer's unit-name rule. */
 const DOMAIN_NAME = "project_model_memory";
-/** Table keyed by encoded workspace id. */
 const WORKSPACE_TABLE_NAME = "workspaces";
-/** Table keyed by encoded session id recording the selection this plugin applied. */
 const APPLIED_TABLE_NAME = "applied_sessions";
-/** The Workspace registry owns the `workspace` domain and its `workspaces` table. */
 const WORKSPACE_DOMAIN = "workspace";
 const WORKSPACE_TABLE = "workspaces";
-/** Host-only session projection key used to tell whether a session is still unused. */
 const USED_PROJECTION_KEY = "projectModelMemoryUsed";
-/**
-* Encode an arbitrary id as a path-safe storage key. The storage layer's
-* per-record layout requires keys matching `[a-zA-Z0-9_-]+`, while Session ids
-* are unvalidated branded strings.
-*/
 function storageKey(id) {
 	return Buffer.from(String(id), "utf8").toString("base64url");
 }
-/**
-* Normalize one untrusted model selection from an event, a request header, or
-* stored data. Absent or malformed fields are rejected so a bad value never
-* reaches the Agent model selection.
-*/
 function normalizeSelection(value) {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return void 0;
 	const { provider, model, reasoningEffort } = value;
@@ -45,19 +25,10 @@ function normalizeSelection(value) {
 		reasoningEffort
 	};
 }
-/**
-* Compare two selections exactly, treating an absent reasoning effort as its
-* own value (the Agent model selection contract).
-*/
 function sameSelection(left, right) {
 	if (left === null || left === void 0 || right === null || right === void 0) return false;
 	return left.provider === right.provider && left.model === right.model && left.reasoningEffort === right.reasoningEffort;
 }
-/**
-* Extract a model selection from a `request/header` event, omitting a
-* reasoning effort the adapter defaulted (mirroring the Agent's own selection
-* projection, so a defaulted effort is never pinned as a choice).
-*/
 function selectionFromRequestHeader(data) {
 	if (data === null || typeof data !== "object") return void 0;
 	const header = data.header;
@@ -74,26 +45,15 @@ function selectionFromRequestHeader(data) {
 		reasoningEffort: defaultedEffort ? void 0 : configRecord.reasoningEffort
 	});
 }
-/**
-* Extract the selection a session event records. Other event types are
-* ignored cheaply so the session-wide listener stays cheap.
-*/
 function selectionFromSessionEvent(event) {
 	if (event === null || typeof event !== "object") return void 0;
 	const record = event;
 	if (record.type === "model/selection") return normalizeSelection(record.data);
 	if (record.type === "request/header") return selectionFromRequestHeader(record.data);
 }
-/**
-* Key one catalog membership check by provider and model.
-*/
 function catalogKey(selection) {
 	return `${selection.provider}\u0000${selection.model}`;
 }
-/**
-* Build a schema object compatible with the runtime's Zod usage (`parse`) and
-* Zod's `safeParse` shape.
-*/
 function makeSchema(validate) {
 	const schema = {
 		safeParse(value) {
@@ -117,9 +77,6 @@ function makeSchema(validate) {
 	};
 	return schema;
 }
-/**
-* Build a validation error carrying a Zod-like `issues` array.
-*/
 function schemaError(message) {
 	const error = new Error(message);
 	error.name = "SchemaError";
@@ -129,17 +86,11 @@ function schemaError(message) {
 	}];
 	return error;
 }
-/**
-* Validate one stored selection record at the storage-domain boundary.
-*/
 const SELECTION_VALUE_SCHEMA = makeSchema((value) => {
 	const selection = normalizeSelection(value);
 	if (selection === void 0) throw schemaError("invalid model selection record");
 	return selection;
 });
-/**
-* Normalize one stored plugin-applied record.
-*/
 function normalizeAppliedRecord(value) {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return void 0;
 	const record = value;
@@ -151,21 +102,11 @@ function normalizeAppliedRecord(value) {
 		selection
 	};
 }
-/**
-* Validate one stored plugin-applied record at the storage-domain boundary.
-*/
 const APPLIED_RECORD_SCHEMA = makeSchema((value) => {
 	const record = normalizeAppliedRecord(value);
 	if (record === void 0) throw schemaError("invalid applied model record");
 	return record;
 });
-/**
-* Domain declaration passed to `ctx.storageDomain.open`. Constructed directly
-* instead of importing `defineDomain` so the bundle needs no dependencies; the
-* runtime contract is name, version, layout, and table schemas. Records are
-* individually disposable derived data, so the per-record layout makes
-* `backup-and-skip` effective.
-*/
 const DOMAIN_SPEC = {
 	name: DOMAIN_NAME,
 	version: 1,
@@ -176,10 +117,6 @@ const DOMAIN_SPEC = {
 		[APPLIED_TABLE_NAME]: { valueSchema: APPLIED_RECORD_SCHEMA }
 	}
 };
-/**
-* Validate the plugin's host-only projection state at the persisted-cache
-* boundary.
-*/
 const USED_STATE_SCHEMA = makeSchema((value) => {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) throw schemaError("invalid project-model-memory state");
 	const record = value;
@@ -196,12 +133,6 @@ const USED_STATE_SCHEMA = makeSchema((value) => {
 		started: record.started
 	};
 });
-/**
-* Host-only projection folding the latest explicit model choice, whether a
-* model request was recorded, and whether a turn ever started. It lets the
-* plugin distinguish unused sessions, plugin-applied choices on blank
-* sessions, and sessions that are no longer safe to change.
-*/
 const USED_PROJECTION_DEFINITION = {
 	key: USED_PROJECTION_KEY,
 	stateVersion: 2,
@@ -213,9 +144,6 @@ const USED_PROJECTION_DEFINITION = {
 			started: false
 		};
 	},
-	/**
-	* Same reference when the event is ignored.
-	*/
 	apply(state, event) {
 		if (event === null || typeof event !== "object") return state;
 		const record = event;
@@ -239,35 +167,21 @@ const USED_PROJECTION_DEFINITION = {
 		return state;
 	}
 };
-/**
-* Whether a projection state describes an unused session.
-*/
 function isUnusedState(state) {
 	if (state === null || typeof state !== "object") return false;
 	const record = state;
 	return record.selection === null && record.requested === false && record.started === false;
 }
-/**
-* Whether a session recorded an explicit model choice.
-*/
 function hasRecordedSelection(state) {
 	if (state === null || typeof state !== "object") return false;
 	const record = state;
 	return record.selection !== null && record.selection !== void 0;
 }
-/**
-* Whether the latest recorded choice equals one selection.
-*/
 function selectionMatchesState(state, selection) {
 	if (state === null || typeof state !== "object") return false;
 	const recorded = state.selection;
 	return recorded !== null && recorded !== void 0 && sameSelection(recorded, selection);
 }
-/**
-* Whether a session is a blank session whose only choice is the selection this
-* plugin applied. Such a session may be updated to the workspace's newer
-* remembered model when it is reused or resumed.
-*/
 function isReplaceableAppliedState(state, appliedSelection) {
 	if (state === null || typeof state !== "object") return false;
 	const record = state;
@@ -276,9 +190,6 @@ function isReplaceableAppliedState(state, appliedSelection) {
 	if (appliedSelection === null || appliedSelection === void 0) return false;
 	return sameSelection(record.selection, appliedSelection);
 }
-/**
-* Whether the session's latest choice is one this plugin applied.
-*/
 function isPluginAppliedSelection(state, appliedSelection) {
 	if (state === null || typeof state !== "object") return false;
 	const recorded = state.selection;
@@ -286,18 +197,10 @@ function isPluginAppliedSelection(state, appliedSelection) {
 	if (appliedSelection === null || appliedSelection === void 0) return false;
 	return sameSelection(recorded, appliedSelection);
 }
-/**
-* Policy for `agent/created`: fresh sessions and history-less resumes may
-* inherit the workspace model; used sessions and clear/compact lifecycles may
-* not be overwritten.
-*/
 function canApplyOnCreated(source, eligible) {
 	if (!eligible) return false;
 	return source === "startup" || source === "resume";
 }
-/**
-* Extract a newly written workspace record from a `domain/changed` payload.
-*/
 function workspacePutFromChange(change) {
 	if (change === null || typeof change !== "object") return void 0;
 	const record = change;
@@ -312,9 +215,6 @@ function workspacePutFromChange(change) {
 		sessionIds
 	};
 }
-/**
-* Extract the deleted workspace id from a `domain/changed` payload.
-*/
 function workspaceDeleteFromChange(change) {
 	if (change === null || typeof change !== "object") return void 0;
 	const record = change;
@@ -322,9 +222,6 @@ function workspaceDeleteFromChange(change) {
 	if (typeof record.key !== "string" || record.key.length === 0) return void 0;
 	return record.key;
 }
-/**
-* Extract deleted session ids from a `workspace/session-deleted` payload.
-*/
 function deletedSessionIds(request) {
 	if (request === null || typeof request !== "object") return [];
 	const raw = request.sessionIds;
@@ -332,22 +229,13 @@ function deletedSessionIds(request) {
 }
 
 // src/index.ts
-/**
-* Project model memory: remembers the last model explicitly chosen in each
-* Workspace and selects it automatically when a new or blank Session starts in
-* that Workspace.
-*/
 const name = "project-model-memory";
 const inject = [
 	"storageDomain",
 	"sessionProjections",
 	"llm"
 ];
-/** How long a provider catalog result is refreshed in the background. */
 const CATALOG_TTL_MS = 3e4;
-/**
-* Mount the plugin.
-*/
 async function apply(ctx) {
 	const domain = await ctx.storageDomain.open(DOMAIN_SPEC);
 	try {
@@ -357,9 +245,6 @@ async function apply(ctx) {
 		throw error;
 	}
 }
-/**
-* Register the projection, listeners, and storage lifecycle on an opened domain.
-*/
 async function mount(ctx, domain) {
 	const workspaceTable = domain.table(WORKSPACE_TABLE_NAME);
 	const appliedTable = domain.table(APPLIED_TABLE_NAME);
@@ -372,9 +257,6 @@ async function mount(ctx, domain) {
 	const logWarn = (message) => {
 		ctx.logger.warn(`project-model-memory: ${message}`);
 	};
-	/**
-	* What failed.
-	*/
 	const ignoreRejection = (label, promise) => {
 		promise.catch((error) => logWarn(`${label} failed: ${String(error)}`));
 	};
@@ -395,11 +277,6 @@ async function mount(ctx, domain) {
 			logWarn(`failed to close storage domain: ${String(error)}`);
 		}
 	}, "project-model-memory.storage");
-	/**
-	* Serialize every storage mutation so a compare-then-write cannot interleave
-	* with another observation or cleanup. Tasks accepted before disposal still
-	* run; new tasks are refused by the callers.
-	*/
 	const enqueue = (task) => {
 		const run = async () => {
 			try {
@@ -413,11 +290,6 @@ async function mount(ctx, domain) {
 	const catalogEntries = /* @__PURE__ */ new Map();
 	const catalogChecks = /* @__PURE__ */ new Map();
 	const catalogErrorLogged = /* @__PURE__ */ new Set();
-	/**
-	* Read the last confirmed catalog result, even when its refresh interval has
-	* elapsed. A stale result keeps synchronous application working while
-	* `warmCatalog` refreshes it in the background.
-	*/
 	const readCatalog = (selection) => {
 		const entry = catalogEntries.get(catalogKey(selection));
 		return entry === void 0 ? void 0 : entry.valid;
@@ -426,12 +298,6 @@ async function mount(ctx, domain) {
 		const entry = catalogEntries.get(catalogKey(selection));
 		return entry !== void 0 && Date.now() - entry.checkedAt < CATALOG_TTL_MS;
 	};
-	/**
-	* Ask the LLM service whether a selection is currently in its provider's
-	* catalog. Concurrent checks of the same route share one request. A failure
-	* is not cached as "not in catalog"; it is logged once per route until a
-	* later check succeeds.
-	*/
 	const checkCatalog = (selection) => {
 		const key = catalogKey(selection);
 		const pending = catalogChecks.get(key);
@@ -458,15 +324,9 @@ async function mount(ctx, domain) {
 		catalogChecks.set(key, check);
 		return check;
 	};
-	/**
-	* Start a background catalog refresh when the cached result is missing or stale.
-	*/
 	const warmCatalog = (selection) => {
 		if (!isCatalogFresh(selection)) ignoreRejection("catalog check", checkCatalog(selection));
 	};
-	/**
-	* Read the remembered selection for one workspace.
-	*/
 	const readMemory = (workspaceId) => {
 		try {
 			return workspaceTable.get(storageKey(String(workspaceId)));
@@ -475,16 +335,7 @@ async function mount(ctx, domain) {
 			return;
 		}
 	};
-	/**
-	* Read the record of the selection this plugin applied to a session.
-	*/
 	const readApplied = (sessionId) => appliedByKey.get(storageKey(String(sessionId))) ?? null;
-	/**
-	* Record that this plugin applied a selection to a session. The marker is
-	* kept across request headers so an older plugin-applied model can never
-	* overwrite a newer remembered model; it is cleared by an explicit user
-	* selection, session deletion, or workspace cleanup.
-	*/
 	const rememberApplied = (session, workspaceId, selection) => {
 		const key = storageKey(String(session.id));
 		const next = {
@@ -500,9 +351,6 @@ async function mount(ctx, domain) {
 			await appliedTable.put(key, next);
 		});
 	};
-	/**
-	* Clear a session's plugin-applied marker.
-	*/
 	const forgetApplied = (sessionId) => {
 		const key = storageKey(String(sessionId));
 		if (!appliedByKey.has(key)) return;
@@ -512,9 +360,6 @@ async function mount(ctx, domain) {
 			await appliedTable.delete(key);
 		});
 	};
-	/**
-	* Report a session inspection failure once per session object.
-	*/
 	const warnSession = (session, error) => {
 		if (session !== null && typeof session === "object") {
 			if (warnedSessions.has(session)) return;
@@ -522,9 +367,6 @@ async function mount(ctx, domain) {
 		}
 		logWarn(`failed to inspect session '${String(session?.id)}': ${String(error)}`);
 	};
-	/**
-	* Read the plugin's projection state for one Session.
-	*/
 	const readSessionState = (session) => {
 		try {
 			return projection.stateOf(session);
@@ -533,28 +375,17 @@ async function mount(ctx, domain) {
 			return;
 		}
 	};
-	/**
-	* Whether a session is unused or holds only a replaceable plugin-applied
-	* choice on a blank session.
-	*/
 	const isEligibleForMemory = (session) => {
 		const state = readSessionState(session);
 		if (state === void 0) return false;
 		if (isUnusedState(state)) return true;
 		return isReplaceableAppliedState(state, readApplied(session.id)?.selection ?? null);
 	};
-	/**
-	* Check that an Agent is still the live registry entry for its id.
-	*/
 	const isLiveAgent = (agent) => {
 		const agents = ctx.get("agents");
 		if (agents === void 0) return true;
 		return agents.get(agent.id) === agent;
 	};
-	/**
-	* Select a remembered model on an eligible live Agent. The caller has already
-	* validated the selection against the provider catalog.
-	*/
 	const applySelection = (agent, workspaceId, selection) => {
 		if (!active || !isLiveAgent(agent)) return false;
 		if (!isEligibleForMemory(agent.session)) return false;
@@ -570,11 +401,6 @@ async function mount(ctx, domain) {
 		rememberApplied(agent.session, workspaceId, selection);
 		return true;
 	};
-	/**
-	* Validate a remembered model asynchronously and then apply it only if the
-	* Agent is still live, the session is still eligible, and the workspace
-	* memory still names the same selection.
-	*/
 	const validateThenApply = async (agent, workspaceId, selection) => {
 		if (await checkCatalog(selection) !== true || !active) return false;
 		if (!isLiveAgent(agent) || !isEligibleForMemory(agent.session)) return false;
@@ -582,10 +408,6 @@ async function mount(ctx, domain) {
 		if (current === void 0 || !sameSelection(current, selection)) return false;
 		return applySelection(agent, workspaceId, selection);
 	};
-	/**
-	* Apply synchronously from the last confirmed catalog result; when no result
-	* exists yet, start a background validation that cannot touch a started turn.
-	*/
 	const scheduleApply = (agent, workspaceId) => {
 		if (!active || !isLiveAgent(agent) || !isEligibleForMemory(agent.session)) return false;
 		const selection = readMemory(workspaceId);
@@ -600,11 +422,6 @@ async function mount(ctx, domain) {
 		ignoreRejection("apply remembered model", validateThenApply(agent, workspaceId, selection));
 		return false;
 	};
-	/**
-	* Apply a workspace's remembered model to every eligible live session in it.
-	* This updates blank sessions that were reused without an agent/created or
-	* workspace-write event.
-	*/
 	const applyMemoryToWorkspace = (workspaceId) => {
 		if (!active) return;
 		const registry = ctx.get("workspaceRegistry");
@@ -618,9 +435,6 @@ async function mount(ctx, domain) {
 			if (agent !== void 0) scheduleApply(agent, workspaceId);
 		}
 	};
-	/**
-	* Remember one selection for a workspace, skipping an unchanged write.
-	*/
 	const saveSelection = (workspaceId, selection) => {
 		if (!active) return;
 		const key = storageKey(String(workspaceId));
@@ -634,9 +448,6 @@ async function mount(ctx, domain) {
 			applyMemoryToWorkspace(workspaceId);
 		});
 	};
-	/**
-	* Forget a deleted workspace's remembered selection.
-	*/
 	const deleteMemory = (workspaceId) => {
 		if (!active) return;
 		const key = storageKey(String(workspaceId));
@@ -653,10 +464,6 @@ async function mount(ctx, domain) {
 	let cleanupScheduled = false;
 	let cleanupDone = false;
 	let cleanupForcePending = false;
-	/**
-	* Remove remembered models whose workspace no longer exists. Runs again when
-	* the Workspace registry becomes available or reloads.
-	*/
 	const scheduleCleanup = (force = false, registry = ctx.get("workspaceRegistry")) => {
 		if (!active) return;
 		if (cleanupScheduled) {
@@ -698,9 +505,6 @@ async function mount(ctx, domain) {
 			}
 		});
 	};
-	/**
-	* Warm catalog validation for every remembered model at startup.
-	*/
 	const warmStoredSelections = () => {
 		try {
 			for (const [, stored] of workspaceTable.entries()) {

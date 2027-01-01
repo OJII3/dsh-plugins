@@ -22,6 +22,12 @@ function encodeServerFrame(opcode, payload) {
   return Buffer.concat([header, payload])
 }
 
+function writeFrameIfOpen(socket, frame) {
+  try {
+    socket.write(frame)
+  } catch {}
+}
+
 function cookieValue(header, name) {
   if (typeof header !== 'string') return undefined
   for (const part of header.split(';')) {
@@ -597,12 +603,12 @@ export async function startFakeDsh(options = {}) {
         }
         buffer = buffer.subarray(offset + length)
         if (opcode === 0x8) {
-          try { socket.write(encodeServerFrame(0x8, Buffer.alloc(0))) } catch { /* peer already gone */ }
+          writeFrameIfOpen(socket, encodeServerFrame(0x8, Buffer.alloc(0)))
           socket.end()
           return
         }
         if (opcode === 0x9) {
-          try { socket.write(encodeServerFrame(0xa, payload)) } catch { /* peer already gone */ }
+          writeFrameIfOpen(socket, encodeServerFrame(0xa, payload))
           continue
         }
         if (opcode !== 0x1) continue

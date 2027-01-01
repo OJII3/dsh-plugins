@@ -1,5 +1,3 @@
-/** Model metadata and reasoning effort presentation. */
-
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {
   LlmModelInfo, LlmModelReasoningInfo, LlmReasoningEffortInfo, LlmResolvedModelInfo, ModelModality,

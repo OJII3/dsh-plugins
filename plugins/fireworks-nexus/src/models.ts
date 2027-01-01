@@ -1,5 +1,3 @@
-/** Fireworks Nexus defaults and the advisory model catalog. */
-
 import type { ModelModality } from '@deepseek-ai/dsh-llm'
 
 export const ROUTE = 'fireworks-nexus'

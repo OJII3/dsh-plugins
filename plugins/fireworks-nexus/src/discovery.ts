@@ -1,5 +1,3 @@
-/** Model discovery against an OpenAI-compatible GET /models endpoint. */
-
 import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmDiscoveredModel, LlmModelDiscoveryRequest, ModelModality } from '@deepseek-ai/dsh-llm'
 import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
@@ -87,7 +85,6 @@ function readListing(body: unknown, snapshot: ResolvedConfig): LlmDiscoveredMode
   return models
 }
 
-/** Interrogate one Fireworks-compatible endpoint for its advertised models. */
 export async function discoverModels(
   request: LlmModelDiscoveryRequest,
   signal: AbortSignal | undefined,

@@ -1,5 +1,3 @@
-/** Credentials-backed VAPID keys and Web Push subscriptions. */
-
 import { createHash } from 'node:crypto'
 import { isRecord, type PushSubscriptionJson } from './shared.ts'
 import type { VapidKeys } from './web-push.ts'
@@ -120,7 +118,6 @@ function parseRecord(value: unknown): SubscriptionRecord | undefined {
   }
 }
 
-/** Stores one Web Push subscription per endpoint. */
 export class PushSubscriptionStore {
   constructor(
     private readonly credentials: CredentialsService,
@@ -190,7 +187,6 @@ function validVapidKeys(value: unknown): value is VapidKeys {
   return pub?.length === 65 && pub[0] === 0x04 && priv?.length === 32
 }
 
-/** Loads or creates the Host VAPID key pair under one credentials record. */
 export class VapidKeyStore {
   constructor(private readonly credentials: CredentialsService) {}
 

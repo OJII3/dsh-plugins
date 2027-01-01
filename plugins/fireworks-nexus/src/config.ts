@@ -1,5 +1,3 @@
-/** Plugin configuration schema, volatile value reading, and validation. */
-
 import z from '@deepseek-ai/schemastery'
 import { LlmError, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
 import type { BuiltinLlmFailureCode, ModelModality, ResolvedRetryPolicy, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
@@ -13,7 +11,6 @@ import {
 } from './models.ts'
 import type { FireworksNexusModel, ReasoningLevel, ServiceTier } from './models.ts'
 
-/** A readable config reference or a plain value, accepted in both shapes. */
 export interface Readable<T> { get(): T }
 export type ConfigValue<T> = Readable<T> | T
 
@@ -201,7 +198,6 @@ export function plainOptions(config: Config): Options {
   }
 }
 
-/** Validate and normalize the configured endpoint base URL. */
 export function normalizeBaseURL(raw: string, code: BuiltinLlmFailureCode = 'INVALID_CONFIG'): string {
   const trimmed = raw.trim().replace(/\/+$/, '')
   let parsed: URL
@@ -296,8 +292,6 @@ function resolveModels(
     const maxTokens = model.maxTokens === undefined
       ? defaultMaxTokens
       : positiveInt(model.maxTokens, `model "${model.id}" maxTokens`)
-    // Schemastery materializes an absent `input` array as `[]`; empty states no
-    // answer, so the route's `defaultInput` applies, matching pi-ai's profiles.
     const inputModalities = model.input === undefined || (Array.isArray(model.input) && model.input.length === 0)
       ? [...defaultInputModalities]
       : validateModalities(model.input, `model "${model.id}" input`)
@@ -361,7 +355,6 @@ function resolveModels(
   })
 }
 
-/** Resolve and validate one complete configuration snapshot. */
 export function resolveConfig(options: Options): ResolvedConfig {
   const apiKeyEnv = options.apiKeyEnv ?? DEFAULT_API_KEY_ENV
   if (typeof apiKeyEnv !== 'string' || !isCredentialRefName(apiKeyEnv)) {

@@ -1,5 +1,3 @@
-/** Normalize Fireworks Nexus HTTP and in-band errors into provider-neutral failures. */
-
 import {
   isContextWindowExceededError, isQuotaExceededError, LlmError, ProviderRequestId,
 } from '@deepseek-ai/dsh-llm'
@@ -26,7 +24,6 @@ export function mergeProviderHeaders(
 const REQUEST_ID_HEADERS = ['request-id', 'x-request-id']
 const TRACE_ID_HEADER = 'x-firerouter-trace-id'
 
-/** Read the identifiers the endpoint assigned to one HTTP response. */
 export function responseIdentity(headers?: Headers): ResponseIdentity {
   const requestId = REQUEST_ID_HEADERS
     .map(name => headers?.get(name))
@@ -85,9 +82,7 @@ export async function readBoundedText(
       chunks.push(value)
     }
   } finally {
-    await reader.cancel().catch(() => {
-      // Cleanup after a drained or abandoned read is best effort.
-    })
+    await reader.cancel().catch(() => {})
   }
   const bytes = new Uint8Array(total)
   let offset = 0
@@ -98,7 +93,6 @@ export async function readBoundedText(
   return new TextDecoder().decode(bytes)
 }
 
-/** Error code, type, and message text of one decoded provider error body. */
 export function providerErrorDetail(raw: unknown): string {
   const envelope = record(raw)
   if (envelope === undefined) return ''
@@ -112,7 +106,6 @@ export function providerErrorDetail(raw: unknown): string {
     .join(' ')
 }
 
-/** Classify a provider error without trusting arbitrary response fields. */
 export function providerError(
   raw: unknown,
   status: number | undefined,

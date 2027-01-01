@@ -1,5 +1,3 @@
-/** Shared wire shapes and session-id helpers for the self-contained PWA push plugin. */
-
 export interface PushSubscriptionJson {
   endpoint: string
   expirationTime: number | null

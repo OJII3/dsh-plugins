@@ -1,5 +1,3 @@
-/** Builds localized notification payloads and delivers them through Web Push. */
-
 import { createHash } from 'node:crypto'
 import type { PushSubscriptionJson } from './shared.ts'
 import type { Logger, PushSubscriptionStore, VapidKeyStore } from './store.ts'
@@ -147,7 +145,6 @@ export function buildPayload(
   return Buffer.byteLength(json, 'utf8') > MAX_PUSH_PAYLOAD_BYTES ? undefined : json
 }
 
-/** Delivers notification drafts to every stored browser subscription. */
 export class NotificationService {
   private readonly pending = new Set<Promise<unknown>>()
   private closing = false

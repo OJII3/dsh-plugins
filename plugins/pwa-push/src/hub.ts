@@ -1,5 +1,3 @@
-/** Hub-side remote turn and input-request observation for push notifications. */
-
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import type { InputKind, NotificationDraft } from './notify.ts'
@@ -69,6 +67,12 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function cancelStream(stream: StatusStream | null | undefined): void {
+  try {
+    stream?.cancel()
+  } catch {}
+}
+
 function parseSessionInfo(row: unknown): { sessionId: string; info: SessionInfo } | undefined {
   if (!isRecord(row)) return undefined
   const sessionId = typeof row.sessionId === 'string' ? row.sessionId : ''
@@ -86,7 +90,6 @@ function parseSessionInfo(row: unknown): { sessionId: string; info: SessionInfo 
   }
 }
 
-/** Watches remote Session completions and pending inputs while the hub Host runs. */
 export class HubNotificationBridge {
   private readonly watchers = new Map<string, WatcherEntry>()
   private readonly inputTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -162,11 +165,7 @@ export class HubNotificationBridge {
     if (entry === undefined) return
     entry.stopped = true
     entry.controller.abort()
-    try {
-      entry.stream?.cancel()
-    } catch {
-      // The stream may already be closed.
-    }
+    cancelStream(entry.stream)
     this.watchers.delete(hostId)
   }
 
@@ -179,11 +178,7 @@ export class HubNotificationBridge {
       try {
         stream = await remote.openEvents(randomUUID(), entry.controller.signal)
         if (entry.stopped || this.stopped) {
-          try {
-            stream.cancel()
-          } catch {
-            // The stream may already be closed.
-          }
+          cancelStream(stream)
           break
         }
         entry.stream = stream
@@ -211,11 +206,7 @@ export class HubNotificationBridge {
         }
       } finally {
         if (entry.stream === stream) entry.stream = null
-        try {
-          stream?.cancel()
-        } catch {
-          // The stream may already be closed.
-        }
+        cancelStream(stream)
       }
       if (entry.stopped || this.stopped) break
       attempt = Math.min(attempt + 1, 5)

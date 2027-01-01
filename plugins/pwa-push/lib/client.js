@@ -25,7 +25,6 @@ function virtualSessionId(hostId, sessionId) {
 }
 
 // src/client/click.ts
-/** Notification clicks, launch hashes, and foreground-Session visibility queries. */
 const NOTIFICATION_OPEN_EVENT = "dsh:session-notification";
 const VISIBILITY_QUERY_EVENT = "dsh:session-visibility-query";
 const VISIBILITY_RESPONSE_EVENT = "dsh:session-visibility";
@@ -50,12 +49,6 @@ function takeSessionFromHash(target) {
 		return;
 	}
 }
-/**
-* Build the local and virtual Session ids a notification may refer to.
-* @param sessionId - Session id carried by the notification.
-* @param hostIds - remote host ids managed by the hub.
-* @returns candidate ids in opening order.
-*/
 function notificationSessionCandidates(sessionId, hostIds) {
 	const candidates = [sessionId];
 	for (const hostId of hostIds) {
@@ -64,12 +57,6 @@ function notificationSessionCandidates(sessionId, hostIds) {
 	}
 	return candidates;
 }
-/**
-* Open a notification's Session locally or through a hub virtual id.
-* @param target - browser window receiving Service Worker messages.
-* @param deps - session catalog, navigation, and remote host lookup.
-* @returns disposer removing listeners and pending waits.
-*/
 function installNotificationClicks(target, deps) {
 	let pendingToken = 0;
 	let releasePending;
@@ -143,12 +130,6 @@ function installNotificationClicks(target, deps) {
 		container?.removeEventListener("message", onMessage);
 	};
 }
-/**
-* Answer the root Service Worker's foreground-Session query.
-* @param target - browser window receiving Service Worker messages.
-* @param sessions - Session catalog and bindings for the current main view.
-* @returns disposer removing the message listener.
-*/
 function installVisibilityResponder(target, sessions) {
 	const container = target.navigator.serviceWorker;
 	if (container === void 0) return () => {};
@@ -181,7 +162,6 @@ function installVisibilityResponder(target, sessions) {
 }
 
 // src/client/locale.ts
-/** Localized labels for the Session notifications settings row. */
 const NS = "pwaPush";
 const en = {
 	"settings.title": "Session notifications",
@@ -245,7 +225,6 @@ const zh = {
 };
 
 // src/client/row.tsx
-/** General Settings row for Session Web Push notifications. */
 const rowStyle = {
 	display: "flex",
 	alignItems: "center",
@@ -330,11 +309,6 @@ function Switch({ checked, disabled, label, onChange }) {
 		} })
 	});
 }
-/**
-* Render the notification switch, permission state, and remote-host coverage.
-* @param props - localized copy, push snapshot, enablement, and test action.
-* @returns the General Settings row.
-*/
 function PushRow({ t, getSnapshot, subscribe, setEnabled, testNow }) {
 	const snapshot = (0, react.useSyncExternalStore)(subscribe, getSnapshot);
 	const [testState, setTestState] = (0, react.useState)("idle");
@@ -450,7 +424,6 @@ function PushRow({ t, getSnapshot, subscribe, setEnabled, testNow }) {
 }
 
 // src/client/state.ts
-/** Browser-side Web Push subscription lifecycle for the local Host. */
 const PREFERENCE_KEY = "dsh.pwa-push.enabled.v1";
 const ROOT_SW_PATH = "/sw.js";
 const ROOT_SW_SCOPE = "/";
@@ -458,7 +431,7 @@ const REFRESH_INTERVAL_MS = 3e4;
 const INFO_TIMEOUT_MS = 15e3;
 const SUBSCRIBE_TIMEOUT_MS = 2e4;
 const ACTIVE_TIMEOUT_MS = 8e3;
-function storageGet(storage, key) {
+function tryStorageGet(storage, key) {
 	if (storage === void 0) return void 0;
 	try {
 		const value = storage.getItem(key);
@@ -467,7 +440,7 @@ function storageGet(storage, key) {
 		return;
 	}
 }
-function storageSet(storage, key, value) {
+function tryStorageSet(storage, key, value) {
 	if (storage === void 0) return;
 	try {
 		storage.setItem(key, value);
@@ -557,7 +530,6 @@ function installHintOf(target) {
 	if (navigator.standalone === true) return false;
 	return target.document.defaultView?.matchMedia?.("(display-mode: standalone)").matches !== true;
 }
-/** Owns the local preference, PushManager subscription, and Host registration. */
 var PushSync = class {
 	options;
 	supported;
@@ -920,15 +892,14 @@ var PushSync = class {
 		return this.options.target.Notification?.permission ?? "unsupported";
 	}
 	readPreference() {
-		return storageGet(this.storage, PREFERENCE_KEY) !== "0";
+		return tryStorageGet(this.storage, PREFERENCE_KEY) !== "0";
 	}
 	writePreference(value) {
-		storageSet(this.storage, PREFERENCE_KEY, value ? "1" : "0");
+		tryStorageSet(this.storage, PREFERENCE_KEY, value ? "1" : "0");
 	}
 };
 
 // src/client/index.ts
-/** Client plugin: Session push subscription, settings row, and notification navigation. */
 const inject = [
 	"slots",
 	"locale",
