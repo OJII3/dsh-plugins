@@ -52,6 +52,9 @@ export interface TransportContext {
   clearRemoteSessionEmitter: (emitter: (items: unknown[]) => boolean) => void
   hasRemoteSessionEmitter: () => boolean
   emitRemoteSessionsAdded: (items: unknown[]) => boolean
+  setRemoteSessionStatusEmitter: (emitter: ((sessionId: string, running: boolean) => boolean) | null) => void
+  clearRemoteSessionStatusEmitter: (emitter: (sessionId: string, running: boolean) => boolean) => void
+  emitRemoteSessionStatus: (sessionId: string, running: boolean) => boolean
   whenRemoteSessionEmitter: (listener: () => void) => () => void
 }
 
@@ -162,6 +165,7 @@ export function createTransportContext(options: TransportRouterOptions = {}): Tr
     : 2000
   const eventMap = new Map<string, EventMapEntry>()
   let remoteSessionEmitter: ((items: unknown[]) => boolean) | null = null
+  let remoteSessionStatusEmitter: ((sessionId: string, running: boolean) => boolean) | null = null
   const remoteSessionEmitterWaiters = new Set<() => void>()
   const workspacePathOwners = new Map<object, Map<string, Map<string, Set<string>>>>()
   const localWorkspacePathOwners = new Map<object, Set<string>>()
@@ -314,6 +318,15 @@ export function createTransportContext(options: TransportRouterOptions = {}): Tr
     },
     emitRemoteSessionsAdded(items) {
       return remoteSessionEmitter === null ? false : remoteSessionEmitter(items)
+    },
+    setRemoteSessionStatusEmitter(emitter) {
+      remoteSessionStatusEmitter = emitter
+    },
+    clearRemoteSessionStatusEmitter(emitter) {
+      if (remoteSessionStatusEmitter === emitter) remoteSessionStatusEmitter = null
+    },
+    emitRemoteSessionStatus(sessionId, running) {
+      return remoteSessionStatusEmitter === null ? false : remoteSessionStatusEmitter(sessionId, running)
     },
     whenRemoteSessionEmitter(listener) {
       if (remoteSessionEmitter !== null) {

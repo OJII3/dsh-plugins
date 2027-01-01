@@ -82,6 +82,8 @@ export const AGGREGATE_CACHE_MS = 1500
 export const CACHE_INVALIDATING_ENDPOINTS: ReadonlySet<string> = new Set([
   'session/prompt',
   'session/cancel',
+  'session/updateQueue',
+  'session/resumeQueue',
   'sessionStatus/mark',
 ])
 

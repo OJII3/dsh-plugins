@@ -47,7 +47,7 @@ const CONTENT_KEYS: ReadonlySet<string> = new Set([
   'content', 'text', 'arguments', 'data', 'meta', 'payload', 'records', 'chunks', 'output',
   'excerpt', 'message', 'reason', 'title', 'name', 'label', 'path', 'description',
   'toolResults', 'value', 'snippet', 'highlights', 'query', 'prompt', 'input', 'body',
-  'cwd', 'assistantStream',
+  'cwd', 'assistantStream', 'rpcId',
 ])
 
 function isIdKey(key: string): boolean {

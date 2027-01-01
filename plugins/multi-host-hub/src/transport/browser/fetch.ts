@@ -36,6 +36,7 @@ const MAX_SESSION_RECOVERY_ATTEMPTS = 5
 
 interface HubSessionsAttempt {
   items: unknown[]
+  freshIds: Set<string>
   incomplete: boolean
 }
 
@@ -90,6 +91,7 @@ export function createFetchRouter(context: TransportContext): {
       const data: unknown = await response.json()
       if (!isRecord(data) || !Array.isArray(data.hosts)) return null
       let incomplete = false
+      const freshHosts: unknown[] = []
       for (const host of data.hosts) {
         if (!isRecord(host) || typeof host.id !== 'string' || host.id === '' || !Array.isArray(host.items)) {
           incomplete = true
@@ -97,8 +99,13 @@ export function createFetchRouter(context: TransportContext): {
         }
         if (host.error !== null && host.error !== undefined) incomplete = true
         if (host.stale === true) incomplete = true
+        if ((host.error === null || host.error === undefined) && host.stale !== true) freshHosts.push(host)
       }
-      return { items: collectRemoteSessionItems(data.hosts), incomplete }
+      const freshIds = new Set<string>()
+      for (const item of collectRemoteSessionItems(freshHosts)) {
+        if (isRecord(item) && typeof item.sessionId === 'string' && item.sessionId !== '') freshIds.add(item.sessionId)
+      }
+      return { items: collectRemoteSessionItems(data.hosts), freshIds, incomplete }
     } catch {
       return null
     }
@@ -106,7 +113,7 @@ export function createFetchRouter(context: TransportContext): {
 
   const fetchHubSessions = async (
     signal: AbortSignal | null | undefined,
-  ): Promise<{ items: unknown[] | null; incomplete: boolean }> => {
+  ): Promise<{ items: unknown[] | null; freshIds: Set<string>; incomplete: boolean }> => {
     const deadline = Date.now() + sessionsTimeoutMs
     let last: HubSessionsAttempt | null = null
     let delayMs = SESSION_LIST_RETRY_DELAY_MS
@@ -126,8 +133,8 @@ export function createFetchRouter(context: TransportContext): {
       await sleep(wait, signal)
       delayMs *= 2
     }
-    if (last === null) return { items: null, incomplete: true }
-    return { items: last.items, incomplete: last.incomplete }
+    if (last === null) return { items: null, freshIds: new Set(), incomplete: true }
+    return { items: last.items, freshIds: last.freshIds, incomplete: last.incomplete }
   }
 
   const remoteSessionId = (item: unknown): string | null => {
@@ -136,18 +143,60 @@ export function createFetchRouter(context: TransportContext): {
   }
 
   let deliveredRemoteIds = new Set<string>()
+  const deliveredRunning = new Map<string, boolean>()
   let recoveryTimer: ReturnType<typeof setTimeout> | null = null
   let recoveryWaitUnsubscribe: (() => void) | null = null
   let recoveryDelayMs = eventsRetryMs
   let recoveryAttempts = 0
   let recoveryToken = 0
 
-  const setDeliveredRemoteItems = (items: unknown[]): void => {
+  const sanitizeStaleRunning = (items: unknown[], freshIds: Set<string>): unknown[] => {
+    let changed = false
+    const out = items.map((item) => {
+      const id = remoteSessionId(item)
+      if (id === null || freshIds.has(id)) return item
+      if (!isRecord(item) || typeof item.running !== 'boolean') return item
+      const known = deliveredRunning.get(id)
+      if (known === undefined || known === item.running) return item
+      changed = true
+      return { ...item, running: known }
+    })
+    return changed ? out : items
+  }
+
+  const reconcileRemoteRunning = (items: unknown[], updateWithoutEmit: boolean): boolean => {
+    // A changed running value is only committed once the $events stream is ready to deliver it.
+    let pending = false
+    for (const item of items) {
+      if (!isRecord(item) || typeof item.sessionId !== 'string' || item.sessionId === '') continue
+      if (typeof item.running !== 'boolean') continue
+      const sessionId = item.sessionId
+      const running = item.running
+      const previous = deliveredRunning.get(sessionId)
+      if (previous === undefined) {
+        deliveredRunning.set(sessionId, running)
+        continue
+      }
+      if (previous === running) continue
+      const emitted = context.emitRemoteSessionStatus(sessionId, running)
+      if (emitted || updateWithoutEmit) deliveredRunning.set(sessionId, running)
+      else pending = true
+    }
+    return pending
+  }
+
+  const setDeliveredRemoteItems = (items: unknown[], pruneRunning: boolean): void => {
     deliveredRemoteIds = new Set()
     for (const item of items) {
       const id = remoteSessionId(item)
       if (id !== null) deliveredRemoteIds.add(id)
     }
+    if (pruneRunning) {
+      for (const id of deliveredRunning.keys()) {
+        if (!deliveredRemoteIds.has(id)) deliveredRunning.delete(id)
+      }
+    }
+    reconcileRemoteRunning(items, true)
   }
 
   function resetRecoveryBackoff(): void {
@@ -193,8 +242,10 @@ export function createFetchRouter(context: TransportContext): {
     }
     const result = await fetchHubSessions(undefined)
     if (token !== recoveryToken) return
+    let pendingRunning = false
     if (result.items !== null) {
-      const missing = result.items.filter((item) => {
+      const items = sanitizeStaleRunning(result.items, result.freshIds)
+      const missing = items.filter((item) => {
         const id = remoteSessionId(item)
         return id !== null && !deliveredRemoteIds.has(id)
       })
@@ -204,8 +255,13 @@ export function createFetchRouter(context: TransportContext): {
           if (id !== null) deliveredRemoteIds.add(id)
         }
       }
+      const delivered = items.filter((item) => {
+        const id = remoteSessionId(item)
+        return id !== null && deliveredRemoteIds.has(id)
+      })
+      pendingRunning = reconcileRemoteRunning(delivered, false)
     }
-    const complete = result.items !== null && !result.incomplete
+    const complete = result.items !== null && !result.incomplete && !pendingRunning
     const allDelivered = complete && result.items !== null && result.items.every((item) => {
       const id = remoteSessionId(item)
       return id === null || deliveredRemoteIds.has(id)
@@ -244,24 +300,24 @@ export function createFetchRouter(context: TransportContext): {
       text = await local.text()
     } catch (error) {
       const hub = await hubPromise
-      const remoteItems = hub.items
+      const remoteItems = hub.items === null ? null : sanitizeStaleRunning(hub.items, hub.freshIds)
       if (remoteItems === null) {
         if (hub.incomplete) scheduleSessionRecovery()
         throw error
       }
-      setDeliveredRemoteItems(remoteItems)
+      setDeliveredRemoteItems(remoteItems, !hub.incomplete)
       if (hub.incomplete) scheduleSessionRecovery()
       return jsonServerResponse(request.rpcId, { ok: true, value: { items: remoteItems } })
     }
     const hub = await hubPromise
-    const remoteItems = hub.items
+    const remoteItems = hub.items === null ? null : sanitizeStaleRunning(hub.items, hub.freshIds)
     const remoteOnly = (items: unknown[]): Response => {
-      setDeliveredRemoteItems(items)
+      setDeliveredRemoteItems(items, !hub.incomplete)
       if (hub.incomplete) scheduleSessionRecovery()
       return jsonServerResponse(request.rpcId, { ok: true, value: { items } })
     }
     const localOnly = (): Response => {
-      setDeliveredRemoteItems([])
+      setDeliveredRemoteItems([], false)
       if (hub.incomplete) scheduleSessionRecovery()
       return rebuiltResponse(local, text)
     }
@@ -280,7 +336,7 @@ export function createFetchRouter(context: TransportContext): {
     const value = result.value
     if (!isRecord(value) || !Array.isArray(value.items)) return remoteItems === null ? localOnly() : remoteOnly(remoteItems)
     if (remoteItems === null) return localOnly()
-    setDeliveredRemoteItems(remoteItems)
+    setDeliveredRemoteItems(remoteItems, !hub.incomplete)
     if (hub.incomplete) scheduleSessionRecovery()
     const merged = {
       ...envelope,
