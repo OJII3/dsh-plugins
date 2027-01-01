@@ -5,6 +5,50 @@
   },
   "plugins": [
     {
+      "name": "@ojii3/dsh-plugin-fireworks-nexus",
+      "title": {
+        "en": "Fireworks Nexus",
+        "ja": "Fireworks Nexus"
+      },
+      "description": {
+        "en": "Adds the Fireworks Nexus LLM provider as a self-contained OpenAI-compatible Chat Completions adapter. Configurable models, reasoning effort mapping, image limits, session affinity, and endpoint model discovery. Does not depend on pi-ai or the built-in fireworks-nexus route.",
+        "ja": "Fireworks Nexus LLM プロバイダーを自己完結型の OpenAI 互換 Chat Completions アダプターとして追加します。モデル、推論エフォートのマッピング、画像制限、セッションアフィニティ、エンドポイントからのモデル取得を設定できます。pi-ai や組み込みの fireworks-nexus ルートには依存しません。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNMTggNGMxLjggNC42IDYuMiA2LjQgNi4yIDEyLjFBNi4yIDYuMiAwIDAgMSAxOCAyMi4zYTYuMiA2LjIgMCAwIDEtNi4yLTYuMkMxMS44IDEwLjQgMTYuMiA4LjYgMTggNFoiIHN0cm9rZT0iI0Y5NzMxNiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNMTggMjIuM2MxLjEgMS40IDEuOCAyLjcgMS44IDQuMWExLjggMS44IDAgMCAxLTMuNiAwYzAtMS40LjctMi43IDEuOC00LjFaIiBmaWxsPSIjRkI5MjNDIi8+CiAgPHBhdGggZD0iTTcgMjguNWgyMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iMjcuNSIgY3k9IjkiIHI9IjIiIGZpbGw9IiM0RDZCRkUiLz4KICA8cGF0aCBkPSJNMjcuNSAxMi41djRNMjUuNSAxNC41aDQiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K",
+      "author": "OJII3",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/fireworks-nexus#readme",
+      "repository": {
+        "url": "https://github.com/OJII3/dsh-plugins",
+        "directory": "plugins/fireworks-nexus"
+      },
+      "metadata": {
+        "keywords": [
+          "fireworks",
+          "nexus",
+          "llm",
+          "provider",
+          "adapter",
+          "openai-compatible",
+          "reasoning"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798778624,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "0e51504aa89560164933b97957bbdbb7859ad040",
+            "path": "plugins/fireworks-nexus"
+          },
+          "engines": {
+            "dsh": "^0.4.1-alpha.1"
+          }
+        }
+      ]
+    },
+    {
       "name": "@ojii3/dsh-plugin-mobile-sidebar",
       "title": {
         "en": "Mobile sidebar gestures",
