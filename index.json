@@ -8,19 +8,17 @@
       "name": "@ojii3/dsh-plugin-llm-providers",
       "title": {
         "en": "LLM providers",
-        "ja": "LLM プロバイダー",
-        "zh": "LLM 提供商"
+        "ja": "LLM プロバイダー"
       },
       "description": {
         "en": "Adds the ChatGPT and Fireworks Nexus providers as separate components in one bundle: a ChatGPT provider card using the built-in Sign in with ChatGPT flow, and a self-contained OpenAI-compatible Fireworks Nexus adapter.",
-        "ja": "ChatGPT と Fireworks Nexus のプロバイダーを 1 つのバンドル内の別コンポーネントとして追加します。組み込みの Sign in with ChatGPT を使う ChatGPT プロバイダーカードと、自己完結型の OpenAI 互換 Fireworks Nexus アダプターを提供します。",
-        "zh": "在一个捆绑包中作为独立组件添加 ChatGPT 和 Fireworks Nexus 提供商：使用内置 Sign in with ChatGPT 流程的 ChatGPT 提供商卡片，以及自包含的 OpenAI 兼容 Fireworks Nexus 适配器。"
+        "ja": "ChatGPT と Fireworks Nexus のプロバイダーを 1 つのバンドル内の別コンポーネントとして追加します。組み込みの Sign in with ChatGPT を使う ChatGPT プロバイダーカードと、自己完結型の OpenAI 互換 Fireworks Nexus アダプターを提供します。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cmVjdCB4PSI0IiB5PSI2IiB3aWR0aD0iMTMiIGhlaWdodD0iMTAiIHJ4PSIzIiBzdHJva2U9IiM0RjQ2RTUiIHN0cm9rZS13aWR0aD0iMS44Ii8+CiAgPHBhdGggZD0iTTggMTZ2NGw0LjUtNCIgc3Ryb2tlPSIjNEY0NkU1IiBzdHJva2Utd2lkdGg9IjEuOCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjguNSIgY3k9IjExIiByPSIxLjIiIGZpbGw9IiM0RjQ2RTUiLz4KICA8Y2lyY2xlIGN4PSIxMSIgY3k9IjExIiByPSIxLjIiIGZpbGw9IiM0RjQ2RTUiLz4KICA8Y2lyY2xlIGN4PSIxMy41IiBjeT0iMTEiIHI9IjEuMiIgZmlsbD0iIzRGNDZFNSIvPgogIDxwYXRoIGQ9Ik0yNSA1YzEuMiAzLjEgNC4yIDQuMyA0LjIgOC4yYTQuMiA0LjIgMCAwIDEtOC40IDBDMjAuOCA5LjMgMjMuOCA4LjEgMjUgNVoiIHN0cm9rZT0iI0Y5NzMxNiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNMjUgMTcuNWMuOCAxIDEuMyAxLjkgMS4zIDIuOWExLjMgMS4zIDAgMCAxLTIuNiAwYzAtMSAuNS0xLjkgMS4zLTIuOVoiIGZpbGw9IiNGQjkyM0MiLz4KICA8cGF0aCBkPSJNNyAyNy41aDIyIiBzdHJva2U9IiM0RDZCRkUiIHN0cm9rZS13aWR0aD0iMS44IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==",
       "author": "OJII3",
-      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/llm-providers#readme",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/llm-providers#readme",
       "repository": {
-        "url": "https://github.com/ojii3/dsh-plugins",
+        "url": "https://github.com/OJII3/dsh-plugins",
         "directory": "plugins/llm-providers"
       },
       "metadata": {
@@ -41,11 +39,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798796989,
+          "publishTimestamp": 1798818040,
           "source": {
             "type": "git",
-            "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "a53882346b537c3e5755245118af2e1e190f6d49",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "e8ee7b8de308d33444b3f4c0d7cc1bc1f22aacb6",
             "path": "plugins/llm-providers"
           },
           "engines": {
@@ -58,19 +56,17 @@
       "name": "@ojii3/dsh-plugin-mobile-sidebar",
       "title": {
         "en": "Mobile sidebar gestures",
-        "ja": "モバイルサイドバースワイプ",
-        "zh": "移动端侧边栏手势"
+        "ja": "モバイルサイドバースワイプ"
       },
       "description": {
         "en": "Adds touch gestures to the Web UI: swipe right on the main content to open the left sidebar and left on the sidebar to close it. On phones the drawer fills the frame and cannot be closed by tapping the mask.",
-        "ja": "Web UI にタッチ操作を追加します。メイン領域を右スワイプすると左サイドバーが開き、サイドバーを左スワイプすると閉じます。スマホではドロワーが画面いっぱいに表示され、マスクのタップでは閉じられません。",
-        "zh": "为 Web UI 添加触摸手势：在主内容区域右滑打开左侧边栏，在侧边栏上左滑将其关闭。手机上抽屉占满整个画面，且无法通过点击遮罩关闭。"
+        "ja": "Web UI にタッチ操作を追加します。メイン領域を右スワイプすると左サイドバーが開き、サイドバーを左スワイプすると閉じます。スマホではドロワーが画面いっぱいに表示され、マスクのタップでは閉じられません。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cmVjdCB4PSIxMCIgeT0iNCIgd2lkdGg9IjE2IiBoZWlnaHQ9IjI4IiByeD0iMyIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIvPgogIDxwYXRoIGQ9Ik0xNy4yIDYuOHYyMi40IiBzdHJva2U9IiM3Rjk1RkYiIHN0cm9rZS13aWR0aD0iMS41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMTkuNiAxOGg0LjYiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0yMi40IDE1LjggMjQuNiAxOGwtMi4yIDIuMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=",
       "author": "OJII3",
-      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/mobile-sidebar#readme",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/mobile-sidebar#readme",
       "repository": {
-        "url": "https://github.com/ojii3/dsh-plugins",
+        "url": "https://github.com/OJII3/dsh-plugins",
         "directory": "plugins/mobile-sidebar"
       },
       "metadata": {
@@ -86,11 +82,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798793782,
+          "publishTimestamp": 1798818040,
           "source": {
             "type": "git",
-            "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "dd408905a6eae8bc75a8a519aaf4e8df7c83dfc1",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "e8ee7b8de308d33444b3f4c0d7cc1bc1f22aacb6",
             "path": "plugins/mobile-sidebar"
           },
           "engines": {
@@ -103,19 +99,17 @@
       "name": "@ojii3/dsh-plugin-multi-host-hub",
       "title": {
         "en": "Multi-host hub",
-        "ja": "マルチホストハブ",
-        "zh": "多主机中心"
+        "ja": "マルチホストハブ"
       },
       "description": {
         "en": "Adds a Multi-host hub entry to the left sidebar for registering DSH hosts and integrates their remote workspaces and sessions into the sidebar. Hosts behind Cloudflare Access need manual Managed OAuth setup, and remote workspace creation is unsupported.",
-        "ja": "左サイドバーに DSH ホストを登録する「マルチホストハブ」の項目を追加し、リモートのワークスペースとセッションをサイドバーに統合します。Cloudflare Access 配下のホストは Managed OAuth の手動設定が必要で、リモートでのワークスペース作成には対応していません。",
-        "zh": "在左侧边栏添加用于注册 DSH 主机的“多主机中心”入口，并将远程工作区和会话集成到侧边栏。位于 Cloudflare Access 之后的主机需要手动配置 Managed OAuth，且不支持创建远程工作区。"
+        "ja": "左サイドバーに DSH ホストを登録する「マルチホストハブ」の項目を追加し、リモートのワークスペースとセッションをサイドバーに統合します。Cloudflare Access 配下のホストは Managed OAuth の手動設定が必要で、リモートでのワークスペース作成には対応していません。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2Ij4KICA8cGF0aCBkPSJNMTggMTggOC42IDEwTTE4IDE4IDI3LjQgMTBNMTggMThWMjgiIHN0cm9rZT0iIzI0N2JiZiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTgiIHI9IjQuNiIgZmlsbD0iIzI0N2JiZiIvPgogIDxjaXJjbGUgY3g9IjgiIGN5PSI5LjQiIHI9IjMuMiIgZmlsbD0iIzdmYjJkYyIvPgogIDxjaXJjbGUgY3g9IjI4IiBjeT0iOS40IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI5IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KPC9zdmc+Cg==",
       "author": "OJII3",
-      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/multi-host-hub#readme",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/multi-host-hub#readme",
       "repository": {
-        "url": "https://github.com/ojii3/dsh-plugins",
+        "url": "https://github.com/OJII3/dsh-plugins",
         "directory": "plugins/multi-host-hub"
       },
       "metadata": {
@@ -133,11 +127,11 @@
       "versions": [
         {
           "version": "0.8.1",
-          "publishTimestamp": 1798811351,
+          "publishTimestamp": 1798818040,
           "source": {
             "type": "git",
-            "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "8f8d6613ec695dd1b03a114d54ff8a4e03bd0c92",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "e8ee7b8de308d33444b3f4c0d7cc1bc1f22aacb6",
             "path": "plugins/multi-host-hub"
           },
           "engines": {
@@ -156,9 +150,9 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8ZyBzdHJva2U9IiM0RDZCRkUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik02IDExLjVBMi41IDIuNSAwIDAgMSA4LjUgOWg2LjZsMi40IDNoMTBBMi41IDIuNSAwIDAgMSAzMCAxNC41djExQTIuNSAyLjUgMCAwIDEgMjcuNSAyOGgtMTlBMi41IDIuNSAwIDAgMSA2IDI1LjV6Ii8+CiAgICA8cGF0aCBkPSJNMTggMTQuNWwzLjQgNS41TDE4IDI1LjUgMTQuNiAyMHoiLz4KICA8L2c+CiAgPGNpcmNsZSBjeD0iMTgiIGN5PSIyMCIgcj0iMS4zIiBmaWxsPSIjNEQ2QkZFIi8+Cjwvc3ZnPgo=",
       "author": "OJII3",
-      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/project-model-memory#readme",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/project-model-memory#readme",
       "repository": {
-        "url": "https://github.com/ojii3/dsh-plugins",
+        "url": "https://github.com/OJII3/dsh-plugins",
         "directory": "plugins/project-model-memory"
       },
       "metadata": {
@@ -177,7 +171,7 @@
           "publishTimestamp": 1798793782,
           "source": {
             "type": "git",
-            "url": "https://github.com/ojii3/dsh-plugins",
+            "url": "https://github.com/OJII3/dsh-plugins",
             "commit": "dd408905a6eae8bc75a8a519aaf4e8df7c83dfc1",
             "path": "plugins/project-model-memory"
           },
@@ -197,9 +191,9 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8ZyBzdHJva2U9IiM0RDZCRkUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik0xMy4yIDcuNEwyMi4zNTQgMjIuNjU2Ii8+CiAgICA8cGF0aCBkPSJNMjIuOCA3LjRMMTMuNjQ2IDIyLjY1NiIvPgogICAgPGNpcmNsZSBjeD0iMTIiIGN5PSIyNS40IiByPSIzLjIiLz4KICAgIDxjaXJjbGUgY3g9IjI0IiBjeT0iMjUuNCIgcj0iMy4yIi8+CiAgPC9nPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTUuNCIgcj0iMS40IiBmaWxsPSIjNEQ2QkZFIi8+Cjwvc3ZnPgo=",
       "author": "OJII3",
-      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/prune-comments-and-docs#readme",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/prune-comments-and-docs#readme",
       "repository": {
-        "url": "https://github.com/ojii3/dsh-plugins",
+        "url": "https://github.com/OJII3/dsh-plugins",
         "directory": "plugins/prune-comments-and-docs"
       },
       "metadata": {
@@ -219,7 +213,7 @@
           "publishTimestamp": 1798793782,
           "source": {
             "type": "git",
-            "url": "https://github.com/ojii3/dsh-plugins",
+            "url": "https://github.com/OJII3/dsh-plugins",
             "commit": "dd408905a6eae8bc75a8a519aaf4e8df7c83dfc1",
             "path": "plugins/prune-comments-and-docs"
           },
@@ -233,19 +227,17 @@
       "name": "@ojii3/dsh-plugin-pwa-push",
       "title": {
         "en": "Multi-host push notifications",
-        "ja": "マルチホスト PWA 通知",
-        "zh": "多主机 PWA 推送通知"
+        "ja": "マルチホスト PWA 通知"
       },
       "description": {
         "en": "Sends Web Push notifications when the main agent finishes or needs input, including remote hosts via Multi-host hub. Replaces the built-in Session notifications row and works in the mobile PWA while closed.",
-        "ja": "メインエージェントの完了時や入力待ちの際に、マルチホストハブ経由のリモートホストも含めて Web Push 通知を送ります。組み込みの「セッション通知」行を置き換え、アプリを閉じていてもモバイル PWA で動作します。",
-        "zh": "在主智能体完成或需要输入时发送 Web Push 通知，包括通过多主机中心管理的远程主机。替换内置的“会话通知”行，并在应用关闭时仍可在移动 PWA 中工作。"
+        "ja": "メインエージェントの完了時や入力待ちの際に、マルチホストハブ経由のリモートホストも含めて Web Push 通知を送ります。組み込みの「セッション通知」行を置き換え、アプリを閉じていてもモバイル PWA で動作します。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cmVjdCB4PSI5LjUiIHk9IjUiIHdpZHRoPSIxNyIgaGVpZ2h0PSIyNiIgcng9IjMuMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIvPgogIDxwYXRoIGQ9Ik0xNCAxMi41aDhNMTQgMTYuNWg4IiBzdHJva2U9IiM3Rjk1RkYiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI0LjUiIHI9IjEuNyIgZmlsbD0iIzRENkJGRSIvPgogIDxwYXRoIGQ9Ik0yNS41IDguMmE3LjIgNy4yIDAgMCAxIDMuNyAzLjkiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0yNS4yIDQuOGExMC43IDEwLjcgMCAwIDEgNi4yIDYiIHN0cm9rZT0iIzdGOTVGRiIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K",
       "author": "OJII3",
-      "homepage": "https://github.com/ojii3/dsh-plugins/tree/main/plugins/pwa-push#readme",
+      "homepage": "https://github.com/OJII3/dsh-plugins/tree/main/plugins/pwa-push#readme",
       "repository": {
-        "url": "https://github.com/ojii3/dsh-plugins",
+        "url": "https://github.com/OJII3/dsh-plugins",
         "directory": "plugins/pwa-push"
       },
       "metadata": {
@@ -262,11 +254,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798793782,
+          "publishTimestamp": 1798818040,
           "source": {
             "type": "git",
-            "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "dd408905a6eae8bc75a8a519aaf4e8df7c83dfc1",
+            "url": "https://github.com/OJII3/dsh-plugins",
+            "commit": "e8ee7b8de308d33444b3f4c0d7cc1bc1f22aacb6",
             "path": "plugins/pwa-push"
           },
           "engines": {
