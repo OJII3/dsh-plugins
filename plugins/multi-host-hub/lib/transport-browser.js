@@ -2189,6 +2189,25 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			if (!isRecord(value) || value.type !== "baseline" || !isRecord(value.value)) return null;
 			return virtualizeStructured(value.value, hostId);
 		};
+		const localWorkspaceIncrementFrame = (stream, frame) => {
+			if (frame.type === "replace") return {
+				type: "replace",
+				value: mergedWorkspaceBaselineValue(stream)
+			};
+			if (frame.type === "order") return {
+				type: "order",
+				workspaceIds: mergedWorkspaceOrder(stream)
+			};
+			if (frame.type === "archived") return {
+				type: "archived",
+				archivedSessionIds: mergedArchived(stream)
+			};
+			if (frame.type === "pinned") return {
+				type: "pinned",
+				pinnedSessionIds: mergedPinned(stream)
+			};
+			return frame;
+		};
 		const remoteWorkspaceIncrementFrame = (stream, hostId, converted) => {
 			const source = ensureHostWorkspaceSource(stream, hostId);
 			applyWorkspaceIncrement(source, converted);
@@ -2505,6 +2524,8 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				if (stream.localWorkspace !== null) {
 					applyWorkspaceIncrement(stream.localWorkspace, frame);
 					setLocalWorkspacePathsFromSource(stream, stream.localWorkspace);
+					queueComposedValue(stream, localWorkspaceIncrementFrame(stream, frame));
+					return;
 				}
 				queueComposedValue(stream, frame);
 				return;
