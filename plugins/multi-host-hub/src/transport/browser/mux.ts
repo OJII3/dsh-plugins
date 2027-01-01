@@ -1,5 +1,5 @@
 import { syntheticEventId } from '../../protocol/ids.js'
-import { ROUTE_PATHS } from '../../protocol/routes.js'
+import { PROJECT_MERGE_MARKER, ROUTE_PATHS } from '../../protocol/routes.js'
 import {
   REMOTE_EVENT_STREAM_ENDPOINT,
   REMOTE_EVENT_STREAM_PAYLOAD,
@@ -160,6 +160,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     setLocalWorkspacePathsFromSource,
   } = context
   if (typeof WebSocketImpl !== 'function') throw new TypeError('WebSocket is not available')
+  const projectMergeEnabled = (globalThis as Record<string, unknown>)[PROJECT_MERGE_MARKER] === true
   const real = new WebSocketImpl(url)
   const listeners: Record<'open' | 'error' | 'close' | 'message', Array<{ handler: (event: any) => void; once: boolean }>> = {
     open: [],
@@ -821,22 +822,120 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     if (!stream.workspaceSourceOrder.includes(hostId)) stream.workspaceSourceOrder.push(hostId)
     return source
   }
-  const mergedWorkspaceBaselineValue = (stream: ComposedStreamState): Record<string, unknown> => {
-    const items: unknown[] = []
-    const environments: unknown[] = []
-    const archived: string[] = []
-    const pinned: string[] = []
-    const seenItems = new Set<string>()
-    const seenEnvironments = new Set<string>()
+  const isoTime = (value: unknown): number | null => {
+    if (typeof value !== 'string') return null
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  const earlierIso = (left: unknown, right: unknown): string | undefined => {
+    const l = isoTime(left)
+    const r = isoTime(right)
+    if (l === null) return typeof right === 'string' ? right : undefined
+    if (r === null) return typeof left === 'string' ? left : undefined
+    return r < l ? right as string : left as string
+  }
+  const laterIso = (left: unknown, right: unknown): string | undefined => {
+    const l = isoTime(left)
+    const r = isoTime(right)
+    if (l === null) return typeof right === 'string' ? right : undefined
+    if (r === null) return typeof left === 'string' ? left : undefined
+    return r > l ? right as string : left as string
+  }
+  const mergedWorkspaceGroups = (stream: ComposedStreamState): Array<{ representative: WorkspaceView; members: WorkspaceView[] }> => {
+    const entries: Array<{ sourceKey: string; item: WorkspaceView }> = []
+    const pathSourceCounts = new Map<string, Map<string, number>>()
     for (const key of stream.workspaceSourceOrder) {
       const source = workspaceSourceFor(stream, key)
       if (source === null) continue
       for (const id of source.itemOrder) {
         const item = source.items.get(id)
-        if (item === undefined || seenItems.has(id)) continue
-        seenItems.add(id)
-        items.push(item)
+        if (item === undefined) continue
+        entries.push({ sourceKey: key, item })
+        if (typeof item.path === 'string' && item.path !== '') {
+          let counts = pathSourceCounts.get(item.path)
+          if (counts === undefined) {
+            counts = new Map()
+            pathSourceCounts.set(item.path, counts)
+          }
+          counts.set(key, (counts.get(key) ?? 0) + 1)
+        }
       }
+    }
+    const mergeablePaths = new Set<string>()
+    for (const [path, counts] of pathSourceCounts) {
+      let mergeable = true
+      for (const count of counts.values()) {
+        if (count > 1) {
+          mergeable = false
+          break
+        }
+      }
+      if (mergeable) mergeablePaths.add(path)
+    }
+    const groups = new Map<string, { representative: WorkspaceView; members: WorkspaceView[] }>()
+    const order: string[] = []
+    for (const { sourceKey, item } of entries) {
+      const path = typeof item.path === 'string' && item.path !== '' ? item.path : null
+      const groupKey = path !== null && mergeablePaths.has(path)
+        ? `path:${path}`
+        : `item:${sourceKey}:${item.workspaceId}`
+      const existing = groups.get(groupKey)
+      if (existing === undefined) {
+        groups.set(groupKey, { representative: item, members: [item] })
+        order.push(groupKey)
+      } else if (!existing.members.some(member => member.workspaceId === item.workspaceId)) {
+        existing.members.push(item)
+      }
+    }
+    return order.map(key => groups.get(key) as { representative: WorkspaceView; members: WorkspaceView[] })
+  }
+  const mergeWorkspaceMembers = (representative: WorkspaceView, members: WorkspaceView[]): WorkspaceView => {
+    if (members.length <= 1) return representative
+    const sessionIds: string[] = []
+    for (const member of members) {
+      if (!Array.isArray(member.sessionIds)) continue
+      for (const id of member.sessionIds) {
+        if (typeof id === 'string' && !sessionIds.includes(id)) sessionIds.push(id)
+      }
+    }
+    let createdAt: string | undefined = representative.createdAt
+    let updatedAt: string | undefined = representative.updatedAt
+    for (const member of members) {
+      if (member === representative) continue
+      createdAt = earlierIso(createdAt, member.createdAt)
+      updatedAt = laterIso(updatedAt, member.updatedAt)
+    }
+    const merged: Record<string, unknown> = { ...representative, sessionIds }
+    if (createdAt !== undefined) merged.createdAt = createdAt
+    if (updatedAt !== undefined) merged.updatedAt = updatedAt
+    return merged as unknown as WorkspaceView
+  }
+  const mergedWorkspaceBaselineValue = (stream: ComposedStreamState): Record<string, unknown> => {
+    const items: unknown[] = []
+    const environments: unknown[] = []
+    const archived: string[] = []
+    const pinned: string[] = []
+    const seenEnvironments = new Set<string>()
+    if (projectMergeEnabled) {
+      for (const group of mergedWorkspaceGroups(stream)) {
+        items.push(mergeWorkspaceMembers(group.representative, group.members))
+      }
+    } else {
+      const seenItems = new Set<string>()
+      for (const key of stream.workspaceSourceOrder) {
+        const source = workspaceSourceFor(stream, key)
+        if (source === null) continue
+        for (const id of source.itemOrder) {
+          const item = source.items.get(id)
+          if (item === undefined || seenItems.has(id)) continue
+          seenItems.add(id)
+          items.push(item)
+        }
+      }
+    }
+    for (const key of stream.workspaceSourceOrder) {
+      const source = workspaceSourceFor(stream, key)
+      if (source === null) continue
       for (const [id, environment] of source.environments) {
         if (seenEnvironments.has(id)) continue
         seenEnvironments.add(id)
@@ -849,6 +948,21 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
   }
   const mergedWorkspaceOrder = (stream: ComposedStreamState): string[] => {
     const order: string[] = []
+    if (projectMergeEnabled) {
+      const representativeByMember = new Map<string, string>()
+      for (const group of mergedWorkspaceGroups(stream)) {
+        for (const member of group.members) representativeByMember.set(member.workspaceId, group.representative.workspaceId)
+      }
+      for (const key of stream.workspaceSourceOrder) {
+        const source = workspaceSourceFor(stream, key)
+        if (source === null) continue
+        for (const id of source.itemOrder) {
+          const representative = representativeByMember.get(id) ?? id
+          if (!order.includes(representative)) order.push(representative)
+        }
+      }
+      return order
+    }
     for (const key of stream.workspaceSourceOrder) {
       const source = workspaceSourceFor(stream, key)
       if (source === null) continue
@@ -953,9 +1067,16 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     if (stream.stopped || socketClosed) return
     emitMessage({ type: 'end', streamId: stream.streamId })
   }
+  const MERGED_WORKSPACE_REPLACE = Symbol('merged-workspace-replace')
+  const resolveComposedValue = (stream: ComposedStreamState, value: unknown): unknown => {
+    if (value === MERGED_WORKSPACE_REPLACE) {
+      return { type: 'replace', value: mergedWorkspaceBaselineValue(stream) }
+    }
+    return value
+  }
   const queueComposedValue = (stream: ComposedStreamState, value: unknown): void => {
     if (stream.stopped) return
-    if (stream.baselineFlushed) emitComposedItem(stream, value)
+    if (stream.baselineFlushed) emitComposedItem(stream, resolveComposedValue(stream, value))
     else if (stream.pending.length < MAX_COMPOSED_PENDING) stream.pending.push(value)
   }
   const emitWorkspaceReplace = (stream: ComposedStreamState): void => {
@@ -1019,7 +1140,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     emitComposedItem(stream, frame)
     const pending = stream.pending
     stream.pending = []
-    for (const value of pending) emitComposedItem(stream, value)
+    for (const value of pending) emitComposedItem(stream, resolveComposedValue(stream, value))
   }
   const maybeFlushComposedBaseline = (stream: ComposedStreamState): void => {
     if (stream.stopped || stream.baselineFlushed) return
@@ -1132,7 +1253,14 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     stream: ComposedStreamState,
     frame: WorkspaceFollowFrame,
   ): unknown => {
-    if (frame.type === 'replace') return { type: 'replace', value: mergedWorkspaceBaselineValue(stream) }
+    if (frame.type === 'replace') {
+      return projectMergeEnabled
+        ? MERGED_WORKSPACE_REPLACE
+        : { type: 'replace', value: mergedWorkspaceBaselineValue(stream) }
+    }
+    if (projectMergeEnabled && (frame.type === 'upsert' || frame.type === 'remove')) {
+      return MERGED_WORKSPACE_REPLACE
+    }
     if (frame.type === 'order') return { type: 'order', workspaceIds: mergedWorkspaceOrder(stream) }
     if (frame.type === 'archived') return { type: 'archived', archivedSessionIds: mergedArchived(stream) }
     if (frame.type === 'pinned') return { type: 'pinned', pinnedSessionIds: mergedPinned(stream) }
@@ -1153,14 +1281,18 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
         Array.isArray(value.items) ? value.items : [],
         Array.isArray(value.environments) ? value.environments : [],
       )
-      return { type: 'replace', value: mergedWorkspaceBaselineValue(stream) }
+      return projectMergeEnabled
+        ? MERGED_WORKSPACE_REPLACE
+        : { type: 'replace', value: mergedWorkspaceBaselineValue(stream) }
     }
     if (converted.type === 'upsert') {
       upsertOwnerHostWorkspacePath(stream, hostId, converted.workspace)
+      if (projectMergeEnabled) return MERGED_WORKSPACE_REPLACE
       return { type: 'upsert', workspace: converted.workspace }
     }
     if (converted.type === 'remove') {
       removeOwnerHostWorkspacePathById(stream, hostId, converted.workspaceId)
+      if (projectMergeEnabled) return MERGED_WORKSPACE_REPLACE
       return { type: 'remove', workspaceId: converted.workspaceId }
     }
     if (converted.type === 'order') {

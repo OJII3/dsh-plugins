@@ -374,14 +374,18 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
   assert.match(patch, /^- insert:/m)
   assert.ok(!/!!|&\*|^- (group|include):/m.test(patch.replace(/&\*/g, '')), 'patch uses no custom tags')
   const ids = [...patch.matchAll(/-\s+id:\s+'?([^'\s]+)'?/g)].map(match => match[1])
-  assert.deepEqual(ids, ['multi-host-hub', 'multi-host-hub-transport'], 'patch inserts the core and transport rows')
+  assert.deepEqual(ids, ['multi-host-hub', 'multi-host-hub-transport', 'multi-host-hub-project-merge'], 'patch inserts the core, transport, and project-merge rows')
   const names = [...patch.matchAll(/name:\s+'([^']+)'/g)].map(match => match[1])
-  assert.deepEqual(names, [packageName, `${packageName}/transport`], 'patch rows name the package root and transport subpath')
+  assert.deepEqual(names, [packageName, `${packageName}/transport`, `${packageName}/project-merge`], 'patch rows name the package root, transport, and project-merge subpaths')
   assert.equal(packageJson.exports['./transport'], './lib/transport-host.js', 'transport export points at the flat transport host build')
+  assert.equal(packageJson.exports['./project-merge'], './lib/project-merge.js', 'project-merge export points at the flat project-merge host build')
   assert.equal(packageJson.exports['./transport/locale/*.json'], './locale/transport/*.json', 'transport locale export points at the subpath locale files')
   assert.equal(packageJson.exports['./transport/icon'], './icon.svg', 'transport icon export points at the plugin icon')
+  assert.equal(packageJson.exports['./project-merge/locale/*.json'], './locale/project-merge/*.json', 'project-merge locale export points at the subpath locale files')
+  assert.equal(packageJson.exports['./project-merge/icon'], './icon.svg', 'project-merge icon export points at the plugin icon')
   assert.ok(packageJson.files.includes('locale/transport/*.json'), 'transport locale files are published')
-  for (const target of ['.', packageJson.exports['.'], packageJson.exports['./client'], packageJson.exports['./transport'], packageJson.exports['./icon'], packageJson.exports['./package.json'], packageJson.exports['./cordis.patch.yml']]) {
+  assert.ok(packageJson.files.includes('locale/project-merge/*.json'), 'project-merge locale files are published')
+  for (const target of ['.', packageJson.exports['.'], packageJson.exports['./client'], packageJson.exports['./transport'], packageJson.exports['./project-merge'], packageJson.exports['./icon'], packageJson.exports['./package.json'], packageJson.exports['./cordis.patch.yml']]) {
     const relative = typeof target === 'string' && target.startsWith('./') ? target : target
     assert.ok(existsSync(join(pkgDir, relative)), `export target exists: ${relative}`)
   }
@@ -421,6 +425,13 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
     assert.ok(meta.title.length > 0, `transport title declared for ${locale}`)
     assert.equal(typeof meta.description, 'string')
     assert.ok(meta.description.length > 0, `transport description declared for ${locale}`)
+  }
+  for (const locale of ['en', 'ja', 'zh']) {
+    const meta = JSON.parse(readFileSync(join(pkgDir, 'locale', 'project-merge', `${locale}.json`), 'utf8')).meta
+    assert.equal(typeof meta.title, 'string')
+    assert.ok(meta.title.length > 0, `project-merge title declared for ${locale}`)
+    assert.equal(typeof meta.description, 'string')
+    assert.ok(meta.description.length > 0, `project-merge description declared for ${locale}`)
   }
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
@@ -482,6 +493,7 @@ await test('protocol exposes shared ids, routes, contracts, and wire constants',
   assert.equal(routes.API_ROOT, '/api/multi-host-hub')
   assert.equal(routes.OAUTH_CALLBACK_PATH, '/api/multi-host-hub/oauth/callback')
   assert.equal(routes.TRANSPORT_MARKER, '__DSH_MULTI_HOST_TRANSPORT__')
+  assert.equal(routes.PROJECT_MERGE_MARKER, '__DSH_MULTI_HOST_PROJECT_MERGE__')
   const expectedRoutes = {
     HOSTS_PATH: '/api/multi-host-hub/hosts',
     AGGREGATE_PATH: '/api/multi-host-hub/aggregate',
@@ -3304,6 +3316,18 @@ await test('Transport row registers relay routes, injects the owner script, and 
       injection.handler(table, peer)
       assert.equal(table.length, 0, 'non-owner peers receive no transport script')
     }
+    const removeProjectMerge = context.ctx.provide('multiHostProjectMerge', { enabled: true })
+    const mergeTable = []
+    injection.handler(mergeTable, { principal: { kind: 'owner' } })
+    assert.deepEqual(
+      mergeTable,
+      [{ kind: 'script', placement: 'head', text: `globalThis["__DSH_MULTI_HOST_PROJECT_MERGE__"]=true;${scriptText}` }],
+      'the project-merge marker is prepended only when the service is present and enabled',
+    )
+    removeProjectMerge()
+    const plainTable = []
+    injection.handler(plainTable, { principal: { kind: 'owner' } })
+    assert.deepEqual(plainTable, [{ kind: 'script', placement: 'head', text: scriptText }], 'the transport script is injected unchanged without the project-merge service')
 
     const sessionsResponse = await request(routes, '/api/multi-host-hub/transport/sessions', { method: 'GET' })
     assert.equal(sessionsResponse.status, 200)
@@ -3365,6 +3389,18 @@ await test('Transport row registers relay routes, injects the owner script, and 
   } finally {
     for (const dispose of disposers.reverse()) await dispose()
   }
+})
+
+await test('Project-merge row provides the multiHostProjectMerge service', async () => {
+  const projectMerge = await import(pathToFileURL(join(pkgDir, 'lib', 'project-merge.js')).href)
+  assert.equal(projectMerge.name, 'multi-host-hub-project-merge')
+  assert.deepEqual(projectMerge.inject, [])
+  assert.equal(typeof projectMerge.apply, 'function')
+  const context = createHostContext(createCredentials(new Map()))
+  projectMerge.apply(context.ctx)
+  assert.deepEqual(context.ctx.get('multiHostProjectMerge'), { enabled: true })
+  for (const dispose of context.disposers.reverse()) await dispose()
+  assert.equal(context.ctx.get('multiHostProjectMerge'), undefined, 'disposing the row removes the service')
 })
 
 await test('Transport row applies the configured session timeout without blocking other hosts', async () => {
@@ -5950,6 +5986,297 @@ await test('Transport router composes host-wide streams and routes workspace cal
   }
 
   real.emit('close', {})
+})
+
+await test('Transport router merges same-path workspaces across hosts when project merge is enabled', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
+  const encoder = new TextEncoder()
+  const savedMarker = globalThis.__DSH_MULTI_HOST_PROJECT_MERGE__
+  const controllable = (init) => {
+    let controllerRef = null
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        const signal = init?.signal
+        if (signal !== undefined && signal !== null) {
+          const onAbort = () => {
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    return {
+      response,
+      push(value) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(JSON.stringify(value) + '\n'))
+      },
+      close() {
+        if (controllerRef === null) return
+        try { controllerRef.close() } catch {}
+      },
+    }
+  }
+  const createHarness = () => {
+    const streamsByKey = new Map()
+    const fakeFetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      let body = null
+      if (typeof init?.body === 'string') {
+        try { body = JSON.parse(init.body) } catch { body = null }
+      }
+      if (url.includes('/api/multi-host-hub/hosts')) {
+        return new Response(JSON.stringify({ hosts: [{ id: 'host-1' }, { id: 'host-2' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.includes('/transport/stream')) {
+        const stream = controllable(init)
+        streamsByKey.set(body.endpoint + ':' + body.hostId, stream)
+        return stream.response
+      }
+      return new Response(JSON.stringify({
+        type: 'server-response',
+        rpcId: body?.rpcId,
+        result: { ok: true, value: { passthrough: true } },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const wsInstances = []
+    class FakeWebSocket {
+      constructor(url) {
+        this.url = url
+        this.readyState = 0
+        this.sent = []
+        this.listeners = { open: [], message: [], error: [], close: [] }
+        this.closed = false
+        wsInstances.push(this)
+      }
+      addEventListener(type, handler) {
+        if (this.listeners[type] === undefined) this.listeners[type] = []
+        this.listeners[type].push(handler)
+      }
+      removeEventListener(type, handler) {
+        const list = this.listeners[type] ?? []
+        const index = list.indexOf(handler)
+        if (index !== -1) list.splice(index, 1)
+      }
+      send(data) { this.sent.push(data) }
+      close(code, reason) {
+        this.closed = true
+        this.closeArgs = [code, reason]
+        this.readyState = 3
+        this.emit('close', {})
+      }
+      emit(type, event) {
+        for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+      }
+    }
+    const router = transport.createTransportRouter({
+      fetch: fakeFetch,
+      WebSocket: FakeWebSocket,
+      baseURI: 'http://local.test/',
+      eventsRefreshMs: 60000,
+      eventsRetryMs: 20,
+      eventsRetryMaxMs: 60,
+      baselineTimeoutMs: 200,
+    })
+    const socket = router.createWebSocket('http://local.test/api/remote.mux')
+    const real = wsInstances[0]
+    const messages = []
+    socket.addEventListener('message', event => messages.push(JSON.parse(event.data)))
+    const openLocal = (streamId, endpoint, args = {}) => {
+      socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } }))
+    }
+    const localItem = (streamId, value) => real.emit('message', { data: JSON.stringify({ type: 'item', streamId, value }) })
+    const latestStream = (endpoint, hostId) => streamsByKey.get(endpoint + ':' + hostId)
+    const valuesFor = (streamId) => messages.filter(message => message.streamId === streamId && message.type === 'item').map(message => message.value)
+    return { socket, real, messages, openLocal, localItem, latestStream, valuesFor }
+  }
+  const view = (workspaceId, environmentId, path, title, sessionIds, createdAt, updatedAt) => ({
+    workspaceId, defaultEnvironmentId: environmentId, path, title, sessionIds, createdAt, updatedAt,
+  })
+  const baseline = (items, environments = [], archivedSessionIds = [], pinnedSessionIds = []) => ({
+    type: 'baseline',
+    value: { items, environments, archivedSessionIds, pinnedSessionIds },
+  })
+  try {
+    globalThis.__DSH_MULTI_HOST_PROJECT_MERGE__ = true
+    const merged = createHarness()
+    merged.openLocal('m1', 'workspace/follow')
+    await waitFor(() => merged.latestStream('workspace/follow', 'host-1') && merged.latestStream('workspace/follow', 'host-2'), 'workspace streams open for project merge')
+    merged.localItem('m1', baseline([
+      view('lw1', 'le1', '/proj/a', 'Local A', ['ls1'], '2025-01-02T00:00:00.000Z', '2025-01-05T00:00:00.000Z'),
+      view('lw2', 'le2', '/proj/b', 'Local B', ['ls2'], '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z'),
+    ], [
+      { environmentId: 'le1', resources: [{ path: '/proj/a' }] },
+      { environmentId: 'le2', resources: [{ path: '/proj/b' }] },
+    ], ['la'], ['lp']))
+    merged.latestStream('workspace/follow', 'host-1').push({ type: 'item', value: baseline([
+      view('w1', 'e1', '/proj/a', 'Remote A', ['s1', 's2'], '2025-01-01T00:00:00.000Z', '2025-01-10T00:00:00.000Z'),
+      view('w3', 'e3', '/proj/c', 'Remote C', ['s3'], '2025-01-04T00:00:00.000Z', '2025-01-04T00:00:00.000Z'),
+      view('w6', 'e6', '', 'Empty one', ['s6'], '2025-01-04T00:00:00.000Z', '2025-01-04T00:00:00.000Z'),
+    ], [
+      { environmentId: 'e1', resources: [{ path: '/proj/a' }] },
+      { environmentId: 'e3', resources: [{ path: '/proj/c' }] },
+    ], ['s1'], ['s1']) })
+    merged.latestStream('workspace/follow', 'host-2').push({ type: 'item', value: baseline([
+      view('w2', 'e2', '/proj/a', 'Host2 A', ['s2', 't1'], '2025-01-03T00:00:00.000Z', '2025-01-07T00:00:00.000Z'),
+      view('w4', 'e4', '/proj/d', 'Host2 D', ['t4'], '2025-01-04T00:00:00.000Z', '2025-01-04T00:00:00.000Z'),
+      view('w7', 'e7', '', 'Empty two', ['t7'], '2025-01-04T00:00:00.000Z', '2025-01-04T00:00:00.000Z'),
+    ], [
+      { environmentId: 'e2', resources: [{ path: '/proj/a' }] },
+      { environmentId: 'e4', resources: [{ path: '/proj/d' }] },
+    ], ['t1'], ['t1']) })
+    await waitFor(() => merged.valuesFor('m1').some(value => value.type === 'baseline'), 'merged workspace baseline is synthesized')
+    const baselineFrames = merged.valuesFor('m1').filter(value => value.type === 'baseline')
+    assert.equal(baselineFrames.length, 1, 'one merged baseline is delivered')
+    const items = baselineFrames[0].value.items
+    assert.deepEqual(items.map(item => item.workspaceId), ['lw1', 'lw2', 'mhh:host-1:w3', 'mhh:host-1:w6', 'mhh:host-2:w4', 'mhh:host-2:w7'])
+    const mergedA = items.find(item => item.workspaceId === 'lw1')
+    assert.equal(mergedA.defaultEnvironmentId, 'le1')
+    assert.equal(mergedA.title, 'Local A')
+    assert.equal(mergedA.path, '/proj/a')
+    assert.deepEqual(mergedA.sessionIds, ['ls1', 'mhh:host-1:s1', 'mhh:host-1:s2', 'mhh:host-2:s2', 'mhh:host-2:t1'])
+    assert.equal(mergedA.createdAt, '2025-01-01T00:00:00.000Z')
+    assert.equal(mergedA.updatedAt, '2025-01-10T00:00:00.000Z')
+    assert.ok(!items.some(item => item.workspaceId === 'mhh:host-1:w1' || item.workspaceId === 'mhh:host-2:w2'), 'merged members are not separate rows')
+    assert.ok(items.some(item => item.workspaceId === 'mhh:host-1:w6') && items.some(item => item.workspaceId === 'mhh:host-2:w7'), 'empty paths stay separate')
+    assert.deepEqual(baselineFrames[0].value.environments.map(env => env.environmentId), ['le1', 'le2', 'mhh:host-1:e1', 'mhh:host-1:e3', 'mhh:host-2:e2', 'mhh:host-2:e4'])
+    assert.deepEqual(baselineFrames[0].value.archivedSessionIds, ['la', 'mhh:host-1:s1', 'mhh:host-2:t1'])
+    assert.deepEqual(baselineFrames[0].value.pinnedSessionIds, ['lp', 'mhh:host-1:s1', 'mhh:host-2:t1'])
+
+    merged.latestStream('workspace/follow', 'host-1').push({ type: 'item', value: { type: 'order', workspaceIds: ['w3', 'w1', 'w6'] } })
+    await waitFor(() => merged.valuesFor('m1').some(value => value.type === 'order'), 'merged order frame arrives')
+    assert.deepEqual(
+      merged.valuesFor('m1').find(value => value.type === 'order').workspaceIds,
+      ['lw1', 'lw2', 'mhh:host-1:w3', 'mhh:host-1:w6', 'mhh:host-2:w4', 'mhh:host-2:w7'],
+      'order uses only representative workspace ids',
+    )
+
+    merged.latestStream('workspace/follow', 'host-2').push({
+      type: 'item',
+      value: { type: 'upsert', workspace: view('w2', 'e2', '/proj/a', 'Host2 A2', ['s2', 't1', 't2'], '2025-01-03T00:00:00.000Z', '2025-01-11T00:00:00.000Z') },
+    })
+    await waitFor(() => merged.valuesFor('m1').some(value => value.type === 'replace'), 'remote workspace upsert emits a merged replace')
+    const replace1 = merged.valuesFor('m1').find(value => value.type === 'replace')
+    assert.ok(!merged.valuesFor('m1').some(value => value.type === 'upsert'), 'merged upsert is not emitted raw')
+    const repA1 = replace1.value.items.find(item => item.workspaceId === 'lw1')
+    assert.deepEqual(repA1.sessionIds, ['ls1', 'mhh:host-1:s1', 'mhh:host-1:s2', 'mhh:host-2:s2', 'mhh:host-2:t1', 'mhh:host-2:t2'])
+    assert.equal(repA1.updatedAt, '2025-01-11T00:00:00.000Z')
+
+    merged.localItem('m1', { type: 'remove', workspaceId: 'lw1' })
+    await waitFor(() => merged.valuesFor('m1').filter(value => value.type === 'replace').length === 2, 'local remove emits a merged replace')
+    const replace2 = merged.valuesFor('m1').filter(value => value.type === 'replace')[1]
+    assert.ok(!merged.valuesFor('m1').some(value => value.type === 'remove'), 'merged remove is not emitted raw')
+    const repA2 = replace2.value.items.find(item => item.path === '/proj/a')
+    assert.equal(repA2.workspaceId, 'mhh:host-1:w1', 'representative falls through to the next host')
+    assert.equal(repA2.defaultEnvironmentId, 'mhh:host-1:e1')
+    assert.deepEqual(repA2.sessionIds, ['mhh:host-1:s1', 'mhh:host-1:s2', 'mhh:host-2:s2', 'mhh:host-2:t1', 'mhh:host-2:t2'])
+    assert.ok(!replace2.value.items.some(item => item.workspaceId === 'lw1'))
+
+    merged.localItem('m1', { type: 'upsert', workspace: view('lw4', 'le4', '/proj/c', 'Local C', ['ls4'], '2025-01-02T00:00:00.000Z', '2025-01-03T00:00:00.000Z') })
+    await waitFor(() => merged.valuesFor('m1').filter(value => value.type === 'replace').length === 3, 'local upsert emits a merged replace')
+    const replace3 = merged.valuesFor('m1').filter(value => value.type === 'replace')[2]
+    const repC = replace3.value.items.find(item => item.path === '/proj/c')
+    assert.equal(repC.workspaceId, 'lw4', 'local workspace wins as representative')
+    assert.deepEqual(repC.sessionIds, ['ls4', 'mhh:host-1:s3'])
+    assert.equal(repC.createdAt, '2025-01-02T00:00:00.000Z')
+    assert.equal(repC.updatedAt, '2025-01-04T00:00:00.000Z')
+    assert.ok(!replace3.value.items.some(item => item.workspaceId === 'mhh:host-1:w3'), 'merged remote member is not a separate row')
+    const beforeM2Host1 = merged.latestStream('workspace/follow', 'host-1')
+    const beforeM2Host2 = merged.latestStream('workspace/follow', 'host-2')
+    merged.openLocal('m2', 'workspace/follow')
+    await waitFor(() => merged.latestStream('workspace/follow', 'host-1') !== beforeM2Host1 && merged.latestStream('workspace/follow', 'host-2') !== beforeM2Host2, 'second merge workspace generation opens streams')
+    const m2Host1 = merged.latestStream('workspace/follow', 'host-1')
+    const m2Host2 = merged.latestStream('workspace/follow', 'host-2')
+    merged.localItem('m2', baseline([
+      view('lw1', 'le1', '/proj/a', 'Local A', ['ls1'], '2025-01-02T00:00:00.000Z', '2025-01-05T00:00:00.000Z'),
+    ]))
+    m2Host1.push({ type: 'item', value: baseline([
+      view('w1', 'e1', '/proj/a', 'Remote A', ['s1'], '2025-01-01T00:00:00.000Z', '2025-01-10T00:00:00.000Z'),
+    ]) })
+    m2Host1.push({
+      type: 'item',
+      value: { type: 'upsert', workspace: view('w9', 'e9', '/proj/e', 'Pending E', ['s9'], '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z') },
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.ok(!merged.valuesFor('m2').some(value => value.type === 'baseline'), 'baseline waits for the slow host')
+    m2Host2.push({ type: 'item', value: baseline([
+      view('w2', 'e2', '/proj/f', 'Host2 F', ['t2'], '2025-01-03T00:00:00.000Z', '2025-01-03T00:00:00.000Z'),
+    ]) })
+    await waitFor(() => merged.valuesFor('m2').some(value => value.type === 'replace'), 'pending merged replace resolves after the late baseline')
+    const m2Replace = merged.valuesFor('m2').find(value => value.type === 'replace')
+    assert.ok(m2Replace.value.items.some(item => item.workspaceId === 'mhh:host-2:w2'), 'pending replace includes the late host workspace')
+    assert.ok(m2Replace.value.items.some(item => item.workspaceId === 'mhh:host-1:w9'), 'pending replace includes the upserted workspace')
+
+    const beforeM3Host1 = merged.latestStream('workspace/follow', 'host-1')
+    const beforeM3Host2 = merged.latestStream('workspace/follow', 'host-2')
+    merged.openLocal('m3', 'workspace/follow')
+    await waitFor(() => merged.latestStream('workspace/follow', 'host-1') !== beforeM3Host1 && merged.latestStream('workspace/follow', 'host-2') !== beforeM3Host2, 'third merge workspace generation opens streams')
+    const m3Host1 = merged.latestStream('workspace/follow', 'host-1')
+    const m3Host2 = merged.latestStream('workspace/follow', 'host-2')
+    merged.localItem('m3', baseline([
+      view('lw1', 'le1', '/dup/a', 'Local Dup', ['ls1'], '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z'),
+      view('lw2', 'le2', '/proj/a', 'Local Unique', ['ls2'], '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z'),
+    ]))
+    m3Host1.push({ type: 'item', value: baseline([
+      view('w1', 'e1', '/dup/a', 'Host1 Dup 1', ['s1'], '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z'),
+      view('w2', 'e2', '/dup/a', 'Host1 Dup 2', ['s2'], '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z'),
+      view('w3', 'e3', '/proj/a', 'Host1 Unique', ['s3'], '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z'),
+    ]) })
+    m3Host2.push({ type: 'item', value: baseline([
+      view('w4', 'e4', '/dup/a', 'Host2 Dup', ['t4'], '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z'),
+    ]) })
+    await waitFor(() => merged.valuesFor('m3').some(value => value.type === 'baseline'), 'duplicate-path baseline is synthesized')
+    const m3Baseline = merged.valuesFor('m3').find(value => value.type === 'baseline')
+    assert.deepEqual(
+      m3Baseline.value.items.map(item => item.workspaceId),
+      ['lw1', 'lw2', 'mhh:host-1:w1', 'mhh:host-1:w2', 'mhh:host-2:w4'],
+      'same-host duplicate paths stay separate and do not collapse other hosts',
+    )
+    const m3Item = id => m3Baseline.value.items.find(item => item.workspaceId === id)
+    assert.deepEqual(m3Item('lw1').sessionIds, ['ls1'])
+    assert.deepEqual(m3Item('mhh:host-1:w1').sessionIds, ['mhh:host-1:s1'])
+    assert.deepEqual(m3Item('mhh:host-1:w2').sessionIds, ['mhh:host-1:s2'])
+    assert.deepEqual(m3Item('mhh:host-2:w4').sessionIds, ['mhh:host-2:t4'])
+    assert.deepEqual(m3Item('lw2').sessionIds, ['ls2', 'mhh:host-1:s3'], 'unique paths still merge across hosts')
+
+    merged.real.emit('close', {})
+
+    delete globalThis.__DSH_MULTI_HOST_PROJECT_MERGE__
+    const separate = createHarness()
+    separate.openLocal('s1', 'workspace/follow')
+    await waitFor(() => separate.latestStream('workspace/follow', 'host-1') && separate.latestStream('workspace/follow', 'host-2'), 'disabled workspace streams open')
+    separate.localItem('s1', baseline([
+      view('lw1', 'le1', '/proj/a', 'Local A', ['ls1'], '2025-01-02T00:00:00.000Z', '2025-01-05T00:00:00.000Z'),
+    ]))
+    separate.latestStream('workspace/follow', 'host-1').push({ type: 'item', value: baseline([
+      view('w1', 'e1', '/proj/a', 'Remote A', ['s1'], '2025-01-01T00:00:00.000Z', '2025-01-10T00:00:00.000Z'),
+    ]) })
+    separate.latestStream('workspace/follow', 'host-2').push({ type: 'item', value: baseline([]) })
+    await waitFor(() => separate.valuesFor('s1').some(value => value.type === 'baseline'), 'disabled workspace baseline is synthesized')
+    const separateBaseline = separate.valuesFor('s1').find(value => value.type === 'baseline')
+    assert.deepEqual(separateBaseline.value.items.map(item => item.workspaceId), ['lw1', 'mhh:host-1:w1'], 'disabled marker keeps same-path workspaces separate')
+    assert.deepEqual(separateBaseline.value.items[0].sessionIds, ['ls1'])
+    assert.deepEqual(separateBaseline.value.items[1].sessionIds, ['mhh:host-1:s1'])
+    separate.latestStream('workspace/follow', 'host-1').push({
+      type: 'item',
+      value: { type: 'upsert', workspace: view('w3', 'e3', '/proj/c', 'Remote C', ['s3'], '2025-01-04T00:00:00.000Z', '2025-01-04T00:00:00.000Z') },
+    })
+    await waitFor(() => separate.valuesFor('s1').some(value => value.type === 'upsert'), 'disabled marker keeps raw workspace upserts')
+    assert.equal(separate.valuesFor('s1').find(value => value.type === 'upsert').workspace.workspaceId, 'mhh:host-1:w3')
+    separate.latestStream('workspace/follow', 'host-2').push({ type: 'item', value: { type: 'remove', workspaceId: 'w2' } })
+    await waitFor(() => separate.valuesFor('s1').some(value => value.type === 'remove'), 'disabled marker keeps raw workspace removals')
+    assert.equal(separate.valuesFor('s1').find(value => value.type === 'remove').workspaceId, 'mhh:host-2:w2')
+    assert.ok(!separate.valuesFor('s1').some(value => value.type === 'replace'), 'disabled marker emits no merged replace increments')
+    separate.real.emit('close', {})
+  } finally {
+    if (savedMarker === undefined) delete globalThis.__DSH_MULTI_HOST_PROJECT_MERGE__
+    else globalThis.__DSH_MULTI_HOST_PROJECT_MERGE__ = savedMarker
+  }
 })
 
 await test('Transport router forwards remote stream uplinks and routes subagent, job, tool, and feedback calls', async () => {

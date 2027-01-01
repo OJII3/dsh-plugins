@@ -3,3 +3,5 @@
       name: '@ojii3/dsh-plugin-multi-host-hub'
     - id: multi-host-hub-transport
       name: '@ojii3/dsh-plugin-multi-host-hub/transport'
+    - id: multi-host-hub-project-merge
+      name: '@ojii3/dsh-plugin-multi-host-hub/project-merge'

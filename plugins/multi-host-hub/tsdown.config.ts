@@ -10,6 +10,7 @@ export default defineConfig([
       'remote-host/oauth': 'src/remote-host/oauth.ts',
       'remote-host/websocket': 'src/remote-host/websocket.ts',
       'transport-host': 'src/transport/host.ts',
+      'project-merge': 'src/project-merge.ts',
       'protocol/ids': 'src/protocol/ids.ts',
       'protocol/routes': 'src/protocol/routes.ts',
       'protocol/contracts': 'src/protocol/contracts.ts',

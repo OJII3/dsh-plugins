@@ -17,11 +17,14 @@
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./transport": "./lib/transport-host.js",
+    "./project-merge": "./lib/project-merge.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./transport/locale/*.json": "./locale/transport/*.json",
     "./transport/icon": "./icon.svg",
+    "./project-merge/locale/*.json": "./locale/project-merge/*.json",
+    "./project-merge/icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "icon": "./icon.svg",
@@ -33,6 +36,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "locale/transport/*.json",
+    "locale/project-merge/*.json",
     "docs",
     "icon.svg",
     "README.md"

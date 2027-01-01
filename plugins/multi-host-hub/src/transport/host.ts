@@ -13,6 +13,7 @@ import {
 } from '../protocol/contracts.js'
 import type { TransportSessionsBody, TransportSessionsHost } from '../protocol/contracts.js'
 import {
+  PROJECT_MERGE_MARKER,
   TRANSPORT_RPC_PATH,
   TRANSPORT_SESSIONS_PATH,
   TRANSPORT_STREAM_END_PATH,
@@ -72,6 +73,7 @@ interface TransportContext {
   multiHostHub: MultiHostHub
   effect(fn: () => unknown, label?: string): unknown
   on(event: string, handler: (...args: any[]) => void, options?: { prepend?: boolean }): unknown
+  get?(name: string): unknown
 }
 
 interface ResolvedConfig {
@@ -631,7 +633,14 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     ctx.on('webserver/index-inject', (table, peer) => {
       if (peer?.principal?.kind !== 'owner') return
       if (!Array.isArray(table)) return
-      table.push({ kind: 'script', placement: 'head', text: script })
+      const projectMerge = ctx.get?.('multiHostProjectMerge')
+      const mergeEnabled = typeof projectMerge === 'object'
+        && projectMerge !== null
+        && (projectMerge as { enabled?: unknown }).enabled === true
+      const text = mergeEnabled
+        ? `globalThis[${JSON.stringify(PROJECT_MERGE_MARKER)}]=true;${script}`
+        : script
+      table.push({ kind: 'script', placement: 'head', text })
     }, { prepend: true })
   }
 

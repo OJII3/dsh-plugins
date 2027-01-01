@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import z from "@deepseek-ai/schemastery";
 import { AGGREGATE_CACHE_MS, CACHE_INVALIDATING_ENDPOINTS, ERROR_CODES, MAX_UPLOAD_MEDIA_TYPE_LENGTH, MAX_UPLOAD_NAME_LENGTH, isAllowedRpcEndpoint, isAllowedStreamEndpoint, normalizeUploadParam } from "./protocol/contracts.js";
-import { TRANSPORT_RPC_PATH, TRANSPORT_SESSIONS_PATH, TRANSPORT_STREAM_END_PATH, TRANSPORT_STREAM_ITEM_PATH, TRANSPORT_STREAM_PATH, TRANSPORT_UPLOAD_PATH } from "./protocol/routes.js";
+import { PROJECT_MERGE_MARKER, TRANSPORT_RPC_PATH, TRANSPORT_SESSIONS_PATH, TRANSPORT_STREAM_END_PATH, TRANSPORT_STREAM_ITEM_PATH, TRANSPORT_STREAM_PATH, TRANSPORT_UPLOAD_PATH } from "./protocol/routes.js";
 import { HostError, HubError, sessionFailureStatus, toHostError } from "./protocol/errors.js";
 import { errorResponse, isRecord, jsonResponse, normalizeConnectionId, normalizeHostId, normalizeSessionId } from "./protocol/http.js";
 
@@ -636,10 +636,12 @@ function apply(ctx, config = {}) {
 		ctx.on("webserver/index-inject", (table, peer) => {
 			if (peer?.principal?.kind !== "owner") return;
 			if (!Array.isArray(table)) return;
+			const projectMerge = ctx.get?.("multiHostProjectMerge");
+			const text = typeof projectMerge === "object" && projectMerge !== null && projectMerge.enabled === true ? `globalThis[${JSON.stringify(PROJECT_MERGE_MARKER)}]=true;${script}` : script;
 			table.push({
 				kind: "script",
 				placement: "head",
-				text: script
+				text
 			});
 		}, { prepend: true });
 	}

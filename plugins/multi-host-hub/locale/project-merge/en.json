@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Multi-host hub project merge",
+    "description": "Merges workspaces from the local host and registered remote hosts that have the same non-empty workspace path into one sidebar row in the built-in DSH Web UI. The first workspace encountered is the representative (local first, then remote hosts in order); its workspace id, environment, title, and path are kept while sessions are unioned and the earliest createdAt and latest updatedAt are used. A path is merged only when no host has more than one workspace with that path; if any host has multiple workspaces with the same path, all same-path workspaces stay as separate rows. When this row is disabled, workspaces stay as separate rows. Enabling or disabling the row takes effect on the next page load."
+  }
+}
