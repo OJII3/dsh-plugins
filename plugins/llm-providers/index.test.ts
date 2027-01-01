@@ -162,7 +162,7 @@ describe('LLM providers bundle', () => {
     expect(readme).toContain('Plugins → Add plugin')
   })
 
-  test('ChatGPT component re-exports the shipped provider plugin', async () => {
+  test('ChatGPT component wraps the shipped provider plugin with the pi-ai profile form', async () => {
     const chatgpt = (await import('./lib/chatgpt.js')) as {
       apply?: unknown
       inject?: unknown
