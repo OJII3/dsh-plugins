@@ -1,3 +1,3 @@
 # AGENTS.md
 
-- プラグインの中国語対応は不要。新規プラグインでも中国語ロケールや翻訳を追加しない。
+- Do not add Chinese localization to plugins. Do not add Chinese locales or translations to new plugins either.
