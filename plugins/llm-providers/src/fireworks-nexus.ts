@@ -326,14 +326,7 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
-  ctx.on('loader/volatile-update', () => { evaluate() }, { global: true })
-  ctx.on('llm/adapters-updated', () => { evaluate() })
-  const inject = (ctx as unknown as { inject?: (deps: string[], callback: () => void) => unknown }).inject
-  if (typeof inject === 'function') {
-    inject.call(ctx, ['configEditor'], () => { evaluate() })
-  }
-  evaluate(true)
-  ctx.llm.registerModelDiscovery(settingsNs, async (
+  const discoverWithStoredKey = (
     request: LlmModelDiscoveryRequest,
     signal?: AbortSignal,
   ): Promise<readonly LlmDiscoveredModel[]> => {
@@ -349,5 +342,50 @@ export function apply(ctx: Context, config: Config): void {
         }
       },
     })
-  })
+  }
+
+  type DiscoveryHandler = (
+    request: LlmModelDiscoveryRequest,
+    signal?: AbortSignal,
+  ) => Promise<readonly LlmDiscoveredModel[]>
+  const discoveryRuntime = ctx.llm as unknown as { discoveries?: Map<string, DiscoveryHandler> }
+  let previousPiAiDiscovery: DiscoveryHandler | undefined
+  let piAiDiscoveryBridge: DiscoveryHandler | undefined
+  const installPiAiDiscoveryBridge = (): void => {
+    const discoveries = discoveryRuntime.discoveries
+    if (!(discoveries instanceof Map)) return
+    const current = discoveries.get('llm-pi-ai')
+    if (current === undefined || current === piAiDiscoveryBridge) return
+    previousPiAiDiscovery = current
+    const bridge: DiscoveryHandler = (request, signal) => request.provider === ROUTE
+      ? discoverWithStoredKey({ ...request, provider: undefined }, signal)
+      : current(request, signal)
+    piAiDiscoveryBridge = bridge
+    discoveries.set('llm-pi-ai', bridge)
+  }
+  const removePiAiDiscoveryBridge = (): void => {
+    const discoveries = discoveryRuntime.discoveries
+    if (discoveries !== undefined && piAiDiscoveryBridge !== undefined
+      && discoveries.get('llm-pi-ai') === piAiDiscoveryBridge) {
+      if (previousPiAiDiscovery === undefined) discoveries.delete('llm-pi-ai')
+      else discoveries.set('llm-pi-ai', previousPiAiDiscovery)
+    }
+    piAiDiscoveryBridge = undefined
+    previousPiAiDiscovery = undefined
+  }
+
+  ctx.on('loader/volatile-update', () => { evaluate(); installPiAiDiscoveryBridge() }, { global: true })
+  ctx.on('llm/adapters-updated', () => { evaluate(); installPiAiDiscoveryBridge() })
+  const inject = (ctx as unknown as { inject?: (deps: string[], callback: () => void) => unknown }).inject
+  if (typeof inject === 'function') {
+    inject.call(ctx, ['configEditor'], () => { evaluate() })
+  }
+  evaluate(true)
+  installPiAiDiscoveryBridge()
+  queueMicrotask(installPiAiDiscoveryBridge)
+  const effect = (ctx as unknown as { effect?: (callback: () => () => void, label?: string) => unknown }).effect
+  if (typeof effect === 'function') {
+    effect.call(ctx, () => { installPiAiDiscoveryBridge(); return removePiAiDiscoveryBridge }, 'fireworks-nexus: pi-ai discovery bridge')
+  }
+  ctx.llm.registerModelDiscovery(settingsNs, discoverWithStoredKey)
 }

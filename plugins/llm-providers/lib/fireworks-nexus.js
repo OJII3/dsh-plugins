@@ -1660,18 +1660,7 @@ function apply(ctx, config) {
 			evaluating = false;
 		}
 	};
-	ctx.on("loader/volatile-update", () => {
-		evaluate();
-	}, { global: true });
-	ctx.on("llm/adapters-updated", () => {
-		evaluate();
-	});
-	const inject = ctx.inject;
-	if (typeof inject === "function") inject.call(ctx, ["configEditor"], () => {
-		evaluate();
-	});
-	evaluate(true);
-	ctx.llm.registerModelDiscovery(settingsNs, async (request, signal) => {
+	const discoverWithStoredKey = (request, signal) => {
 		const snapshot = read();
 		return discoverModels(request, signal, {
 			snapshot,
@@ -1684,7 +1673,53 @@ function apply(ctx, config) {
 				}
 			}
 		});
+	};
+	const discoveryRuntime = ctx.llm;
+	let previousPiAiDiscovery;
+	let piAiDiscoveryBridge;
+	const installPiAiDiscoveryBridge = () => {
+		const discoveries = discoveryRuntime.discoveries;
+		if (!(discoveries instanceof Map)) return;
+		const current = discoveries.get("llm-pi-ai");
+		if (current === void 0 || current === piAiDiscoveryBridge) return;
+		previousPiAiDiscovery = current;
+		const bridge = (request, signal) => request.provider === "fireworks-nexus" ? discoverWithStoredKey({
+			...request,
+			provider: void 0
+		}, signal) : current(request, signal);
+		piAiDiscoveryBridge = bridge;
+		discoveries.set("llm-pi-ai", bridge);
+	};
+	const removePiAiDiscoveryBridge = () => {
+		const discoveries = discoveryRuntime.discoveries;
+		if (discoveries !== void 0 && piAiDiscoveryBridge !== void 0 && discoveries.get("llm-pi-ai") === piAiDiscoveryBridge) {
+			if (previousPiAiDiscovery === void 0) discoveries.delete("llm-pi-ai");
+			else discoveries.set("llm-pi-ai", previousPiAiDiscovery);
+		}
+		piAiDiscoveryBridge = void 0;
+		previousPiAiDiscovery = void 0;
+	};
+	ctx.on("loader/volatile-update", () => {
+		evaluate();
+		installPiAiDiscoveryBridge();
+	}, { global: true });
+	ctx.on("llm/adapters-updated", () => {
+		evaluate();
+		installPiAiDiscoveryBridge();
 	});
+	const inject = ctx.inject;
+	if (typeof inject === "function") inject.call(ctx, ["configEditor"], () => {
+		evaluate();
+	});
+	evaluate(true);
+	installPiAiDiscoveryBridge();
+	queueMicrotask(installPiAiDiscoveryBridge);
+	const effect = ctx.effect;
+	if (typeof effect === "function") effect.call(ctx, () => {
+		installPiAiDiscoveryBridge();
+		return removePiAiDiscoveryBridge;
+	}, "fireworks-nexus: pi-ai discovery bridge");
+	ctx.llm.registerModelDiscovery(settingsNs, discoverWithStoredKey);
 }
 
 export { Config, DEFAULT_API_KEY_ENV, DEFAULT_BASE_URL, DEFAULT_CONTEXT_WINDOW, DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM, DEFAULT_INPUT_MODALITIES, DEFAULT_MAX_REQUEST_IMAGES, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, DEFAULT_MODELS, DEFAULT_MODEL_PROFILES, DEFAULT_REASONING_EFFORTS, DEFAULT_REQUEST_IMAGE_BUDGET_COUNT, DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_MAX_DIMENSION, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET, DISPLAY_NAME, FALLBACK_API_KEY_ENV, FireworksNexusAdapter, REASONING_LEVELS, ROUTE, SERVICE_TIERS, apply, catalogModelInfo, discoverModels, effortDisplayName, imageRequestTargetFor, inject, modelInfo, name, parseSse, parseUsage, plainOptions, prepareImages, providerError, providerErrorDetail, reasoningInfo, resolveConfig, resolveFireworksApiKey, responseIdentity, retryAfterMs, serialize, translate };
