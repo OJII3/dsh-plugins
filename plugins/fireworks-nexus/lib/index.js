@@ -43,66 +43,6 @@ async function prepareImages(history, snapshot, model, attachments, resolveImage
 	};
 }
 
-// src/models.ts
-const ROUTE = "fireworks-nexus";
-const DISPLAY_NAME = "Fireworks Nexus";
-const DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
-const DEFAULT_API_KEY_ENV = "FIREWORKS_NEXUS_API_KEY";
-const FALLBACK_API_KEY_ENV = "FIREWORKS_API_KEY";
-const DEFAULT_CONTEXT_WINDOW = 1e6;
-const DEFAULT_MAX_TOKENS = 131072;
-const DEFAULT_INPUT_MODALITIES = ["text", "image"];
-const DEFAULT_MAX_REQUEST_IMAGES = 120;
-const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 1e7;
-const DEFAULT_REQUEST_IMAGE_MAX_DIMENSION = 2e3;
-const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 4718592;
-const DEFAULT_REQUEST_IMAGE_BUDGET_COUNT = 10;
-const DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 4194304;
-const DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM = 10;
-const SERVICE_TIERS = [
-	"auto",
-	"default",
-	"flex",
-	"priority",
-	"spot"
-];
-const DEFAULT_REASONING_EFFORTS = {
-	off: "none",
-	low: "low",
-	medium: "medium",
-	high: "high",
-	xhigh: "xhigh",
-	max: "max"
-};
-const DEFAULT_MODELS = [
-	{
-		id: "auto",
-		name: "Nexus Auto",
-		contextWindow: 0xfffff,
-		maxTokens: 131072,
-		inputModalities: ["text", "image"],
-		reasoningEfforts: { ...DEFAULT_REASONING_EFFORTS }
-	},
-	{
-		id: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
-		name: "DeepSeek V4.1 Flash 1214",
-		contextWindow: 1048576,
-		maxTokens: 384e3,
-		inputModalities: ["text", "image"],
-		reasoningEfforts: { ...DEFAULT_REASONING_EFFORTS },
-		defaultReasoningEffort: "high"
-	},
-	{
-		id: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
-		name: "DeepSeek V4.1 Flash 1214 Ultra-fast",
-		contextWindow: 1048576,
-		maxTokens: 384e3,
-		inputModalities: ["text", "image"],
-		reasoningEfforts: { ...DEFAULT_REASONING_EFFORTS },
-		defaultReasoningEffort: "high"
-	}
-];
-
 // src/model-info.ts
 /** Model metadata and reasoning effort presentation. */
 function effortDisplayName(id) {
@@ -117,8 +57,8 @@ function effortDisplayName(id) {
 	}
 }
 function reasoningInfo(snapshot, configured) {
-	if (configured?.reasoningEfforts === false) return void 0;
-	const effortsMap = configured?.reasoningEfforts ?? DEFAULT_REASONING_EFFORTS;
+	if (configured?.reasoningEfforts === void 0 || configured.reasoningEfforts === false) return void 0;
+	const effortsMap = configured.reasoningEfforts;
 	const efforts = Object.keys(effortsMap).map((id) => ({
 		id: ReasoningEffortId(id),
 		name: effortDisplayName(id)
@@ -290,11 +230,11 @@ function toolsOf(tools) {
 }
 function reasoningEffortWire(options, snapshot) {
 	const configured = snapshot.models.find((entry) => entry.id === options.model);
-	if (configured?.reasoningEfforts === false) {
+	if (configured?.reasoningEfforts === void 0 || configured.reasoningEfforts === false) {
 		if (options.reasoningEffort !== void 0) throw new LlmError(`Fireworks Nexus model "${options.model}" does not support reasoning effort "${String(options.reasoningEffort)}"`, "UNSUPPORTED_REASONING_EFFORT");
 		return;
 	}
-	const efforts = configured?.reasoningEfforts ?? DEFAULT_REASONING_EFFORTS;
+	const efforts = configured.reasoningEfforts;
 	if (options.reasoningEffort !== void 0) {
 		const wire = Object.hasOwn(efforts, options.reasoningEffort) ? efforts[options.reasoningEffort] : void 0;
 		if (wire === void 0) throw new LlmError(`Fireworks Nexus model "${options.model}" does not support reasoning effort "${String(options.reasoningEffort)}"`, "UNSUPPORTED_REASONING_EFFORT");
@@ -493,6 +433,16 @@ async function* parseSse(body) {
 
 // src/transport.ts
 /** Normalize Fireworks Nexus HTTP and in-band errors into provider-neutral failures. */
+/**
+* Merge configured provider headers beneath the headers the adapter owns:
+* attribution, content type, accept, and authorization always win.
+*/
+function mergeProviderHeaders(base, configured) {
+	const reserved = new Set(Object.keys(base).map((name) => name.toLowerCase()));
+	const headers = { ...base };
+	for (const [name, value] of Object.entries(configured)) if (!reserved.has(name.toLowerCase())) headers[name] = value;
+	return headers;
+}
 const REQUEST_ID_HEADERS = ["request-id", "x-request-id"];
 const TRACE_ID_HEADER = "x-firerouter-trace-id";
 /** Read the identifiers the endpoint assigned to one HTTP response. */
@@ -907,7 +857,7 @@ var FireworksNexusAdapter = class extends LlmAdapter {
 	providerInfo(provider) {
 		return {
 			id: provider,
-			name: this.dependencies.providerName
+			name: this.dependencies.providerName ?? this.dependencies.config().displayName
 		};
 	}
 	providerRetryPolicy(_provider) {
@@ -944,12 +894,12 @@ var FireworksNexusAdapter = class extends LlmAdapter {
 		const { messages, versions } = await prepareImages(options.messages, snapshot, model, attachments, imageAccess, options.signal);
 		const access = (ref) => attachments === void 0 ? void 0 : imageAccess(attachments, ref);
 		const body = serialize(options, snapshot, model, messages, versions, access);
-		const headers = {
+		const headers = mergeProviderHeaders({
 			...attributionHeaders(),
 			"content-type": "application/json",
 			accept: "text/event-stream",
 			authorization: `Bearer ${apiKey}`
-		};
+		}, snapshot.headers);
 		if (options.sessionId !== void 0) {
 			const sessionId = String(options.sessionId);
 			if (isHeaderSafeSessionId(sessionId)) {
@@ -1025,37 +975,139 @@ var FireworksNexusAdapter = class extends LlmAdapter {
 	}
 };
 
+// src/models.ts
+const ROUTE = "fireworks-nexus";
+const DISPLAY_NAME = "Fireworks Nexus";
+const DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
+const DEFAULT_API_KEY_ENV = "FIREWORKS_NEXUS_API_KEY";
+const FALLBACK_API_KEY_ENV = "FIREWORKS_API_KEY";
+const DEFAULT_CONTEXT_WINDOW = 1e6;
+const DEFAULT_MAX_TOKENS = 131072;
+const DEFAULT_INPUT_MODALITIES = ["text", "image"];
+const DEFAULT_MAX_REQUEST_IMAGES = 120;
+const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 1e7;
+const DEFAULT_REQUEST_IMAGE_MAX_DIMENSION = 2e3;
+const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 4718592;
+const DEFAULT_REQUEST_IMAGE_BUDGET_COUNT = 10;
+const DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 4194304;
+const DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM = 10;
+const SERVICE_TIERS = [
+	"auto",
+	"default",
+	"flex",
+	"priority",
+	"spot"
+];
+const REASONING_LEVELS = [
+	"off",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max"
+];
+const DEFAULT_REASONING_EFFORTS = {
+	off: "none",
+	low: "low",
+	medium: "medium",
+	high: "high",
+	xhigh: "xhigh",
+	max: "max"
+};
+const DEFAULT_MODELS = [
+	{
+		id: "auto",
+		name: "Nexus Auto",
+		contextWindow: 0xfffff,
+		maxTokens: 131072,
+		inputModalities: ["text", "image"],
+		reasoningEfforts: { ...DEFAULT_REASONING_EFFORTS }
+	},
+	{
+		id: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+		name: "DeepSeek V4.1 Flash 1214",
+		contextWindow: 1048576,
+		maxTokens: 384e3,
+		inputModalities: ["text", "image"],
+		reasoningEfforts: { ...DEFAULT_REASONING_EFFORTS },
+		defaultReasoningEffort: "high"
+	},
+	{
+		id: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+		name: "DeepSeek V4.1 Flash 1214 Ultra-fast",
+		contextWindow: 1048576,
+		maxTokens: 384e3,
+		inputModalities: ["text", "image"],
+		reasoningEfforts: { ...DEFAULT_REASONING_EFFORTS },
+		defaultReasoningEffort: "high"
+	}
+];
+/** The built-in catalog in the pi-ai profile shape the Models page edits. */
+const DEFAULT_MODEL_PROFILES = DEFAULT_MODELS.map(({ inputModalities, reasoningEfforts, ...model }) => ({
+	...model,
+	...inputModalities === void 0 ? {} : { input: [...inputModalities] },
+	...reasoningEfforts === void 0 ? {} : { reasoningEfforts: reasoningEfforts === false ? false : { ...reasoningEfforts } }
+}));
+
 // src/config.ts
 /** Plugin configuration schema, volatile value reading, and validation. */
+const reasoningEffortsValueSchema = z.union([z.string(), z.const(null)]);
+const reasoningEffortsSchema = z.union([
+	z.const(false),
+	z.dict(reasoningEffortsValueSchema, z.union([...REASONING_LEVELS])),
+	z.dict(reasoningEffortsValueSchema)
+]);
 const modelSchema = z.object({
 	id: z.string().required(),
 	name: z.string(),
 	description: z.string(),
 	contextWindow: z.number().step(1).min(1),
 	maxTokens: z.number().step(1).min(1),
-	inputModalities: z.array(z.union(["text", "image"])).min(1).default([...DEFAULT_INPUT_MODALITIES]),
-	reasoningEfforts: z.union([z.dict(z.string()), z.const(false)]),
-	defaultReasoningEffort: z.string()
-});
+	input: z.array(z.union(["text", "image"])),
+	reasoningEfforts: reasoningEffortsSchema,
+	defaultReasoningEffort: z.string(),
+	compat: z.any()
+}).default(void 0);
 const Config = z.object({
-	apiKeyEnv: z.string().role("credential-ref").default(DEFAULT_API_KEY_ENV).volatile(),
+	apiKeyEnv: z.string().role("credential-ref").volatile(),
+	displayName: z.string().default(DISPLAY_NAME).volatile(),
+	api: z.union(["openai-completions"]).default("openai-completions").volatile(),
 	baseURL: z.string().default(DEFAULT_BASE_URL).volatile(),
-	models: z.array(modelSchema).min(1).default(DEFAULT_MODELS).volatile(),
-	reasoningEffort: z.string().volatile(),
-	serviceTier: z.union([...SERVICE_TIERS]).volatile(),
+	models: z.array(modelSchema).min(1).default(DEFAULT_MODEL_PROFILES).volatile(),
+	modelOverrides: z.dict(z.any()).default({}).volatile(),
+	compat: z.any().volatile(),
 	defaultContextWindow: z.number().step(1).min(1).default(DEFAULT_CONTEXT_WINDOW).volatile(),
 	defaultMaxTokens: z.number().step(1).min(1).default(DEFAULT_MAX_TOKENS).volatile(),
-	defaultInputModalities: z.array(z.union(["text", "image"])).min(1).default([...DEFAULT_INPUT_MODALITIES]).volatile(),
-	maxRequestImages: z.number().step(1).min(1).default(120).volatile(),
+	defaultInput: z.array(z.union(["text", "image"])).min(1).default([...DEFAULT_INPUT_MODALITIES]).volatile(),
+	headers: z.dict(z.string()).default({}).volatile(),
+	reasoning: z.union([...REASONING_LEVELS]).volatile(),
+	thinkingBudgets: z.any().volatile(),
+	cacheRetention: z.union([
+		"none",
+		"short",
+		"long"
+	]).volatile(),
+	transport: z.union([
+		"sse",
+		"websocket",
+		"websocket-cached",
+		"auto"
+	]).volatile(),
+	timeoutMs: z.natural().volatile(),
+	websocketConnectTimeoutMs: z.natural().volatile(),
+	streamIdleTimeoutMs: z.number().min(Number.MIN_VALUE).default(3e5).volatile(),
 	maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES).volatile(),
-	requestImageMaxDimension: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_DIMENSION).volatile(),
-	requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES).volatile(),
+	maxRequestImages: z.number().step(1).min(1).default(120).volatile(),
+	imageOffloadCountQuantum: z.number().step(1).min(1).default(10).volatile(),
 	requestImageBudgetCount: z.number().step(1).min(1).default(10).volatile(),
 	requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET).volatile(),
-	imageOffloadCountQuantum: z.number().step(1).min(1).default(10).volatile(),
-	retryPolicy: RetryPolicySchema.volatile()
+	requestImageMaxDimension: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_DIMENSION).volatile(),
+	requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES).volatile(),
+	retryPolicy: RetryPolicySchema.volatile(),
+	serviceTier: z.union([...SERVICE_TIERS])
 });
 function readValue(value) {
+	if (value === void 0) return void 0;
 	if (typeof value === "object" && value !== null && typeof value.get === "function") return value.get();
 	return value;
 }
@@ -1063,21 +1115,32 @@ function readValue(value) {
 function plainOptions(config) {
 	return {
 		apiKeyEnv: readValue(config.apiKeyEnv),
+		displayName: readValue(config.displayName),
+		api: readValue(config.api),
 		baseURL: readValue(config.baseURL),
 		models: readValue(config.models),
-		reasoningEffort: readValue(config.reasoningEffort),
-		serviceTier: readValue(config.serviceTier),
+		modelOverrides: readValue(config.modelOverrides),
+		compat: readValue(config.compat),
 		defaultContextWindow: readValue(config.defaultContextWindow),
 		defaultMaxTokens: readValue(config.defaultMaxTokens),
-		defaultInputModalities: readValue(config.defaultInputModalities),
-		maxRequestImages: readValue(config.maxRequestImages),
+		defaultInput: readValue(config.defaultInput),
+		headers: readValue(config.headers),
+		reasoning: readValue(config.reasoning),
+		thinkingBudgets: readValue(config.thinkingBudgets),
+		cacheRetention: readValue(config.cacheRetention),
+		transport: readValue(config.transport),
+		timeoutMs: readValue(config.timeoutMs),
+		websocketConnectTimeoutMs: readValue(config.websocketConnectTimeoutMs),
+		streamIdleTimeoutMs: readValue(config.streamIdleTimeoutMs),
 		maxRequestImageBytes: readValue(config.maxRequestImageBytes),
-		requestImageMaxDimension: readValue(config.requestImageMaxDimension),
-		requestImageMaxBytes: readValue(config.requestImageMaxBytes),
+		maxRequestImages: readValue(config.maxRequestImages),
+		imageOffloadCountQuantum: readValue(config.imageOffloadCountQuantum),
 		requestImageBudgetCount: readValue(config.requestImageBudgetCount),
 		requestImagePixelBudget: readValue(config.requestImagePixelBudget),
-		imageOffloadCountQuantum: readValue(config.imageOffloadCountQuantum),
-		retryPolicy: readValue(config.retryPolicy)
+		requestImageMaxDimension: readValue(config.requestImageMaxDimension),
+		requestImageMaxBytes: readValue(config.requestImageMaxBytes),
+		retryPolicy: readValue(config.retryPolicy),
+		serviceTier: readValue(config.serviceTier)
 	};
 }
 /** Validate and normalize the configured endpoint base URL. */
@@ -1106,8 +1169,23 @@ function validateModalities(value, name) {
 	}
 	return result;
 }
+function resolveHeaders(raw) {
+	if (raw === void 0) return {};
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new LlmError("fireworks-nexus: headers must be an object of string values", "INVALID_CONFIG");
+	const headers = {};
+	for (const [name, value] of Object.entries(raw)) {
+		if (typeof value !== "string") throw new LlmError(`fireworks-nexus: header "${name}" must be a string`, "INVALID_CONFIG");
+		try {
+			new Headers([[name, value]]);
+		} catch (error) {
+			throw new LlmError(`fireworks-nexus: header "${name}" is not valid for Fetch; use a valid HTTP field name and a single-line value`, "INVALID_CONFIG", { cause: error });
+		}
+		headers[name] = value;
+	}
+	return headers;
+}
 function resolveModels(rawModels, defaultContextWindow, defaultMaxTokens, defaultInputModalities) {
-	const models = rawModels ?? DEFAULT_MODELS;
+	const models = rawModels ?? DEFAULT_MODEL_PROFILES;
 	if (!Array.isArray(models)) throw new LlmError("fireworks-nexus: models must be an array", "INVALID_CONFIG");
 	if (models.length === 0) throw new LlmError("fireworks-nexus: models must contain at least one model", "INVALID_CONFIG");
 	const seen = /* @__PURE__ */ new Set();
@@ -1120,7 +1198,7 @@ function resolveModels(rawModels, defaultContextWindow, defaultMaxTokens, defaul
 		if (model.description !== void 0 && typeof model.description !== "string") throw new LlmError(`fireworks-nexus: model "${model.id}" description must be a string`, "INVALID_CONFIG");
 		const contextWindow = model.contextWindow === void 0 ? defaultContextWindow : positiveInt(model.contextWindow, `model "${model.id}" contextWindow`);
 		const maxTokens = model.maxTokens === void 0 ? defaultMaxTokens : positiveInt(model.maxTokens, `model "${model.id}" maxTokens`);
-		const inputModalities = validateModalities(model.inputModalities ?? defaultInputModalities, `model "${model.id}" inputModalities`);
+		const inputModalities = model.input === void 0 || Array.isArray(model.input) && model.input.length === 0 ? [...defaultInputModalities] : validateModalities(model.input, `model "${model.id}" input`);
 		let reasoningEfforts;
 		if (model.reasoningEfforts === false) reasoningEfforts = false;
 		else if (model.reasoningEfforts === void 0) reasoningEfforts = void 0;
@@ -1130,9 +1208,16 @@ function resolveModels(rawModels, defaultContextWindow, defaultMaxTokens, defaul
 			if (entries.length === 0) throw new LlmError(`fireworks-nexus: model "${model.id}" reasoningEfforts must not be empty; use false to disable reasoning`, "INVALID_CONFIG");
 			const normalized = {};
 			for (const [id, wire] of entries) {
-				if (id.length === 0 || typeof wire !== "string" || wire.length === 0) throw new LlmError(`fireworks-nexus: model "${model.id}" reasoningEfforts must map non-empty ids to non-empty wire values`, "INVALID_CONFIG");
+				if (id.length === 0) throw new LlmError(`fireworks-nexus: model "${model.id}" reasoningEfforts ids must be non-empty`, "INVALID_CONFIG");
+				if (wire === null) {
+					if (id !== "off") throw new LlmError(`fireworks-nexus: model "${model.id}" reasoningEfforts.${id} needs the wire value dispatch should send; only "off" may be empty`, "INVALID_CONFIG");
+					normalized[id] = DEFAULT_REASONING_EFFORTS["off"] ?? "none";
+					continue;
+				}
+				if (typeof wire !== "string" || wire.length === 0) throw new LlmError(`fireworks-nexus: model "${model.id}" reasoningEfforts must map non-empty ids to non-empty wire values`, "INVALID_CONFIG");
 				normalized[id] = wire;
 			}
+			if (!entries.some(([id]) => id !== "off")) throw new LlmError(`fireworks-nexus: model "${model.id}" reasoningEfforts must offer at least one level beyond "off"; use false to disable reasoning`, "INVALID_CONFIG");
 			reasoningEfforts = normalized;
 		}
 		let defaultReasoningEffort;
@@ -1156,13 +1241,17 @@ function resolveModels(rawModels, defaultContextWindow, defaultMaxTokens, defaul
 function resolveConfig(options) {
 	const apiKeyEnv = options.apiKeyEnv ?? "FIREWORKS_NEXUS_API_KEY";
 	if (typeof apiKeyEnv !== "string" || !isCredentialRefName(apiKeyEnv)) throw new LlmError("fireworks-nexus: apiKeyEnv must be a credential reference name such as FIREWORKS_NEXUS_API_KEY", "INVALID_CONFIG");
+	const displayName = options.displayName ?? "Fireworks Nexus";
+	if (typeof displayName !== "string" || displayName.trim().length === 0) throw new LlmError("fireworks-nexus: displayName must be a non-empty string when present", "INVALID_CONFIG");
+	if ((options.api ?? "openai-completions") !== "openai-completions") throw new LlmError("fireworks-nexus: api must be \"openai-completions\"", "INVALID_CONFIG");
 	const baseURL = normalizeBaseURL(options.baseURL ?? "https://api.fireworks.ai/inference/v1");
 	const defaultContextWindow = positiveInt(options.defaultContextWindow ?? 1e6, "defaultContextWindow");
 	const defaultMaxTokens = positiveInt(options.defaultMaxTokens ?? 131072, "defaultMaxTokens");
-	const defaultInputModalities = validateModalities(options.defaultInputModalities ?? DEFAULT_INPUT_MODALITIES, "defaultInputModalities");
+	const defaultInputModalities = validateModalities(options.defaultInput ?? DEFAULT_INPUT_MODALITIES, "defaultInput");
 	const models = resolveModels(options.models, defaultContextWindow, defaultMaxTokens, defaultInputModalities);
-	const reasoningEffort = options.reasoningEffort;
-	if (reasoningEffort !== void 0 && (typeof reasoningEffort !== "string" || reasoningEffort.length === 0)) throw new LlmError("fireworks-nexus: reasoningEffort must be a non-empty string when present", "INVALID_CONFIG");
+	const reasoningEffort = options.reasoning;
+	if (reasoningEffort !== void 0 && (typeof reasoningEffort !== "string" || !REASONING_LEVELS.includes(reasoningEffort))) throw new LlmError(`fireworks-nexus: reasoning must be one of ${REASONING_LEVELS.join(", ")}`, "INVALID_CONFIG");
+	const headers = resolveHeaders(options.headers);
 	const serviceTier = options.serviceTier;
 	if (serviceTier !== void 0 && (typeof serviceTier !== "string" || !SERVICE_TIERS.includes(serviceTier))) throw new LlmError(`fireworks-nexus: serviceTier must be one of ${SERVICE_TIERS.join(", ")}`, "INVALID_CONFIG");
 	const maxRequestImages = positiveInt(options.maxRequestImages ?? 120, "maxRequestImages");
@@ -1182,6 +1271,7 @@ function resolveConfig(options) {
 	}
 	return {
 		apiKeyEnv,
+		displayName,
 		baseURL,
 		models,
 		...reasoningEffort === void 0 ? {} : { reasoningEffort },
@@ -1189,6 +1279,7 @@ function resolveConfig(options) {
 		defaultContextWindow,
 		defaultMaxTokens,
 		defaultInputModalities,
+		headers,
 		maxRequestImages,
 		maxRequestImageBytes,
 		requestImageMaxDimension,
@@ -1288,11 +1379,11 @@ async function discoverModels(request, signal, options) {
 		if (apiKey === void 0) return [];
 	}
 	const url = `${baseURL}/models`;
-	const headers = {
+	const headers = mergeProviderHeaders({
 		...attributionHeaders(),
-		accept: "application/json"
-	};
-	if (apiKey !== void 0) headers.authorization = `Bearer ${apiKey}`;
+		accept: "application/json",
+		...apiKey === void 0 ? {} : { authorization: `Bearer ${apiKey}` }
+	}, options.snapshot.headers);
 	let response;
 	try {
 		response = await fetch(url, {
@@ -1359,12 +1450,96 @@ function modelsFingerprint(snapshot) {
 		reasoningEffort: snapshot.reasoningEffort ?? null
 	});
 }
+function adapterFacts(snapshot) {
+	return JSON.stringify({
+		displayName: snapshot.displayName,
+		retryPolicy: snapshot.retryPolicy
+	});
+}
+function directoryEntry(snapshot, settingsNs) {
+	return {
+		provider: ROUTE,
+		displayName: snapshot.displayName,
+		settingsNs,
+		settingsPath: [],
+		declared: true,
+		defaultBaseURL: DEFAULT_BASE_URL,
+		nativeAuth: {
+			env: [DEFAULT_API_KEY_ENV, FALLBACK_API_KEY_ENV],
+			oauth: false
+		}
+	};
+}
+function nonEmptyRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 0;
+}
+function declaresProviderRoute(config) {
+	if (typeof config !== "object" || config === null || Array.isArray(config)) return false;
+	if (config.provider === "fireworks-nexus") return true;
+	const providers = config.providers;
+	if (typeof providers !== "object" || providers === null || Array.isArray(providers)) return false;
+	return Object.hasOwn(providers, "fireworks-nexus") && providers["fireworks-nexus"] !== void 0;
+}
+/** Whether another composed entry (llm-pi-ai) already configures this route. */
+function piAiOwnsRoute(ctx, settingsNs) {
+	const pluginName = "@ojii3/dsh-plugin-fireworks-nexus";
+	const configEditor = ctx.get("configEditor");
+	if (typeof configEditor?.configuration === "function") try {
+		for (const row of configEditor.configuration()) {
+			if (row?.entry?.disabled === true) continue;
+			const id = row?.entry?.options?.id;
+			const name = row?.entry?.options?.name;
+			if (id === settingsNs || name === pluginName) continue;
+			if (declaresProviderRoute(nonEmptyRecord(row.override) ? row.override : row.inherited)) return true;
+		}
+		return false;
+	} catch (error) {
+		ctx.logger?.warn?.(error);
+	}
+	const settings = ctx.get("settings");
+	if (typeof settings?.describe === "function") try {
+		for (const descriptor of settings.describe()) {
+			if (descriptor?.ns === settingsNs) continue;
+			if (declaresProviderRoute(descriptor?.value)) return true;
+		}
+	} catch (error) {
+		ctx.logger?.warn?.(error);
+	}
+	return false;
+}
+/** Ask the owning llm-pi-ai entry to retry its route and directory registration. */
+function retriggerPiAi(ctx) {
+	const configEditor = ctx.get("configEditor");
+	if (typeof configEditor?.entries !== "function") return;
+	let entries;
+	try {
+		entries = configEditor.entries();
+	} catch (error) {
+		ctx.logger?.warn?.(error);
+		return;
+	}
+	for (const entry of entries) {
+		if (entry?.disabled === true) continue;
+		const id = entry?.options?.id;
+		const name = entry?.options?.name;
+		if (id !== "llm-pi-ai" && name !== "@deepseek-ai/dsh-llm-pi-ai" && name !== "@deepseek-ai/dsh-llm-pi-ai/provider") continue;
+		const entryCtx = entry.fiber?.ctx;
+		const emit = entryCtx?.emit;
+		if (typeof emit !== "function") continue;
+		queueMicrotask(() => {
+			try {
+				emit.call(entryCtx, "loader/volatile-update", []);
+			} catch (error) {
+				ctx.logger?.warn?.(error);
+			}
+		});
+	}
+}
 function apply(ctx, config) {
 	const settingsNs = ctx.fiber?.entry?.options?.id ?? "fireworks-nexus";
 	const read = () => resolveConfig(plainOptions(config));
-	const initial = read();
+	read();
 	const adapter = new FireworksNexusAdapter({
-		providerName: DISPLAY_NAME,
 		config: read,
 		resolveApiKey: (snapshot) => resolveFireworksApiKey(ctx, snapshot.apiKeyEnv),
 		resolveAttachments: () => ctx.get("attachments"),
@@ -1374,24 +1549,138 @@ function apply(ctx, config) {
 		}, ref)
 	});
 	let registration;
-	try {
-		registration = ctx.llm.registerAdapter([ROUTE], adapter);
-	} catch (error) {
-		if (error instanceof LlmError && error.code === "DUPLICATE_ADAPTER") throw new LlmError(`fireworks-nexus: another adapter already owns provider route "${ROUTE}" (for example the llm-pi-ai providers.fireworks-nexus profile). Remove or disable that pi-ai profile before enabling this plugin.`, "DUPLICATE_ADAPTER", { cause: error });
-		throw error;
-	}
-	if ((typeof ctx.llm.listConfigurableProviders === "function" ? ctx.llm.listConfigurableProviders() : []).some((entry) => entry.provider === "fireworks-nexus")) ctx.logger?.warn?.(`fireworks-nexus: provider route "${ROUTE}" is already declared in the configurable-provider directory by another plugin (for example llm-pi-ai); skipping this plugin's directory entry. The adapter route is still registered.`);
-	else ctx.llm.registerConfigurableProviders([{
-		provider: ROUTE,
-		displayName: DISPLAY_NAME,
-		settingsNs,
-		settingsPath: [],
-		defaultBaseURL: DEFAULT_BASE_URL,
-		nativeAuth: {
-			env: [DEFAULT_API_KEY_ENV, FALLBACK_API_KEY_ENV],
-			oauth: false
+	let directory;
+	let registeredAdapterFacts;
+	let registeredDirectoryFacts;
+	let registeredModels;
+	let deferredForPiAi = false;
+	let skippedDirectoryForOther = false;
+	let evaluating = false;
+	const releaseRegistration = () => {
+		const handle = registration;
+		if (handle === void 0) return false;
+		registration = void 0;
+		registeredAdapterFacts = void 0;
+		registeredModels = void 0;
+		try {
+			handle();
+		} catch (error) {
+			ctx.logger?.warn?.(error);
 		}
-	}]);
+		return true;
+	};
+	const releaseDirectory = () => {
+		const handle = directory;
+		if (handle === void 0) return false;
+		directory = void 0;
+		registeredDirectoryFacts = void 0;
+		try {
+			handle();
+		} catch (error) {
+			ctx.logger?.warn?.(error);
+		}
+		return true;
+	};
+	const ensureRegistration = (snapshot, initialCall) => {
+		const facts = adapterFacts(snapshot);
+		if (registration === void 0) try {
+			registration = ctx.llm.registerAdapter([ROUTE], adapter);
+			registeredAdapterFacts = facts;
+		} catch (error) {
+			if (error instanceof LlmError && error.code === "DUPLICATE_ADAPTER") {
+				const wrapped = new LlmError(`fireworks-nexus: another adapter already owns provider route "${ROUTE}" (for example the llm-pi-ai providers.fireworks-nexus profile). Remove or disable that pi-ai profile before enabling this plugin.`, "DUPLICATE_ADAPTER", { cause: error });
+				if (initialCall) throw wrapped;
+				ctx.logger?.warn?.(wrapped);
+				return;
+			}
+			if (initialCall) throw error;
+			ctx.logger?.warn?.(error);
+			return;
+		}
+		else if (facts !== registeredAdapterFacts) try {
+			registration.replace([ROUTE]);
+			registeredAdapterFacts = facts;
+		} catch (error) {
+			if (initialCall) throw error;
+			ctx.logger?.warn?.(error);
+		}
+		const fingerprint = modelsFingerprint(snapshot);
+		if (registeredModels === void 0) registeredModels = fingerprint;
+		else if (fingerprint !== registeredModels) {
+			registeredModels = fingerprint;
+			ctx.emit("llm/models-updated", ROUTE);
+		}
+	};
+	const ensureDirectory = (snapshot, initialCall) => {
+		const entry = directoryEntry(snapshot, settingsNs);
+		const facts = JSON.stringify(entry);
+		if (directory === void 0) {
+			if ((typeof ctx.llm.listConfigurableProviders === "function" ? ctx.llm.listConfigurableProviders() : []).some((existing) => existing.provider === "fireworks-nexus")) {
+				if (!skippedDirectoryForOther) {
+					skippedDirectoryForOther = true;
+					ctx.logger?.warn?.(`fireworks-nexus: provider route "${ROUTE}" is already declared in the configurable-provider directory by another plugin (for example llm-pi-ai); skipping this plugin's directory entry. The adapter route is still registered.`);
+				}
+				return;
+			}
+			skippedDirectoryForOther = false;
+			try {
+				directory = ctx.llm.registerConfigurableProviders([entry]);
+				registeredDirectoryFacts = facts;
+			} catch (error) {
+				if (initialCall) throw error;
+				ctx.logger?.warn?.(error);
+			}
+		} else if (facts !== registeredDirectoryFacts) try {
+			directory.replace([entry]);
+			registeredDirectoryFacts = facts;
+		} catch (error) {
+			if (initialCall) throw error;
+			ctx.logger?.warn?.(error);
+		}
+	};
+	const evaluate = (initialCall = false) => {
+		if (evaluating) return;
+		evaluating = true;
+		try {
+			let snapshot;
+			try {
+				snapshot = read();
+			} catch (error) {
+				ctx.logger?.warn?.(error);
+				return;
+			}
+			if (piAiOwnsRoute(ctx, settingsNs)) {
+				if (!deferredForPiAi) {
+					deferredForPiAi = true;
+					ctx.logger?.warn?.(`fireworks-nexus: llm-pi-ai already configures provider route "${ROUTE}"; deferring this plugin's adapter and directory registration until that profile is removed.`);
+				}
+				let released = false;
+				if (releaseRegistration()) released = true;
+				if (releaseDirectory()) released = true;
+				if (released) retriggerPiAi(ctx);
+				return;
+			}
+			if (deferredForPiAi) {
+				deferredForPiAi = false;
+				ctx.logger?.warn?.(`fireworks-nexus: llm-pi-ai no longer configures provider route "${ROUTE}"; registering this plugin's adapter and directory entry.`);
+			}
+			ensureRegistration(snapshot, initialCall);
+			ensureDirectory(snapshot, initialCall);
+		} finally {
+			evaluating = false;
+		}
+	};
+	ctx.on("loader/volatile-update", () => {
+		evaluate();
+	}, { global: true });
+	ctx.on("llm/adapters-updated", () => {
+		evaluate();
+	});
+	const inject = ctx.inject;
+	if (typeof inject === "function") inject.call(ctx, ["configEditor"], () => {
+		evaluate();
+	});
+	evaluate(true);
 	ctx.llm.registerModelDiscovery(settingsNs, async (request, signal) => {
 		const snapshot = read();
 		return discoverModels(request, signal, {
@@ -1406,28 +1695,6 @@ function apply(ctx, config) {
 			}
 		});
 	});
-	let registeredPolicy = initial.retryPolicy;
-	let registeredModels = modelsFingerprint(initial);
-	ctx.on("loader/volatile-update", () => {
-		let snapshot;
-		try {
-			snapshot = read();
-		} catch (error) {
-			ctx.logger?.warn?.(error);
-			return;
-		}
-		if (JSON.stringify(snapshot.retryPolicy) !== JSON.stringify(registeredPolicy)) try {
-			registration.replace([ROUTE]);
-			registeredPolicy = snapshot.retryPolicy;
-		} catch (error) {
-			ctx.logger?.warn?.(error);
-		}
-		const fingerprint = modelsFingerprint(snapshot);
-		if (fingerprint !== registeredModels) {
-			registeredModels = fingerprint;
-			ctx.emit("llm/models-updated", ROUTE);
-		}
-	});
 }
 
-export { Config, DEFAULT_API_KEY_ENV, DEFAULT_BASE_URL, DEFAULT_CONTEXT_WINDOW, DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM, DEFAULT_INPUT_MODALITIES, DEFAULT_MAX_REQUEST_IMAGES, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, DEFAULT_MODELS, DEFAULT_REASONING_EFFORTS, DEFAULT_REQUEST_IMAGE_BUDGET_COUNT, DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_MAX_DIMENSION, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET, DISPLAY_NAME, FALLBACK_API_KEY_ENV, FireworksNexusAdapter, ROUTE, SERVICE_TIERS, apply, catalogModelInfo, discoverModels, effortDisplayName, imageRequestTargetFor, inject, modelInfo, name, parseSse, parseUsage, plainOptions, prepareImages, providerError, providerErrorDetail, reasoningInfo, resolveConfig, resolveFireworksApiKey, responseIdentity, retryAfterMs, serialize, translate };
+export { Config, DEFAULT_API_KEY_ENV, DEFAULT_BASE_URL, DEFAULT_CONTEXT_WINDOW, DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM, DEFAULT_INPUT_MODALITIES, DEFAULT_MAX_REQUEST_IMAGES, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_TOKENS, DEFAULT_MODELS, DEFAULT_MODEL_PROFILES, DEFAULT_REASONING_EFFORTS, DEFAULT_REQUEST_IMAGE_BUDGET_COUNT, DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_MAX_DIMENSION, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET, DISPLAY_NAME, FALLBACK_API_KEY_ENV, FireworksNexusAdapter, REASONING_LEVELS, ROUTE, SERVICE_TIERS, apply, catalogModelInfo, discoverModels, effortDisplayName, imageRequestTargetFor, inject, modelInfo, name, parseSse, parseUsage, plainOptions, prepareImages, providerError, providerErrorDetail, reasoningInfo, resolveConfig, resolveFireworksApiKey, responseIdentity, retryAfterMs, serialize, translate };

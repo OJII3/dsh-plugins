@@ -5,7 +5,6 @@ import type {
   LlmModelInfo, LlmModelReasoningInfo, LlmReasoningEffortInfo, LlmResolvedModelInfo, ModelModality,
 } from '@deepseek-ai/dsh-llm'
 import type { ResolvedConfig } from './config.ts'
-import { DEFAULT_REASONING_EFFORTS } from './models.ts'
 import type { FireworksNexusModel } from './models.ts'
 
 export function effortDisplayName(id: string): string {
@@ -24,8 +23,10 @@ export function reasoningInfo(
   snapshot: ResolvedConfig,
   configured: FireworksNexusModel | undefined,
 ): LlmModelReasoningInfo | undefined {
-  if (configured?.reasoningEfforts === false) return undefined
-  const effortsMap = configured?.reasoningEfforts ?? DEFAULT_REASONING_EFFORTS
+  // An omitted map is a model that does not reason: the Models page removes
+  // `reasoningEfforts` when its reasoning switch is off, matching `false`.
+  if (configured?.reasoningEfforts === undefined || configured.reasoningEfforts === false) return undefined
+  const effortsMap = configured.reasoningEfforts
   const efforts: LlmReasoningEffortInfo[] = Object.keys(effortsMap).map(id => ({
     id: ReasoningEffortId(id),
     name: effortDisplayName(id),

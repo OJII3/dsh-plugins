@@ -3,9 +3,9 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelDiscoveryRequest, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import {
-  Config, DEFAULT_BASE_URL, DEFAULT_MODELS, DEFAULT_REASONING_EFFORTS, DISPLAY_NAME, ROUTE,
+  Config, DEFAULT_BASE_URL, DEFAULT_MODEL_PROFILES, DEFAULT_MODELS, DEFAULT_REASONING_EFFORTS, DISPLAY_NAME, ROUTE,
   FireworksNexusAdapter, discoverModels, imageRequestTargetFor, modelInfo, parseSse, parseUsage,
-  prepareImages, providerError, resolveConfig, resolveFireworksApiKey, responseIdentity, retryAfterMs,
+  plainOptions, prepareImages, providerError, resolveConfig, resolveFireworksApiKey, responseIdentity, retryAfterMs,
   serialize, translate,
 } from './src/index.ts'
 
@@ -90,7 +90,6 @@ function adapterFor(
   extra: { key?: string; attachments?: any; imageAccess?: any } = {},
 ): FireworksNexusAdapter {
   return new FireworksNexusAdapter({
-    providerName: DISPLAY_NAME,
     config: () => config,
     resolveApiKey: async () => extra.key ?? 'fw_test',
     resolveAttachments: () => extra.attachments,
@@ -105,6 +104,8 @@ function stubContext(options: {
   fs?: any
   existingDirectory?: any[]
   duplicateAdapter?: boolean
+  configEditor?: { configuration: () => any[]; entries?: () => any[] }
+  settings?: { describe: () => any[] }
 } = {}) {
   const credentials = {
     async resolve(ref: string) {
@@ -113,10 +114,15 @@ function stubContext(options: {
     },
   }
   const listeners = new Map<string, Array<(...args: any[]) => any>>()
-  const calls = { registerAdapter: [] as any[], directory: [] as any[], discovery: [] as any[] }
+  const calls = {
+    registerAdapter: [] as any[], directory: [] as any[], discovery: [] as any[],
+    adapterDisposed: 0, directoryDisposed: 0,
+  }
   const replaceCalls: string[][] = []
+  const directoryReplaceCalls: any[][] = []
   const warnings: string[] = []
   const emitted: Array<{ event: string; args: any[] }> = []
+  const onCalls: Array<{ event: string; options?: any }> = []
   const ctx: any = {
     fiber: options.settingsId === undefined ? {} : { entry: { options: { id: options.settingsId } } },
     logger: {
@@ -131,9 +137,12 @@ function stubContext(options: {
       if (name === 'credentials') return credentials
       if (name === 'attachments') return options.attachments
       if (name === 'fs') return options.fs
+      if (name === 'configEditor') return options.configEditor
+      if (name === 'settings') return options.settings
       return undefined
     },
-    on(event: string, listener: (...args: any[]) => any) {
+    on(event: string, listener: (...args: any[]) => any, options?: any) {
+      onCalls.push({ event, options })
       const list = listeners.get(event) ?? []
       list.push(listener)
       listeners.set(event, list)
@@ -148,13 +157,15 @@ function stubContext(options: {
           throw new LlmError('an adapter for provider "fireworks-nexus" is already registered', 'DUPLICATE_ADAPTER')
         }
         calls.registerAdapter.push({ routes, adapter })
-        return Object.assign(() => {}, {
+        return Object.assign(() => { calls.adapterDisposed += 1 }, {
           replace(next: string[]) { replaceCalls.push([...next]) },
         })
       },
       registerConfigurableProviders(entries: any[]) {
         calls.directory.push(entries)
-        return Object.assign(() => {}, { replace: () => {} })
+        return Object.assign(() => { calls.directoryDisposed += 1 }, {
+          replace(next: any[]) { directoryReplaceCalls.push(next) },
+        })
       },
       registerModelDiscovery(settingsNs: string, discover: any) {
         calls.discovery.push({ settingsNs, discover })
@@ -167,23 +178,38 @@ function stubContext(options: {
     credentials,
     calls,
     replaceCalls,
+    directoryReplaceCalls,
     warnings,
     emitted,
+    onCalls,
     emit(event: string, ...args: any[]) {
       for (const listener of [...(listeners.get(event) ?? [])]) listener(...args)
     },
   }
 }
 
+function piAiEntry() {
+  const emitted: Array<{ event: string; args: any[] }> = []
+  const entry = {
+    options: { id: 'llm-pi-ai', name: '@deepseek-ai/dsh-llm-pi-ai' },
+    fiber: { ctx: { emit(event: string, ...args: any[]) { emitted.push({ event, args }) } } },
+  }
+  return { entry, emitted }
+}
+
 describe('configuration', () => {
   test('applies defaults', () => {
     const resolved = resolveConfig({})
     expect(resolved.apiKeyEnv).toBe('FIREWORKS_NEXUS_API_KEY')
+    expect(resolved.displayName).toBe(DISPLAY_NAME)
     expect(resolved.baseURL).toBe(DEFAULT_BASE_URL)
     expect(resolved.models.map(model => model.id)).toEqual(DEFAULT_MODELS.map(model => model.id))
     expect(resolved.defaultContextWindow).toBe(1_000_000)
     expect(resolved.defaultMaxTokens).toBe(131_072)
     expect(resolved.defaultInputModalities).toEqual(['text', 'image'])
+    expect(resolved.headers).toEqual({})
+    expect(resolved.reasoningEffort).toBeUndefined()
+    expect(resolved.serviceTier).toBeUndefined()
     expect(resolved.maxRequestImages).toBe(120)
     expect(resolved.maxRequestImageBytes).toBe(10_000_000)
     expect(resolved.requestImageMaxDimension).toBe(2000)
@@ -199,7 +225,7 @@ describe('configuration', () => {
     const resolved = resolveConfig({
       defaultContextWindow: 5000,
       defaultMaxTokens: 1000,
-      defaultInputModalities: ['text'],
+      defaultInput: ['text'],
       models: [{ id: 'custom' }],
     })
     expect(resolved.models).toEqual([{
@@ -210,14 +236,54 @@ describe('configuration', () => {
     }])
   })
 
+  test('maps pi-ai profile fields into the internal snapshot', () => {
+    const resolved = resolveConfig({
+      displayName: 'Custom Nexus',
+      api: 'openai-completions',
+      defaultInput: ['text'],
+      reasoning: 'high',
+      headers: { 'x-custom': 'yes' },
+      serviceTier: 'priority',
+      models: [
+        { id: 'explicit', input: ['image'] },
+        { id: 'empty', input: [] },
+        { id: 'omitted' },
+        { id: 'normalized', reasoningEfforts: { off: null, low: 'low', high: 'high' }, defaultReasoningEffort: 'high' },
+      ],
+    })
+    expect(resolved.displayName).toBe('Custom Nexus')
+    expect(resolved.defaultInputModalities).toEqual(['text'])
+    expect(resolved.reasoningEffort).toBe('high')
+    expect(resolved.headers).toEqual({ 'x-custom': 'yes' })
+    expect(resolved.serviceTier).toBe('priority')
+    expect(resolved.models.find(model => model.id === 'explicit')?.inputModalities).toEqual(['image'])
+    expect(resolved.models.find(model => model.id === 'empty')?.inputModalities).toEqual(['text'])
+    expect(resolved.models.find(model => model.id === 'omitted')?.inputModalities).toEqual(['text'])
+    const normalized = resolved.models.find(model => model.id === 'normalized')
+    expect(normalized?.reasoningEfforts).toEqual({ off: 'none', low: 'low', high: 'high' })
+    expect(normalized?.defaultReasoningEffort).toBe('high')
+  })
+
   test('rejects invalid configuration', () => {
     expect(() => resolveConfig({ baseURL: 'ftp://example.test' })).toThrow(LlmError)
     expect(() => resolveConfig({ baseURL: 'https://user:pass@example.test' })).toThrow('baseURL')
     expect(() => resolveConfig({ apiKeyEnv: 'bad-name' })).toThrow('apiKeyEnv')
+    expect(() => resolveConfig({ displayName: '  ' })).toThrow('displayName')
+    expect(() => resolveConfig({ api: 'anthropic-messages' as any })).toThrow('api')
+    expect(() => resolveConfig({ reasoning: 'minimal' as any })).toThrow('reasoning')
+    expect(() => resolveConfig({ headers: { 'bad header': 'x' } })).toThrow('header')
+    expect(() => resolveConfig({ headers: { 'x-test': 1 as any } })).toThrow('header')
     expect(() => resolveConfig({ models: [{ id: 'a' }, { id: 'a' }] })).toThrow('duplicate model')
     expect(() => resolveConfig({ models: [] })).toThrow('at least one model')
     expect(() => resolveConfig({ models: [{ id: 'a', reasoningEfforts: {} }] })).toThrow('reasoningEfforts')
-    expect(() => resolveConfig({ models: [{ id: 'a', inputModalities: [] }] })).toThrow('inputModalities')
+    expect(() => resolveConfig({ models: [{ id: 'a', reasoningEfforts: { high: null } }] })).toThrow('only "off" may be empty')
+    expect(() => resolveConfig({ models: [{ id: 'a', reasoningEfforts: { high: '' } }] })).toThrow('reasoningEfforts')
+    expect(() => resolveConfig({ models: [{ id: 'a', reasoningEfforts: { off: null } }] })).toThrow('beyond "off"')
+    expect(() => resolveConfig({ models: [{ id: 'a', reasoningEfforts: { off: 'none' } }] })).toThrow('beyond "off"')
+    expect(() => resolveConfig({ models: [{ id: 'a', reasoningEfforts: null as any }] })).toThrow('reasoningEfforts')
+    expect(() => resolveConfig({ models: [{ id: 'a', input: ['bogus' as any] }] })).toThrow('input')
+    expect(() => resolveConfig({ defaultInput: [] })).toThrow('defaultInput')
+    expect(() => resolveConfig({ defaultInput: ['text', 'text'] })).toThrow('defaultInput')
     expect(() => resolveConfig({ maxRequestImageBytes: 4, requestImageBudgetCount: 10 })).toThrow('per-image')
     expect(() => resolveConfig({ serviceTier: 'bogus' as any })).toThrow('serviceTier')
     expect(() => resolveConfig({ retryPolicy: { mode: 'normal', maxRetries: -1 } })).toThrow(LlmError)
@@ -227,9 +293,68 @@ describe('configuration', () => {
     const parsed = Config({ baseURL: 'https://example.test/v1' }) as any
     expect(typeof parsed.baseURL.get).toBe('function')
     expect(parsed.baseURL.get()).toBe('https://example.test/v1')
+    expect(parsed.displayName.get()).toBe(DISPLAY_NAME)
+    expect(parsed.api.get()).toBe('openai-completions')
+    expect(parsed.defaultInput.get()).toEqual(['text', 'image'])
+    expect(parsed.headers.get()).toEqual({})
+    expect(parsed.modelOverrides.get()).toEqual({})
+    expect(parsed.streamIdleTimeoutMs.get()).toBe(300_000)
     expect(parsed.models.get().map((model: any) => model.id)).toEqual(DEFAULT_MODELS.map(model => model.id))
-    expect(parsed.models.get()[0].inputModalities).toEqual(['text', 'image'])
-    expect(parsed.apiKeyEnv.get()).toBe('FIREWORKS_NEXUS_API_KEY')
+    expect(parsed.models.get()[0].input).toEqual(['text', 'image'])
+    expect(parsed.models.get()).toEqual(DEFAULT_MODEL_PROFILES)
+    expect(parsed.apiKeyEnv?.get()).toBeUndefined()
+    expect(plainOptions(parsed).apiKeyEnv).toBeUndefined()
+    const tiered = Config({ serviceTier: 'priority' }) as any
+    expect(tiered.serviceTier).toBe('priority')
+  })
+
+  test('rejects an empty models list while keeping model defaults and custom reasoning keys', () => {
+    expect(() => Config({ models: [] })).toThrow()
+    const parsed = Config({ models: [{ id: 'a' }] }) as any
+    expect(parsed.models.get()).toEqual([{ id: 'a', input: [] }])
+    const resolved = resolveConfig(plainOptions(parsed))
+    expect(resolved.models).toEqual([{
+      id: 'a',
+      contextWindow: 1_000_000,
+      maxTokens: 131_072,
+      inputModalities: ['text', 'image'],
+    }])
+    const custom = Config({ models: [{ id: 'a', reasoningEfforts: { fast: 'low' } }] }) as any
+    expect(custom.models.get()[0].reasoningEfforts).toEqual({ fast: 'low' })
+    expect(resolveConfig(plainOptions(custom)).models[0]?.reasoningEfforts).toEqual({ fast: 'low' })
+  })
+
+  test('exposes exactly the pi-ai profile fields as volatile and keeps serviceTier non-volatile', () => {
+    const expected = [
+      'apiKeyEnv', 'displayName', 'api', 'baseURL', 'models', 'modelOverrides', 'compat',
+      'defaultContextWindow', 'defaultMaxTokens', 'defaultInput', 'headers', 'reasoning',
+      'thinkingBudgets', 'cacheRetention', 'transport', 'timeoutMs', 'websocketConnectTimeoutMs',
+      'streamIdleTimeoutMs', 'maxRequestImageBytes', 'maxRequestImages', 'imageOffloadCountQuantum',
+      'requestImageBudgetCount', 'requestImagePixelBudget', 'requestImageMaxDimension',
+      'requestImageMaxBytes', 'retryPolicy',
+    ]
+    const dict = (Config as any).dict as Record<string, any>
+    const volatile = Object.entries(dict)
+      .filter(([, field]) => field.meta?.volatile === true)
+      .map(([name]) => name)
+    expect(volatile.toSorted()).toEqual(expected.toSorted())
+    expect(volatile).toHaveLength(26)
+    expect(Object.keys(dict)).toContain('serviceTier')
+    expect(dict['serviceTier']?.meta?.volatile).toBeFalsy()
+    expect(DEFAULT_MODEL_PROFILES.map(model => model.id)).toEqual(DEFAULT_MODELS.map(model => model.id))
+  })
+
+  test('exposes the protocol and reasoning level choices the Models page reads', () => {
+    const dict = (Config as any).dict as Record<string, any>
+    const api = dict['api']
+    expect(api.type).toBe('union')
+    expect(api.list.map((entry: any) => entry.value)).toEqual(['openai-completions'])
+    const efforts = dict['models'].inner.dict['reasoningEfforts']
+    const dictBranches = efforts.list.filter((branch: any) => branch.type === 'dict')
+    expect(dictBranches).toHaveLength(2)
+    expect(dictBranches[0].sKey.list.map((entry: any) => entry.value)).toEqual(['off', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect(dictBranches[1].sKey.list).toBeUndefined()
+    expect(efforts.list.some((branch: any) => branch.type === 'const' && branch.value === false)).toBe(true)
   })
 })
 
@@ -257,11 +382,13 @@ describe('models', () => {
 
   test('supports custom efforts, route fallback, disabled reasoning, and unlisted models', async () => {
     const adapter = adapterFor(resolveConfig({
-      reasoningEffort: 'low',
+      reasoning: 'low',
       models: [
         { id: 'm1', name: 'M1', contextWindow: 1000, maxTokens: 100, reasoningEfforts: { fast: 'low', deep: 'high' }, defaultReasoningEffort: 'deep' },
         { id: 'm2', reasoningEfforts: false },
         { id: 'm3', reasoningEfforts: { fast: 'low' }, defaultReasoningEffort: 'missing' },
+        { id: 'm4' },
+        { id: 'm5', reasoningEfforts: { low: 'low', high: 'high' } },
       ],
     }))
     const m1 = await adapter.resolveModel(ROUTE, 'm1')
@@ -279,13 +406,32 @@ describe('models', () => {
     const m3 = await adapter.resolveModel(ROUTE, 'm3')
     expect(m3.reasoning?.defaultEffort as string | undefined).toBeUndefined()
 
+    const m4 = await adapter.resolveModel(ROUTE, 'm4')
+    expect(m4.reasoning).toBeUndefined()
+
+    const m5 = await adapter.resolveModel(ROUTE, 'm5')
+    expect(m5.reasoning?.defaultEffort as string).toBe('low')
+
     const unlisted = await adapter.resolveModel(ROUTE, 'unlisted')
     expect(unlisted.name).toBe('unlisted')
     expect(unlisted.context?.contextWindow).toBe(1_000_000)
     expect(unlisted.defaultMaxTokens).toBe(131_072)
     expect(unlisted.inputModalities).toEqual(['text', 'image'])
-    expect(unlisted.reasoning?.efforts.map(effort => effort.id as string)).toEqual(['off', 'low', 'medium', 'high', 'xhigh', 'max'])
-    expect(unlisted.reasoning?.defaultEffort as string).toBe('low')
+    expect(unlisted.reasoning).toBeUndefined()
+  })
+
+  test('normalizes an empty off wire value and drops reasoning for omitted maps', async () => {
+    const adapter = adapterFor(resolveConfig({
+      models: [
+        { id: 'off-null', reasoningEfforts: { off: null, high: 'high' }, defaultReasoningEffort: 'off' },
+        { id: 'omitted' },
+      ],
+    }))
+    const normalized = await adapter.resolveModel(ROUTE, 'off-null')
+    expect(normalized.reasoning?.efforts.map(effort => effort.id as string)).toEqual(['off', 'high'])
+    expect(normalized.reasoning?.defaultEffort as string).toBe('off')
+    const omitted = await adapter.resolveModel(ROUTE, 'omitted')
+    expect(omitted.reasoning).toBeUndefined()
   })
 })
 
@@ -418,6 +564,11 @@ describe('serialization', () => {
     const body = serialize(options({ model: 'm', messages: history }), custom, modelInfo(custom, ROUTE, 'm'), history, new Map(), noAccess)
     expect(body.reasoning_effort).toBeUndefined()
     expect(() => serialize(options({ model: 'm', messages: history, reasoningEffort: 'high' }), custom, modelInfo(custom, ROUTE, 'm'), history, new Map(), noAccess)).toThrow('does not support reasoning effort')
+
+    const omitted = resolveConfig({ models: [{ id: 'm' }] })
+    const omittedBody = serialize(options({ model: 'm', messages: history }), omitted, modelInfo(omitted, ROUTE, 'm'), history, new Map(), noAccess)
+    expect(omittedBody.reasoning_effort).toBeUndefined()
+    expect(() => serialize(options({ model: 'm', messages: history, reasoningEffort: 'high' }), omitted, modelInfo(omitted, ROUTE, 'm'), history, new Map(), noAccess)).toThrow('does not support reasoning effort')
   })
 
   test('rejects unsupported content', () => {
@@ -492,7 +643,7 @@ describe('images', () => {
   })
 
   test('rejects images for text-only models, missing attachment service, and non-user roles', async () => {
-    const snapshot = resolveConfig({ models: [{ id: 'text', inputModalities: ['text'] }] })
+    const snapshot = resolveConfig({ models: [{ id: 'text', input: ['text'] }] })
     const textModel = modelInfo(snapshot, ROUTE, 'text')
     const history = [msg('user', [imageBlock()])]
     const attachments = { async readImageRequest() { return requestVersion(imageRef()) } } as unknown as AttachmentStore
@@ -1068,6 +1219,7 @@ describe('plugin apply', () => {
       displayName: DISPLAY_NAME,
       settingsNs: 'fireworks-nexus-row',
       settingsPath: [],
+      declared: true,
       defaultBaseURL: DEFAULT_BASE_URL,
       nativeAuth: { env: ['FIREWORKS_NEXUS_API_KEY', 'FIREWORKS_API_KEY'], oauth: false },
     }]])
@@ -1153,6 +1305,191 @@ describe('plugin apply', () => {
     expect(adapter.providerRetryPolicy(ROUTE)?.maxRetries).toBe(2)
     harness.emit('loader/volatile-update', [])
     expect(harness.replaceCalls).toHaveLength(1)
+  })
+
+  test('uses the configured displayName for providerInfo and updates the directory entry when it changes', () => {
+    const state = { displayName: 'Custom Nexus' }
+    const config: any = { displayName: { get: () => state.displayName } }
+    const harness = stubContext()
+    plugin.apply(harness.ctx, config)
+    expect(harness.calls.registerAdapter[0].adapter.providerInfo(ROUTE)).toEqual({ id: ROUTE, name: 'Custom Nexus' })
+    expect(harness.calls.directory[0][0].displayName).toBe('Custom Nexus')
+    state.displayName = 'Renamed Nexus'
+    harness.emit('loader/volatile-update', [])
+    expect(harness.replaceCalls).toEqual([[ROUTE]])
+    expect(harness.directoryReplaceCalls).toHaveLength(1)
+    expect(harness.directoryReplaceCalls[0]?.[0]?.displayName).toBe('Renamed Nexus')
+    expect(harness.calls.registerAdapter[0].adapter.providerInfo(ROUTE)).toEqual({ id: ROUTE, name: 'Renamed Nexus' })
+  })
+
+  test('defers registration while llm-pi-ai configures the route and registers after it is removed', async () => {
+    const rows: any[] = [{
+      entry: { options: { id: 'llm-pi-ai', name: '@deepseek-ai/dsh-llm-pi-ai' } },
+      inherited: {},
+      override: { providers: { [ROUTE]: { apiKeyEnv: 'FIREWORKS_NEXUS_API_KEY' } } },
+    }]
+    const { entry, emitted } = piAiEntry()
+    const harness = stubContext({ configEditor: { configuration: () => rows, entries: () => [entry] } })
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.calls.registerAdapter).toHaveLength(0)
+    expect(harness.calls.directory).toHaveLength(0)
+    expect(harness.warnings.join('\n')).toContain('llm-pi-ai')
+    expect(harness.warnings.join('\n')).toContain(ROUTE)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(emitted).toEqual([])
+
+    rows.length = 0
+    harness.emit('loader/volatile-update', [])
+    expect(harness.calls.registerAdapter).toHaveLength(1)
+    expect(harness.calls.directory).toHaveLength(1)
+    expect(harness.calls.directory[0][0].declared).toBe(true)
+  })
+
+  test('listens to other entries volatile updates globally', () => {
+    const harness = stubContext()
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.onCalls).toContainEqual({ event: 'loader/volatile-update', options: { global: true } })
+  })
+
+  test('detects the conflicting pi-ai profile through settings.describe without configEditor', () => {
+    let value: any = { providers: { [ROUTE]: {} } }
+    const harness = stubContext({ settings: { describe: () => [{ ns: 'llm-pi-ai', value }] } })
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.calls.registerAdapter).toHaveLength(0)
+    expect(harness.calls.directory).toHaveLength(0)
+    value = { providers: {} }
+    harness.emit('llm/adapters-updated')
+    expect(harness.calls.registerAdapter).toHaveLength(1)
+    expect(harness.calls.directory).toHaveLength(1)
+  })
+
+  test('uses the non-empty override layer when detecting the pi-ai profile', () => {
+    const inheritedConflict = [{
+      entry: { options: { id: 'llm-pi-ai' } },
+      inherited: { providers: { [ROUTE]: {} } },
+      override: { providers: {} },
+    }]
+    const inheritedHarness = stubContext({ configEditor: { configuration: () => inheritedConflict } })
+    plugin.apply(inheritedHarness.ctx, Config({}))
+    expect(inheritedHarness.calls.registerAdapter).toHaveLength(1)
+
+    const inheritedOnly = [{
+      entry: { options: { id: 'llm-pi-ai' } },
+      inherited: { providers: { [ROUTE]: {} } },
+      override: {},
+    }]
+    const conflictHarness = stubContext({ configEditor: { configuration: () => inheritedOnly } })
+    plugin.apply(conflictHarness.ctx, Config({}))
+    expect(conflictHarness.calls.registerAdapter).toHaveLength(0)
+  })
+
+  test('withdraws its adapter and directory when llm-pi-ai starts configuring the route', () => {
+    let rows: any[] = []
+    const harness = stubContext({ configEditor: { configuration: () => rows } })
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.calls.registerAdapter).toHaveLength(1)
+    expect(harness.calls.directory).toHaveLength(1)
+    rows = [{
+      entry: { options: { id: 'llm-pi-ai' } },
+      inherited: {},
+      override: { providers: { [ROUTE]: {} } },
+    }]
+    harness.emit('llm/adapters-updated')
+    expect(harness.calls.adapterDisposed).toBe(1)
+    expect(harness.calls.directoryDisposed).toBe(1)
+  })
+
+  test('releases and retriggers llm-pi-ai when a running profile starts owning the route', async () => {
+    const rows: any[] = []
+    const { entry, emitted } = piAiEntry()
+    const harness = stubContext({ configEditor: { configuration: () => rows, entries: () => [entry] } })
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.calls.registerAdapter).toHaveLength(1)
+    rows.push({
+      entry: { options: { id: 'llm-pi-ai', name: '@deepseek-ai/dsh-llm-pi-ai' } },
+      inherited: {},
+      override: { providers: { [ROUTE]: {} } },
+    })
+    harness.emit('loader/volatile-update', [])
+    expect(harness.calls.adapterDisposed).toBe(1)
+    expect(harness.calls.directoryDisposed).toBe(1)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(emitted).toEqual([{ event: 'loader/volatile-update', args: [[]] }])
+
+    harness.emit('loader/volatile-update', [])
+    harness.emit('llm/adapters-updated')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(emitted).toHaveLength(1)
+  })
+
+  test('ignores a disabled llm-pi-ai row when detecting the conflicting profile', () => {
+    const rows = [{
+      entry: { disabled: true, options: { id: 'llm-pi-ai', name: '@deepseek-ai/dsh-llm-pi-ai' } },
+      inherited: {},
+      override: { providers: { [ROUTE]: {} } },
+    }]
+    const harness = stubContext({ configEditor: { configuration: () => rows } })
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.calls.registerAdapter).toHaveLength(1)
+    expect(harness.calls.directory).toHaveLength(1)
+  })
+
+  test('defers for a standalone llm-pi-ai provider row targeting the route', () => {
+    const rows = [{
+      entry: { options: { id: 'nexus-provider', name: '@deepseek-ai/dsh-llm-pi-ai/provider' } },
+      inherited: {},
+      override: { provider: ROUTE, apiKeyEnv: 'FIREWORKS_NEXUS_API_KEY' },
+    }]
+    const harness = stubContext({ configEditor: { configuration: () => rows } })
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.calls.registerAdapter).toHaveLength(0)
+    expect(harness.calls.directory).toHaveLength(0)
+  })
+
+  test('does not fall back to settings.describe when configEditor finds no active conflict', () => {
+    const rows = [{
+      entry: { options: { id: 'llm-pi-ai' } },
+      inherited: {},
+      override: { providers: {} },
+    }]
+    const harness = stubContext({
+      configEditor: { configuration: () => rows },
+      settings: { describe: () => [{ ns: 'llm-pi-ai', value: { providers: { [ROUTE]: {} } } }] },
+    })
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.calls.registerAdapter).toHaveLength(1)
+    expect(harness.calls.directory).toHaveLength(1)
+  })
+
+  test('falls back to settings.describe when configEditor.configuration throws', () => {
+    const harness = stubContext({
+      configEditor: { configuration: () => { throw new Error('configuration unavailable') } },
+      settings: { describe: () => [{ ns: 'llm-pi-ai', value: { providers: { [ROUTE]: {} } } }] },
+    })
+    plugin.apply(harness.ctx, Config({}))
+    expect(harness.calls.registerAdapter).toHaveLength(0)
+    expect(harness.calls.directory).toHaveLength(0)
+  })
+
+  test('merges configured headers beneath the required request headers', async () => {
+    const harness = stubContext({ credentials: { FIREWORKS_NEXUS_API_KEY: 'fw_plugin' } })
+    plugin.apply(harness.ctx, Config({
+      headers: { 'x-custom': 'yes', authorization: 'Bearer wrong', 'content-type': 'text/plain', accept: 'text/plain' },
+    }))
+    const adapter = harness.calls.registerAdapter[0].adapter
+    const requests: any[] = []
+    globalThis.fetch = (async (url: any, init: any) => {
+      requests.push({ url: String(url), init })
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+        'data: [DONE]\n\n',
+      ])
+    }) as unknown as typeof fetch
+    await collect(adapter.stream(options({ messages: [msg('user', [text('hi')])] })))
+    expect(requests[0].init.headers['x-custom']).toBe('yes')
+    expect(requests[0].init.headers.authorization).toBe('Bearer fw_plugin')
+    expect(requests[0].init.headers['content-type']).toBe('application/json')
+    expect(requests[0].init.headers.accept).toBe('text/event-stream')
   })
 
   test('streams through the registered adapter and discovery callback with mocked fetch', async () => {

@@ -12,13 +12,14 @@ import { catalogModelInfo, modelInfo } from './model-info.ts'
 import { serialize } from './serialize.ts'
 import { parseSse } from './sse.ts'
 import { translate } from './translate.ts'
-import { providerError, readBoundedText, responseIdentity } from './transport.ts'
+import { mergeProviderHeaders, providerError, readBoundedText, responseIdentity } from './transport.ts'
 import type { ResponseIdentity } from './transport.ts'
 
 const MAX_ERROR_BODY_BYTES = 64 * 1024
 
 export interface FireworksNexusAdapterOptions {
-  providerName: string
+  /** Optional fixed display name; omission follows the configured `displayName`. */
+  providerName?: string
   /** Read and validate the current configuration snapshot. */
   config: () => ResolvedConfig
   /** Resolve the route credential for one snapshot. */
@@ -45,7 +46,10 @@ export class FireworksNexusAdapter extends LlmAdapter {
   }
 
   override providerInfo(provider: string) {
-    return { id: provider, name: this.dependencies.providerName }
+    return {
+      id: provider,
+      name: this.dependencies.providerName ?? this.dependencies.config().displayName,
+    }
   }
 
   override providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined {
@@ -92,12 +96,12 @@ export class FireworksNexusAdapter extends LlmAdapter {
     const access = (ref: ImageAttachmentRef): ImageAttachmentAccess | undefined =>
       attachments === undefined ? undefined : imageAccess(attachments, ref)
     const body = serialize(options, snapshot, model, messages, versions, access)
-    const headers: Record<string, string> = {
+    const headers = mergeProviderHeaders({
       ...attributionHeaders(),
       'content-type': 'application/json',
       accept: 'text/event-stream',
       authorization: `Bearer ${apiKey}`,
-    }
+    }, snapshot.headers)
     if (options.sessionId !== undefined) {
       const sessionId = String(options.sessionId)
       if (isHeaderSafeSessionId(sessionId)) {
