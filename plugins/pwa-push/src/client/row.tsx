@@ -1,5 +1,3 @@
-/** General Settings row for Session Web Push notifications. */
-
 import { useCallback, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import type { PushSnapshot } from './state.ts'
 
@@ -95,11 +93,6 @@ function Switch({ checked, disabled, label, onChange }: {
   </button>
 }
 
-/**
- * Render the notification switch, permission state, and remote-host coverage.
- * @param props - localized copy, push snapshot, enablement, and test action.
- * @returns the General Settings row.
- */
 export function PushRow({ t, getSnapshot, subscribe, setEnabled, testNow }: PushRowProps) {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot)
   const [testState, setTestState] = useState<'idle' | 'testing' | 'sent' | 'none' | 'failed'>('idle')

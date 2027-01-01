@@ -1,5 +1,3 @@
-/** Local main-agent turn completion and input-request triggers. */
-
 import { randomUUID } from 'node:crypto'
 import type { InputKind, NotificationDraft } from './notify.ts'
 
@@ -23,7 +21,6 @@ export interface LocalTriggerOptions {
   inputDelayMs: number
 }
 
-/** Observes local Session events and emits one notification per finished agent interval or pending input. */
 export class LocalNotificationTriggers {
   private readonly running = new Set<string>()
   private readonly lastTurnFailed = new Map<string, boolean>()

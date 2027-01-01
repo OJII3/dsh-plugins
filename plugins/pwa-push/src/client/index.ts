@@ -1,5 +1,3 @@
-/** Client plugin: Session push subscription, settings row, and notification navigation. */
-
 import { installNotificationClicks, installVisibilityResponder } from './click.ts'
 import { NS, en, ja, zh } from './locale.ts'
 import { PushRow } from './row.tsx'

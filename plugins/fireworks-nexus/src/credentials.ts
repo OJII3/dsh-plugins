@@ -1,5 +1,3 @@
-/** Credential resolution for the Fireworks Nexus route. */
-
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, normalizeApiKey, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError } from '@deepseek-ai/dsh-llm'

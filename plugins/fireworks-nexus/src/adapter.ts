@@ -1,5 +1,3 @@
-/** Direct-fetch Fireworks Nexus LLM adapter using OpenAI-compatible Chat Completions. */
-
 import { attributionHeaders, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions, ImageAttachmentAccess, LlmModelInfo, LlmResolvedModelInfo, PreparedAdapterCall,
@@ -20,9 +18,7 @@ const MAX_ERROR_BODY_BYTES = 64 * 1024
 export interface FireworksNexusAdapterOptions {
   /** Optional fixed display name; omission follows the configured `displayName`. */
   providerName?: string
-  /** Read and validate the current configuration snapshot. */
   config: () => ResolvedConfig
-  /** Resolve the route credential for one snapshot. */
   resolveApiKey: (config: ResolvedConfig) => Promise<string>
   resolveAttachments?: () => AttachmentStore | undefined
   resolveImageAccess?: (attachments: AttachmentStore, ref: ImageAttachmentRef) => ImageAttachmentAccess | undefined
@@ -38,6 +34,26 @@ function isTimeoutError(error: unknown): boolean {
 
 function isHeaderSafeSessionId(value: string): boolean {
   return value.trim().length > 0 && /^[\x20-\x7e]+$/.test(value)
+}
+
+function parseJsonOrUndefined(text: string): unknown {
+  if (text.length === 0) return undefined
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+async function readErrorBody(response: Response, url: string, signal: AbortSignal | undefined, identity: ResponseIdentity): Promise<string> {
+  try {
+    return await readBoundedText(response, MAX_ERROR_BODY_BYTES, url, 'TRANSPORT')
+  } catch (error) {
+    if (signal?.aborted) {
+      throw new LlmError('Fireworks Nexus request aborted', 'ABORTED', { cause: error, ...identity })
+    }
+    return ''
+  }
 }
 
 export class FireworksNexusAdapter extends LlmAdapter {
@@ -126,19 +142,8 @@ export class FireworksNexusAdapter extends LlmAdapter {
     const identity = responseIdentity(response.headers)
     try {
       if (!response.ok) {
-        let text = ''
-        try {
-          text = await readBoundedText(response, MAX_ERROR_BODY_BYTES, url, 'TRANSPORT')
-        } catch (error) {
-          if (options.signal?.aborted) {
-            throw new LlmError('Fireworks Nexus request aborted', 'ABORTED', { cause: error, ...identity })
-          }
-          // The HTTP status is authoritative when the error body is oversized or unreadable.
-        }
-        let raw: unknown
-        try { raw = text.length > 0 ? JSON.parse(text) : undefined } catch (_nonJsonGatewayError) {
-          // HTTP status is authoritative when a gateway does not return JSON.
-        }
+        const text = await readErrorBody(response, url, options.signal, identity)
+        const raw = parseJsonOrUndefined(text)
         throw providerError(raw, response.status, response.headers, text.length > 0 ? new Error(text) : undefined)
       }
       if (response.body === null) {

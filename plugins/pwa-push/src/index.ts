@@ -1,5 +1,3 @@
-/** Self-contained Web Push notifications for local and Multi-host hub Sessions. */
-
 import { basename } from 'node:path'
 import { HubNotificationBridge, type HubService } from './hub.ts'
 import { NotificationService } from './notify.ts'
@@ -51,10 +49,8 @@ const MAX_SUBSCRIPTIONS = 32
 const INPUT_DELAY_MS = 1_500
 const MAX_BODY_BYTES = 64 * 1024
 
-/** Stable plugin name. */
 export const name = 'pwa-push'
 
-/** Host services required by the PWA push plugin. */
 export const inject = ['connection', 'credentials']
 
 class HttpError extends Error {

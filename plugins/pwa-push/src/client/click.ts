@@ -1,5 +1,3 @@
-/** Notification clicks, launch hashes, and foreground-Session visibility queries. */
-
 import { isRecord, virtualSessionId } from '../shared.ts'
 
 interface SessionRow {
@@ -52,12 +50,6 @@ function takeSessionFromHash(target: Window): string | undefined {
   }
 }
 
-/**
- * Build the local and virtual Session ids a notification may refer to.
- * @param sessionId - Session id carried by the notification.
- * @param hostIds - remote host ids managed by the hub.
- * @returns candidate ids in opening order.
- */
 export function notificationSessionCandidates(
   sessionId: string,
   hostIds: readonly string[],
@@ -70,12 +62,6 @@ export function notificationSessionCandidates(
   return candidates
 }
 
-/**
- * Open a notification's Session locally or through a hub virtual id.
- * @param target - browser window receiving Service Worker messages.
- * @param deps - session catalog, navigation, and remote host lookup.
- * @returns disposer removing listeners and pending waits.
- */
 export function installNotificationClicks(target: Window, deps: NotificationClickDeps): () => void {
   let pendingToken = 0
   let releasePending: (() => void) | undefined
@@ -93,9 +79,7 @@ export function installNotificationClicks(target: Window, deps: NotificationClic
       try {
         deps.openSession(candidate)
         return true
-      } catch {
-        // Try another candidate when this one cannot be opened.
-      }
+      } catch {}
     }
     return false
   }
@@ -158,12 +142,6 @@ export function installNotificationClicks(target: Window, deps: NotificationClic
   }
 }
 
-/**
- * Answer the root Service Worker's foreground-Session query.
- * @param target - browser window receiving Service Worker messages.
- * @param sessions - Session catalog and bindings for the current main view.
- * @returns disposer removing the message listener.
- */
 export function installVisibilityResponder(target: Window, sessions: SessionsAccess): () => void {
   const container = (target.navigator as Navigator & { serviceWorker?: ServiceWorkerContainer }).serviceWorker
   if (container === undefined) return () => {}

@@ -85,7 +85,7 @@ Unlisted model ids resolve with `defaultContextWindow`, `defaultMaxTokens`, and 
 
 ## Reasoning
 
-Official Fireworks docs list the `reasoning_effort` enum as `none`, `low`, `medium`, `high`, `xhigh`, `max` (`POST /chat/completions` and the reasoning guide). DeepSeek V4.1 maps `medium`, `high`, and `xhigh` to `high` on the wire. The fork's built-in low/high/max-only mapping is the insufficient support this plugin replaces; this plugin keeps all six efforts:
+Official Fireworks docs list the `reasoning_effort` enum as `none`, `low`, `medium`, `high`, `xhigh`, `max` (`POST /chat/completions` and the reasoning guide). DeepSeek V4.1 maps `medium`, `high`, and `xhigh` to `high` on the wire. This plugin keeps all six efforts:
 
 ```
 off -> none, low -> low, medium -> medium, high -> high, xhigh -> xhigh, max -> max
@@ -97,21 +97,15 @@ Custom `reasoningEfforts` maps with arbitrary non-empty keys are allowed. The Mo
 
 - Requests send `stream: true` and `stream_options: { include_usage: true }`.
 - Session affinity: when `options.sessionId` is present and header-safe (non-empty printable ASCII), requests include `x-session-affinity` and `x-client-request-id`; empty or unsafe values are omitted. Prompt caching is enabled by default by Fireworks.
-- Reasoning deltas are read from `delta.reasoning_content`, `delta.reasoning_text`, `delta.reasoning`, `choice.reasoning_content`, `choice.reasoning_text`, and top-level `reasoning_content`/`reasoning_text`.
-- Text, reasoning, and each tool call get stable block indexes. Tool arguments stay raw JSON strings; completed tool arguments are validated as JSON objects (`INVALID_TOOL_ARGUMENTS`).
 - Usage is mapped to disjoint counts: `inputTokens = prompt_tokens - cached_tokens`, `cacheReadTokens = cached_tokens`, `outputTokens = completion_tokens`, optional `reasoningTokens`, and `totalTokens`. Usage is emitted before the terminal `finish`, before in-band stream errors, and before `STREAM_CLOSED`.
 - Finish reasons: `stop`/`end` -> `stop`, `tool_calls`/`function_call` -> `tool-calls`, `length` -> `max-tokens`, `content_filter` -> `CONTENT_REFUSED` error finish, `network_error` -> `SERVER` error finish; null/other -> `stop`. A completed stop with no content yields `EMPTY_RESPONSE`.
 - `request-id`/`x-request-id` and `x-firerouter-trace-id` response headers become `requestId`/`traceId` on finish and failure facts. `retry-after-ms`/`retry-after` become `providerRetryAfterMs`.
 - HTTP failures: 401/403 -> `AUTH`, quota wording or 402 -> `QUOTA`, 429 -> `RATE_LIMIT`, context overflow -> `CONTEXT_WINDOW_EXCEEDED`, 404 with model wording or 400 with `model_not_found`/model-not-found wording -> `UNKNOWN_MODEL`, other 404 and 400/413 -> `INVALID_REQUEST`, 5xx -> `SERVER`, other -> `HTTP_<status>`. Status-less in-band errors with no type default to retryable `SERVER`. Network failures -> `TRANSPORT`; aborts -> `ABORTED`; timeouts -> `TIMEOUT`.
-- SSE parsing handles CRLF, multi-line `data:` events, comments/keepalives, `[DONE]`, and processes a leftover final line at EOF (for example `data: [DONE]` or a final JSON event without a trailing newline).
-- Chat error response bodies are read up to 64 KiB; discovery bodies up to 4 MiB. Oversized or unreadable chat error bodies fall back to HTTP status classification.
-- Runtime strips developer tool-change blocks (`tool-addition`/`tool-removal`) before adapter dispatch and sends the complete tool list; direct developer text becomes a `<system-reminder>` user message. Images in developer/system content are unreachable in normal dispatch and rejected with `UNSUPPORTED_CONTENT` if passed directly.
 
 ## Images
 
 - Images are sent as OpenAI `image_url` data URIs (`data:<mediaType>;base64,...`), preceded by the harness image handle text.
 - `imageRequestTarget` returns `maxImageBytes = requestImageMaxBytes` (hard raw-byte cap) and `imageTargetBytes = min(3 * floor(maxRequestImageBytes / (4 * requestImageBudgetCount)), requestImageMaxBytes)` (soft per-image target share; 750,000 bytes with defaults). Configuration fails when the soft target is not positive.
-- Dimensions come from `requestImageDimensions(width, height, requestImagePixelBudget)` capped by `longEdgeDimensions(..., requestImageMaxDimension)`.
 - The route enforces `maxRequestImages` and the aggregate base64 payload `maxRequestImageBytes`; excess requests fail with `IMAGE_OFFLOAD_REQUIRED` naming how many oldest occurrences to offload. Offloaded images become deterministic placeholder text.
 - Images are accepted in user messages and tool results. Images in system/developer/assistant messages fail with `UNSUPPORTED_CONTENT`.
 - OpenAI tool message content is text-only, so images from tool results are sent in a trailing user message with their handle text and `image_url` parts; the tool message itself carries the text result (or a placeholder).
@@ -119,7 +113,7 @@ Custom `reasoningEfforts` maps with arbitrary non-empty keys are allowed. The Mo
 
 ## Model discovery
 
-`registerModelDiscovery` serves the plugin's settings namespace. When `request.provider === 'fireworks-nexus'`, discovery answers from the current configured catalog mapped to `LlmDiscoveredModel` (`id`, `name`, `contextWindow`, `maxTokens`, `inputModalities`) with no network call and no credential lookup. Drafts and other providers interrogate `GET ${baseURL}/models` with `Authorization: Bearer <key>` and the harness attribution headers, parse the OpenAI-style `data[].id` list, read optional name/context/output fields, and enrich ids present in the configured catalog with catalog capacities and modalities. A missing configured credential (and no draft `apiKey` in the request) returns `[]` without a network call. Non-JSON replies, missing `data`, and HTTP failures fail with `DISCOVERY_FAILED`; response bodies are bounded at 4 MiB, body-read failures are wrapped as `DISCOVERY_FAILED` with cause, and caller aborts fail with `ABORTED`.
+`registerModelDiscovery` serves the plugin's settings namespace. When `request.provider === 'fireworks-nexus'`, discovery answers from the current configured catalog mapped to `LlmDiscoveredModel` with no network call and no credential lookup. Drafts and other providers query `GET ${baseURL}/models` with the configured credential and the harness attribution headers; a missing configured credential (and no draft `apiKey` in the request) returns `[]` without a network call. Non-JSON replies, missing `data`, and HTTP failures fail with `DISCOVERY_FAILED`; response bodies are bounded at 4 MiB, body-read failures are wrapped as `DISCOVERY_FAILED` with cause, and caller aborts fail with `ABORTED`.
 
 The Models card's **Fetch available models** button uses the `llm-pi-ai` namespace's discovery. It therefore does not use this plugin's saved key, configured headers, or catalog-only `fireworks-nexus` discovery response. Enter the API key in the card before fetching, or edit the model list manually. The plugin's `registerModelDiscovery(settingsNs='fireworks-nexus')` remains registered for callers that address this namespace directly.
 

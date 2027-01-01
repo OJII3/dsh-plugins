@@ -1,5 +1,3 @@
-/** Map harness history and tools to an OpenAI-compatible Chat Completions body. */
-
 import { LlmError, requestImageHandleText } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import type {

@@ -1,5 +1,3 @@
-/** Deterministic request-image preparation and budget checks for Fireworks Nexus. */
-
 import { contentHasImage, LlmError, offloadedImageText, projectOffloadedImages } from '@deepseek-ai/dsh-llm'
 import { requestImageBudgetFailure, uniqueRequestImageRefs } from '@deepseek-ai/dsh-llm/message'
 import type {
@@ -9,7 +7,6 @@ import { longEdgeDimensions, requestImageDimensions } from '@deepseek-ai/dsh-att
 import type { AttachmentStore, ImageAttachmentRef, ImageRequestTarget, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type { ResolvedConfig } from './config.ts'
 
-/** Resolve the request-image target for one source under the route's image limits. */
 export function imageRequestTargetFor(snapshot: ResolvedConfig, image: ImageAttachmentRef): ImageRequestTarget {
   const dimensions = requestImageDimensions(image.width, image.height, snapshot.requestImagePixelBudget)
   const capped = longEdgeDimensions(dimensions.width, dimensions.height, snapshot.requestImageMaxDimension)
@@ -21,7 +18,6 @@ export function imageRequestTargetFor(snapshot: ResolvedConfig, image: ImageAtta
   }
 }
 
-/** Project offloaded images and prepare retained request versions within the route budget. */
 export async function prepareImages(
   history: readonly RequestMessage[],
   snapshot: ResolvedConfig,
@@ -54,4 +50,3 @@ export async function prepareImages(
   if (failure !== undefined) throw LlmError.fromFailure(failure)
   return { messages, versions }
 }
-

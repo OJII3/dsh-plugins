@@ -1,7 +1,5 @@
 # dsh-plugins
 
-DeepSeek Harness plugins.
-
 ## Plugins
 
 - [prune-comments-and-docs](plugins/prune-comments-and-docs/README.md)
@@ -20,4 +18,4 @@ https://raw.githubusercontent.com/OJII3/dsh-plugins/main/index.json
 
 ## Development
 
-`bun install`, `bun run build`, `bun run typecheck`, `bun run test`, `bun run build:index`. Plugin sources are TypeScript under `plugins/*/src`; tsdown builds the committed JavaScript under `plugins/*/lib`. Configuration-only bundles such as `chatgpt` have no source or build step. GitHub Actions updates `index.json` on `main`; Actions dependencies are locked with `gh actions-lock`.
+`bun install`, `bun run build`, `bun run typecheck`, `bun run test`, `bun run build:index`. GitHub Actions updates `index.json` on `main`; Actions dependencies are locked with `gh actions-lock`.

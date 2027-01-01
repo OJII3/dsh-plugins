@@ -1,6 +1,5 @@
 /**
  * Minimal RFC 6455 WebSocket client for authenticated Host-to-Host requests.
- * permessage-deflate is never offered, so the peer keeps frames uncompressed.
  */
 import http from 'node:http'
 import https from 'node:https'

@@ -1,5 +1,3 @@
-/** Fireworks Nexus LLM provider plugin. */
-
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
@@ -160,11 +158,14 @@ function retriggerPiAi(ctx: Context): void {
   }
 }
 
+function validateMountedConfig(config: Config): void {
+  resolveConfig(plainOptions(config))
+}
+
 export function apply(ctx: Context, config: Config): void {
   const settingsNs = ctx.fiber?.entry?.options?.id ?? name
   const read = (): ResolvedConfig => resolveConfig(plainOptions(config))
-  // Fail loud at load when the mounted configuration cannot be used.
-  read()
+  validateMountedConfig(config)
   const adapter = new FireworksNexusAdapter({
     config: read,
     resolveApiKey: snapshot => resolveFireworksApiKey(ctx, snapshot.apiKeyEnv),

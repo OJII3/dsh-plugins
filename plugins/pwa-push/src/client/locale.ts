@@ -1,5 +1,3 @@
-/** Localized labels for the Session notifications settings row. */
-
 export const NS = 'pwaPush'
 
 export const en = {

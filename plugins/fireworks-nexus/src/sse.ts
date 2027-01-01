@@ -1,5 +1,3 @@
-/** Incremental SSE framing for OpenAI-compatible chat completion streams. */
-
 import { LlmError } from '@deepseek-ai/dsh-llm'
 
 export type SseEvent =
@@ -86,8 +84,6 @@ export async function* parseSse(body: ReadableStream<Uint8Array>): AsyncGenerato
     const finalEvent = dispatch()
     if (finalEvent !== undefined) yield finalEvent
   } finally {
-    await reader.cancel().catch(() => {
-      // The stream already ended or was cancelled; cleanup is best effort.
-    })
+    await reader.cancel().catch(() => {})
   }
 }
