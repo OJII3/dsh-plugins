@@ -1428,7 +1428,7 @@ async function discoverModels(request, signal, options) {
 	return readListing(body, options.snapshot);
 }
 
-// src/index.ts
+// src/fireworks-nexus.ts
 const name = "fireworks-nexus";
 const inject = ["llm"];
 function modelsFingerprint(snapshot) {
@@ -1471,7 +1471,7 @@ function declaresProviderRoute(config) {
 	return Object.hasOwn(providers, "fireworks-nexus") && providers["fireworks-nexus"] !== void 0;
 }
 function piAiOwnsRoute(ctx, settingsNs) {
-	const pluginName = "@ojii3/dsh-plugin-fireworks-nexus";
+	const pluginName = "@ojii3/dsh-plugin-llm-providers/fireworks-nexus";
 	const configEditor = ctx.get("configEditor");
 	if (typeof configEditor?.configuration === "function") try {
 		for (const row of configEditor.configuration()) {

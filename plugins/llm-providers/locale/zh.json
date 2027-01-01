@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LLM 提供商",
+    "description": "在一个捆绑包中作为独立组件添加 ChatGPT 和 Fireworks Nexus 提供商：使用内置 Sign in with ChatGPT 流程的 ChatGPT 提供商卡片，以及自包含的 OpenAI 兼容 Fireworks Nexus 适配器。"
+  }
+}

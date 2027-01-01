@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsdown'
 
 export default defineConfig({
-  entry: 'src/index.ts',
+  entry: { chatgpt: 'src/chatgpt.ts', 'fireworks-nexus': 'src/fireworks-nexus.ts' },
   format: 'esm',
   platform: 'node',
   outDir: 'lib',

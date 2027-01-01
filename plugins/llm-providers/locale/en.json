@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LLM providers",
+    "description": "Adds the ChatGPT and Fireworks Nexus providers as separate components in one bundle: a ChatGPT provider card using the built-in Sign in with ChatGPT flow, and a self-contained OpenAI-compatible Fireworks Nexus adapter."
+  }
+}
