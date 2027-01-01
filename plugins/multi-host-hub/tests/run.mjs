@@ -6463,6 +6463,8 @@ await test('Transport router composes host-wide streams and routes workspace cal
 
 await test('Transport router merges same-path workspaces across hosts when project merge is enabled', async () => {
   const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
+  const workspaceMerge = await import(pathToFileURL(join(pkgDir, 'lib', 'protocol', 'workspace-merge.js')).href)
+  const hostCountField = workspaceMerge.WORKSPACE_HOST_COUNT_FIELD
   const encoder = new TextEncoder()
   const savedMarker = globalThis.__DSH_MULTI_HOST_PROJECT_MERGE__
   const controllable = (init) => {
@@ -6615,6 +6617,12 @@ await test('Transport router merges same-path workspaces across hosts when proje
     assert.deepEqual(mergedA.sessionIds, ['ls1', 'mhh:host-1:s1', 'mhh:host-1:s2', 'mhh:host-2:s2', 'mhh:host-2:t1'])
     assert.equal(mergedA.createdAt, '2025-01-01T00:00:00.000Z')
     assert.equal(mergedA.updatedAt, '2025-01-10T00:00:00.000Z')
+    assert.equal(workspaceMerge.workspaceHostCount(mergedA), 3, 'a local and two remote hosts count as three hosts')
+    assert.equal(mergedA[hostCountField], 3, 'the merged view records the distinct host count')
+    assert.equal(items.find(item => item.workspaceId === 'mhh:host-1:w3')[hostCountField], undefined, 'single-host remote workspaces carry no host count')
+    assert.equal(items.find(item => item.workspaceId === 'mhh:host-2:w4')[hostCountField], undefined, 'other single-host remote workspaces carry no host count')
+    assert.equal(items.find(item => item.workspaceId === 'lw2')[hostCountField], undefined, 'unmerged local workspaces carry no host count')
+    assert.equal(items.find(item => item.workspaceId === 'mhh:host-1:w6')[hostCountField], undefined, 'empty-path workspaces carry no host count')
     assert.ok(!items.some(item => item.workspaceId === 'mhh:host-1:w1' || item.workspaceId === 'mhh:host-2:w2'), 'merged members are not separate rows')
     assert.ok(items.some(item => item.workspaceId === 'mhh:host-1:w6') && items.some(item => item.workspaceId === 'mhh:host-2:w7'), 'empty paths stay separate')
     assert.deepEqual(baselineFrames[0].value.environments.map(env => env.environmentId), ['le1', 'le2', 'mhh:host-1:e1', 'mhh:host-1:e3', 'mhh:host-2:e2', 'mhh:host-2:e4'])
@@ -6639,6 +6647,7 @@ await test('Transport router merges same-path workspaces across hosts when proje
     const repA1 = replace1.value.items.find(item => item.workspaceId === 'lw1')
     assert.deepEqual(repA1.sessionIds, ['ls1', 'mhh:host-1:s1', 'mhh:host-1:s2', 'mhh:host-2:s2', 'mhh:host-2:t1', 'mhh:host-2:t2'])
     assert.equal(repA1.updatedAt, '2025-01-11T00:00:00.000Z')
+    assert.equal(repA1[hostCountField], 3, 'merged replaces keep the three-host count')
 
     merged.localItem('m1', { type: 'remove', workspaceId: 'lw1' })
     await waitFor(() => merged.valuesFor('m1').filter(value => value.type === 'replace').length === 2, 'local remove emits a merged replace')
@@ -6648,6 +6657,7 @@ await test('Transport router merges same-path workspaces across hosts when proje
     assert.equal(repA2.workspaceId, 'mhh:host-1:w1', 'representative falls through to the next host')
     assert.equal(repA2.defaultEnvironmentId, 'mhh:host-1:e1')
     assert.deepEqual(repA2.sessionIds, ['mhh:host-1:s1', 'mhh:host-1:s2', 'mhh:host-2:s2', 'mhh:host-2:t1', 'mhh:host-2:t2'])
+    assert.equal(repA2[hostCountField], 2, 'removing the local host reduces the merged host count')
     assert.ok(!replace2.value.items.some(item => item.workspaceId === 'lw1'))
 
     merged.localItem('m1', { type: 'upsert', workspace: view('lw4', 'le4', '/proj/c', 'Local C', ['ls4'], '2025-01-02T00:00:00.000Z', '2025-01-03T00:00:00.000Z') })
@@ -6658,6 +6668,7 @@ await test('Transport router merges same-path workspaces across hosts when proje
     assert.deepEqual(repC.sessionIds, ['ls4', 'mhh:host-1:s3'])
     assert.equal(repC.createdAt, '2025-01-02T00:00:00.000Z')
     assert.equal(repC.updatedAt, '2025-01-04T00:00:00.000Z')
+    assert.equal(repC[hostCountField], 2, 'a local and one remote host count as two hosts')
     assert.ok(!replace3.value.items.some(item => item.workspaceId === 'mhh:host-1:w3'), 'merged remote member is not a separate row')
     const beforeM2Host1 = merged.latestStream('workspace/follow', 'host-1')
     const beforeM2Host2 = merged.latestStream('workspace/follow', 'host-2')
@@ -6684,6 +6695,13 @@ await test('Transport router merges same-path workspaces across hosts when proje
     const m2Replace = merged.valuesFor('m2').find(value => value.type === 'replace')
     assert.ok(m2Replace.value.items.some(item => item.workspaceId === 'mhh:host-2:w2'), 'pending replace includes the late host workspace')
     assert.ok(m2Replace.value.items.some(item => item.workspaceId === 'mhh:host-1:w9'), 'pending replace includes the upserted workspace')
+    m2Host1.push({ type: 'item', value: { type: 'remove', workspaceId: 'w1' } })
+    await waitFor(() => merged.valuesFor('m2').filter(value => value.type === 'replace').length === 2, 'shrinking a merged group emits a merged replace')
+    const m2Shrunk = merged.valuesFor('m2').filter(value => value.type === 'replace')[1]
+    const m2ShrunkA = m2Shrunk.value.items.find(item => item.workspaceId === 'lw1')
+    assert.ok(m2ShrunkA, 'the remaining host keeps the representative workspace')
+    assert.equal(m2ShrunkA[hostCountField], undefined, 'a group that shrinks to one host loses its host count')
+    assert.ok(!m2Shrunk.value.items.some(item => item.workspaceId === 'mhh:host-1:w1'), 'the removed merged member is no longer listed')
 
     const beforeM3Host1 = merged.latestStream('workspace/follow', 'host-1')
     const beforeM3Host2 = merged.latestStream('workspace/follow', 'host-2')
@@ -6716,6 +6734,8 @@ await test('Transport router merges same-path workspaces across hosts when proje
     assert.deepEqual(m3Item('mhh:host-1:w2').sessionIds, ['mhh:host-1:s2'])
     assert.deepEqual(m3Item('mhh:host-2:w4').sessionIds, ['mhh:host-2:t4'])
     assert.deepEqual(m3Item('lw2').sessionIds, ['ls2', 'mhh:host-1:s3'], 'unique paths still merge across hosts')
+    assert.equal(m3Item('lw2')[hostCountField], 2, 'unique paths merged across two hosts carry a two-host count')
+    assert.equal(m3Item('lw1')[hostCountField], undefined, 'duplicate-path workspaces carry no host count')
 
     merged.real.emit('close', {})
 
@@ -6735,6 +6755,8 @@ await test('Transport router merges same-path workspaces across hosts when proje
     assert.deepEqual(separateBaseline.value.items.map(item => item.workspaceId), ['lw1', 'mhh:host-1:w1'], 'disabled marker keeps same-path workspaces separate')
     assert.deepEqual(separateBaseline.value.items[0].sessionIds, ['ls1'])
     assert.deepEqual(separateBaseline.value.items[1].sessionIds, ['mhh:host-1:s1'])
+    assert.equal(separateBaseline.value.items[0][hostCountField], undefined, 'disabled project merge leaves no host count on local workspaces')
+    assert.equal(separateBaseline.value.items[1][hostCountField], undefined, 'disabled project merge leaves no host count on remote workspaces')
     separate.latestStream('workspace/follow', 'host-1').push({
       type: 'item',
       value: { type: 'upsert', workspace: view('w3', 'e3', '/proj/c', 'Remote C', ['s3'], '2025-01-04T00:00:00.000Z', '2025-01-04T00:00:00.000Z') },
@@ -10027,6 +10049,121 @@ await test('styles use host theme tokens only for colors', async () => {
   assert.ok(hostPickerCss.includes('var(--dsw-focus-ring') || hostPickerCss.includes('outline'))
   assert.ok(/@media \(max-width: 600px\)\s*\{\s*\.mhp-trigger-label\s*\{[^}]*display:\s*none/.test(hostPickerCss), 'host picker hides its label on phone widths')
   assert.ok(!source.includes('@deepseek-ai/dsh-client-ui-primitives'), 'client bundle imports no Harness client package')
+})
+
+await test('Merged workspace badge CSS shows only the host count and escapes row keys', async () => {
+  const workspaceMerge = await import(pathToFileURL(join(pkgDir, 'lib', 'protocol', 'workspace-merge.js')).href)
+  assert.equal(workspaceMerge.workspaceHostCount({}), 1, 'views without a count are treated as one host')
+  assert.equal(workspaceMerge.workspaceHostCount({ [workspaceMerge.WORKSPACE_HOST_COUNT_FIELD]: 1 }), 1, 'a count of one is not a badge')
+  assert.equal(workspaceMerge.workspaceHostCount({ [workspaceMerge.WORKSPACE_HOST_COUNT_FIELD]: 3 }), 3, 'a host count above one is returned')
+  const plugin = loadedClientPlugin
+  assert.equal(typeof plugin.mergedWorkspaceBadgeCss, 'function', 'client exports the badge CSS builder')
+  assert.equal(typeof plugin.installMergedWorkspaceBadges, 'function', 'client exports the badge style installer')
+  const countField = workspaceMerge.WORKSPACE_HOST_COUNT_FIELD
+  const css = plugin.mergedWorkspaceBadgeCss({
+    items: [
+      { workspaceId: 'mhh:host-1:w1', [countField]: 2 },
+      { workspaceId: 'mhh:host-2:w2', [countField]: 3 },
+      { workspaceId: 'mhh:host-1:single', [countField]: 1 },
+      { workspaceId: 'plain' },
+      { workspaceId: 'mhh:host"1\\w', [countField]: 2 },
+    ],
+  })
+  assert.ok(css.includes('[data-row-key="workspace:mhh:host-1:w1"] > span:nth-child(3)::after'), 'merged row badge targets the project text cell')
+  assert.ok(css.includes('content: "2";'), 'two-host badge shows only the number')
+  assert.ok(css.includes('content: "3";'), 'three-host badge shows only the number')
+  assert.ok(!css.includes('×'), 'badge text has no multiplication prefix')
+  assert.ok(!css.includes('workspace:mhh:host-1:single'), 'single-host rows have no badge rule')
+  assert.ok(!css.includes('workspace:plain'), 'unmerged rows have no badge rule')
+  assert.equal(plugin.escapeCssAttributeValue('mhh:host"1\\w'), 'mhh:host\\"1\\\\w', 'attribute values escape quotes and backslashes')
+  assert.ok(css.includes('[data-row-key="workspace:mhh:host\\"1\\\\w"]'), 'escaped workspace ids stay inside the attribute selector')
+  assert.ok(css.includes('var(--dsw-alias-bg-layer-2)'), 'badge background uses a host theme token')
+  assert.ok(css.includes('var(--dsw-alias-label-tertiary)'), 'badge text uses a subdued host label token')
+  assert.ok(css.includes('var(--dsw-alias-border-l3)'), 'badge border uses a host theme token')
+  assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(/g) ?? [], [], 'badge styles use no literal colors')
+  assert.equal(plugin.mergedWorkspaceBadgeCss({ items: [] }), '', 'no merged rows produce no badge CSS')
+  assert.deepEqual(
+    plugin.mergedWorkspaceBadgeEntries([
+      { workspaceId: 'mhh:host-1:w1', [countField]: 2 },
+      { workspaceId: 'mhh:host-2:single' },
+    ]),
+    [{ workspaceId: 'mhh:host-1:w1', hostCount: 2 }],
+    'entries accept an array-shaped snapshot',
+  )
+  assert.equal(
+    plugin.mergedWorkspaceBadgeCss([{ workspaceId: 'mhh:host-1:w1', [countField]: 2 }]),
+    plugin.mergedWorkspaceBadgeCss({ items: [{ workspaceId: 'mhh:host-1:w1', [countField]: 2 }] }),
+    'array-shaped and object-shaped snapshots produce the same CSS',
+  )
+  const savedForNoop = globalThis.document
+  delete globalThis.document
+  try {
+    const noDocumentDispose = plugin.installMergedWorkspaceBadges({ list: { getSnapshot: () => ({ items: [] }) } })
+    assert.equal(typeof noDocumentDispose, 'function', 'installer returns a disposer without a document')
+    assert.doesNotThrow(() => noDocumentDispose())
+    const missingListDispose = plugin.installMergedWorkspaceBadges({})
+    assert.equal(typeof missingListDispose, 'function', 'installer returns a disposer without workspaces.list')
+    assert.doesNotThrow(() => missingListDispose())
+    const nullServiceDispose = plugin.installMergedWorkspaceBadges(null)
+    assert.equal(typeof nullServiceDispose, 'function', 'installer returns a disposer for a missing workspaces service')
+    assert.doesNotThrow(() => nullServiceDispose())
+  } finally {
+    if (savedForNoop === undefined) delete globalThis.document
+    else globalThis.document = savedForNoop
+  }
+  const savedDocument = globalThis.document
+  const created = []
+  const parent = {
+    children: [],
+    appendChild(element) {
+      this.children.push(element)
+    },
+  }
+  globalThis.document = {
+    head: parent,
+    documentElement: parent,
+    createElement(tag) {
+      const element = {
+        tagName: tag.toUpperCase(),
+        attrs: {},
+        textContent: '',
+        removed: false,
+        setAttribute(name, value) { this.attrs[name] = value },
+        remove() { this.removed = true },
+      }
+      created.push(element)
+      return element
+    },
+  }
+  try {
+    let listener = null
+    let unsubscribed = false
+    let snapshot = { items: [{ workspaceId: 'mhh:host-1:w1', [countField]: 2 }] }
+    const list = {
+      getSnapshot: () => snapshot,
+      subscribe(fn) {
+        listener = fn
+        return () => { unsubscribed = true }
+      },
+    }
+    const dispose = plugin.installMergedWorkspaceBadges({ list })
+    assert.equal(created.length, 1, 'one badge style element is created')
+    assert.equal(parent.children.length, 1, 'the badge style is attached to the document head')
+    assert.equal(created[0].attrs['data-dsh-multi-host-hub-merged-badge'], '', 'the style element is marked as the badge style')
+    assert.ok(created[0].textContent.includes('content: "2";'), 'the initial snapshot renders the badge')
+    snapshot = { items: [{ workspaceId: 'mhh:host-1:w1', [countField]: 3 }] }
+    listener()
+    assert.ok(created[0].textContent.includes('content: "3";'), 'snapshot updates rewrite the badge CSS')
+    snapshot = { items: [] }
+    listener()
+    assert.equal(created[0].textContent, '', 'snapshot updates remove stale badge rules')
+    dispose()
+    assert.equal(unsubscribed, true, 'disposing the effect unsubscribes from the workspace list')
+    assert.equal(created[0].removed, true, 'disposing the effect removes the badge style element')
+  } finally {
+    if (savedDocument === undefined) delete globalThis.document
+    else globalThis.document = savedDocument
+  }
 })
 
 await test('Host provides the multiHostHub service with secret-free views and invalidation', async () => {

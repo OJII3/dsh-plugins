@@ -1,5 +1,6 @@
 import { syntheticEventId } from '../../protocol/ids.js'
 import { PROJECT_MERGE_MARKER, ROUTE_PATHS } from '../../protocol/routes.js'
+import { WORKSPACE_HOST_COUNT_FIELD } from '../../protocol/workspace-merge.js'
 import {
   REMOTE_EVENT_STREAM_ENDPOINT,
   REMOTE_EVENT_STREAM_PAYLOAD,
@@ -848,7 +849,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     if (r === null) return typeof left === 'string' ? left : undefined
     return r > l ? right as string : left as string
   }
-  const mergedWorkspaceGroups = (stream: ComposedStreamState): Array<{ representative: WorkspaceView; members: WorkspaceView[] }> => {
+  const mergedWorkspaceGroups = (stream: ComposedStreamState): Array<{ representative: WorkspaceView; members: WorkspaceView[]; sourceKeys: Set<string> }> => {
     const entries: Array<{ sourceKey: string; item: WorkspaceView }> = []
     const pathSourceCounts = new Map<string, Map<string, number>>()
     for (const key of stream.workspaceSourceOrder) {
@@ -879,7 +880,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       }
       if (mergeable) mergeablePaths.add(path)
     }
-    const groups = new Map<string, { representative: WorkspaceView; members: WorkspaceView[] }>()
+    const groups = new Map<string, { representative: WorkspaceView; members: WorkspaceView[]; sourceKeys: Set<string> }>()
     const order: string[] = []
     for (const { sourceKey, item } of entries) {
       const path = typeof item.path === 'string' && item.path !== '' ? item.path : null
@@ -888,15 +889,18 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
         : `item:${sourceKey}:${item.workspaceId}`
       const existing = groups.get(groupKey)
       if (existing === undefined) {
-        groups.set(groupKey, { representative: item, members: [item] })
+        groups.set(groupKey, { representative: item, members: [item], sourceKeys: new Set([sourceKey]) })
         order.push(groupKey)
-      } else if (!existing.members.some(member => member.workspaceId === item.workspaceId)) {
-        existing.members.push(item)
+      } else {
+        existing.sourceKeys.add(sourceKey)
+        if (!existing.members.some(member => member.workspaceId === item.workspaceId)) {
+          existing.members.push(item)
+        }
       }
     }
-    return order.map(key => groups.get(key) as { representative: WorkspaceView; members: WorkspaceView[] })
+    return order.map(key => groups.get(key) as { representative: WorkspaceView; members: WorkspaceView[]; sourceKeys: Set<string> })
   }
-  const mergeWorkspaceMembers = (representative: WorkspaceView, members: WorkspaceView[]): WorkspaceView => {
+  const mergeWorkspaceMembers = (representative: WorkspaceView, members: WorkspaceView[], hostCount: number): WorkspaceView => {
     if (members.length <= 1) return representative
     const sessionIds: string[] = []
     for (const member of members) {
@@ -913,6 +917,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       updatedAt = laterIso(updatedAt, member.updatedAt)
     }
     const merged: Record<string, unknown> = { ...representative, sessionIds }
+    if (hostCount > 1) merged[WORKSPACE_HOST_COUNT_FIELD] = hostCount
     if (createdAt !== undefined) merged.createdAt = createdAt
     if (updatedAt !== undefined) merged.updatedAt = updatedAt
     return merged as unknown as WorkspaceView
@@ -925,7 +930,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     const seenEnvironments = new Set<string>()
     if (projectMergeEnabled) {
       for (const group of mergedWorkspaceGroups(stream)) {
-        items.push(mergeWorkspaceMembers(group.representative, group.members))
+        items.push(mergeWorkspaceMembers(group.representative, group.members, group.sourceKeys.size))
       }
     } else {
       const seenItems = new Set<string>()
