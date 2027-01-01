@@ -23,6 +23,9 @@
 - ルート行の Host 半身（core）が credentials や connection を欠くプロファイルでは root 行ごと待機する。UI だけを先に動かす構成は別パッケージなしでは作れない。
 - marker `__DSH_MULTI_HOST_TRANSPORT__` は protocol の定数を使う内部ハンドシェイクとし、公開プラグイン API にはしない。注入 script は Cordis 外なので、UI が marker を読む点だけは例外として明記する。既存の `__DSH_TRANSPORT__` と `__DSH_FILE_UPLOAD__` は未設定のときだけ設定する。marker を読む判定は UI 側の 1 か所に閉じ込める。
 - transport 行の有効・無効の切替はページロード時に反映される。既に開いているページでは注入済み script と marker が残り、無効化後は中継ルートだけが 404 になる。UI はフォールバックへの動的切替はせず、起動時に 1 回 probe して 404 なら reload を促すエラーを表示する。
+- プロジェクト統合は `./project-merge` の別 Loader 行に置き、Host 専用サービス `multiHostProjectMerge`（`{ enabled: true }`）を提供する。transport 行は `ctx.get` で任意依存として読み、有効なときだけ注入 script の先頭に `__DSH_MULTI_HOST_PROJECT_MERGE__` marker を付ける。無効・未提供なら script は従来と同一。行の有効・無効は次のページロード時に反映される。
+- ブラウザ側は mux socket 作成時に marker を 1 回読み、有効なときだけ workspace/follow の合成で、全ソース（ローカル優先、次にリモートホスト順）の workspace を空でない完全一致の `path` でグループ化する。最初に見つかった workspace を代表として workspaceId・defaultEnvironmentId・title・path を維持し、sessionIds は重複を除いて統合、createdAt は最も早い、updatedAt は最新の ISO 文字列を使う。同一ホスト内に同じ path の workspace が 2 つ以上ある場合はその path を統合せず、該当する全 workspace を別々の行として扱う（任意の組み合わせを作らない）。順序 frame と統合順序は代表の workspaceId だけを使う。グループ化が変わり得る upsert/remove は生の増分ではなく統合 baseline の `replace` を送る。統合 baseline の `replace` は送信時点の最終ソース状態から計算するため、baseline flush 前の保留分は Symbol の遅延 sentinel として queue し、emit 時に解決する（遅いホストの baseline 取り込み漏れや削除済みホストの復活を防ぐ）。marker が無い場合は既存の増分挙動をそのまま保つ。
+- 統合は同一プロジェクトを 1 行にまとめる表示上の合成であり、workspace 操作と新規セッションは代表の workspace だけを対象にする。path は完全一致のみを統合し、空の path は統合しない。
 - フォールバック UI は transport が無い場合の互換経路なので、ui 内のモジュールに留める。独立した Client パッケージへ分けると、パッケージごとにルート行と `./client` が必要になり、インストールと共有コードのコストが増える。transport が安定してフォールバックを廃止するときに削除する。
 - パッケージを分けるのは独立したリリースや有効化が必要になった場合だけとする。market は 1 エントリ 1 パッケージなので各パッケージを index に載せ、`workspace:` 依存を避けて共有コードを同梱する。Client コンポーネントを 2 つに分ける場合は、それぞれに bare 名のルート行が必要になる。
 - transport の `/transport/sessions` はホストごとに最後に成功した items とその後のバックグラウンド失敗エラーを保持し、更新時刻 (at) を保持し、cached が鮮度ウィンドウ（transportSessionsFreshnessMs、デフォルト 5 秒）内かつ error null なら fresh として background listing を開始せず即返す（stale フィールド省略）。鮮度切れまたは error ありの cached は interactive timeout を待たず stale: true で即返し、バックグラウンドの listing を開始/継続して成功時に items/error/at を更新、失敗時に error を記録するので次回リクエストに反映される。stale が無い場合のみ interactive timeout 内で待ち、タイムアウト/エラー時は空 items に error を付けて返す。listSessions は応答タイムアウト後も最大 15 秒バックグラウンドで継続する。レスポンスキャッシュは全ホストが fresh に成功したときのみ保存し、失敗応答や stale 即返しはキャッシュしない。stale 即返しの host entry には `stale: true` を付け（fresh 応答では省略）、browser は `stale === true` も incomplete として扱う。stale items はホストのフィンガープリント（url + DSH token のハッシュ）が変わったとき、またはホストが消えたときだけ破棄する。remote の prompt/cancel/mark による aggregate の invalidate はレスポンスキャッシュだけを消し、stale items は残す。ホスト一覧の取得は同一フィンガープリントの in-flight listing を共有する。
@@ -36,4 +39,5 @@
 - OAuth コールバック URL `/api/multi-host-hub/oauth/callback`（Cloudflare Access の redirect URI 設定と連動）と postMessage の型。
 - ロケール名前空間 `multi-host-hub`、パネル ID、サイドバー ID。
 - marker 名 `__DSH_MULTI_HOST_TRANSPORT__`（boolean のまま）、DSH のワイヤ定数。プロトコルバージョンは既存の応答形を変えずに導入する。
+- marker 名 `__DSH_MULTI_HOST_PROJECT_MERGE__`（boolean、内部ハンドシェイクであり公開 API ではない）。
 - RPC/ストリームの endpoint 許可リスト。
