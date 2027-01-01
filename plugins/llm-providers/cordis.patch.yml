@@ -1,6 +1,6 @@
 - insert:
     - id: chatgpt
-      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      name: '@ojii3/dsh-plugin-llm-providers/chatgpt'
       config:
         provider: openai
         displayName: ChatGPT
@@ -25,3 +25,5 @@
             contextWindow: 272000
             maxTokens: 128000
             input: [text, image]
+    - id: fireworks-nexus
+      name: '@ojii3/dsh-plugin-llm-providers/fireworks-nexus'

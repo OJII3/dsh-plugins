@@ -99,7 +99,7 @@ function declaresProviderRoute(config: unknown): boolean {
 }
 
 function piAiOwnsRoute(ctx: Context, settingsNs: string): boolean {
-  const pluginName = '@ojii3/dsh-plugin-fireworks-nexus'
+  const pluginName = '@ojii3/dsh-plugin-llm-providers/fireworks-nexus'
   const configEditor = ctx.get('configEditor') as ConfigEditorLike | undefined
   if (typeof configEditor?.configuration === 'function') {
     try {

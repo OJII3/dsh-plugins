@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fireworks Nexus",
+    "description": "将 Fireworks Nexus 提供商添加为自包含的 OpenAI 兼容 Chat Completions 适配器。在设置 → Models 中配置；如果 pi-ai 已配置 fireworks-nexus，此插件将让位于 pi-ai。"
+  }
+}
