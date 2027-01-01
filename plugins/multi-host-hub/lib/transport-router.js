@@ -1264,6 +1264,9 @@ function createFetchRouter(context) {
 	};
 }
 
+// src/protocol/workspace-merge.ts
+const WORKSPACE_HOST_COUNT_FIELD = "multiHostHubHostCount";
+
 // src/transport/browser/mux.ts
 const MAX_REMOTE_EVENT_PENDING = 1e3;
 const MAX_COMPOSED_PENDING = 1e3;
@@ -2024,14 +2027,18 @@ function createMuxSocket(context, WebSocketImpl, url) {
 			if (existing === void 0) {
 				groups.set(groupKey, {
 					representative: item,
-					members: [item]
+					members: [item],
+					sourceKeys: /* @__PURE__ */ new Set([sourceKey])
 				});
 				order.push(groupKey);
-			} else if (!existing.members.some((member) => member.workspaceId === item.workspaceId)) existing.members.push(item);
+			} else {
+				existing.sourceKeys.add(sourceKey);
+				if (!existing.members.some((member) => member.workspaceId === item.workspaceId)) existing.members.push(item);
+			}
 		}
 		return order.map((key) => groups.get(key));
 	};
-	const mergeWorkspaceMembers = (representative, members) => {
+	const mergeWorkspaceMembers = (representative, members, hostCount) => {
 		if (members.length <= 1) return representative;
 		const sessionIds = [];
 		for (const member of members) {
@@ -2049,6 +2056,7 @@ function createMuxSocket(context, WebSocketImpl, url) {
 			...representative,
 			sessionIds
 		};
+		if (hostCount > 1) merged[WORKSPACE_HOST_COUNT_FIELD] = hostCount;
 		if (createdAt !== void 0) merged.createdAt = createdAt;
 		if (updatedAt !== void 0) merged.updatedAt = updatedAt;
 		return merged;
@@ -2059,7 +2067,7 @@ function createMuxSocket(context, WebSocketImpl, url) {
 		const archived = [];
 		const pinned = [];
 		const seenEnvironments = /* @__PURE__ */ new Set();
-		if (projectMergeEnabled) for (const group of mergedWorkspaceGroups(stream)) items.push(mergeWorkspaceMembers(group.representative, group.members));
+		if (projectMergeEnabled) for (const group of mergedWorkspaceGroups(stream)) items.push(mergeWorkspaceMembers(group.representative, group.members, group.sourceKeys.size));
 		else {
 			const seenItems = /* @__PURE__ */ new Set();
 			for (const key of stream.workspaceSourceOrder) {

@@ -10,6 +10,7 @@ import { HostPicker } from './host-picker.js'
 import { HubIcon } from './icons.js'
 import { PANEL_ID, NS, REMOTE_PANEL_ID, en, ja, zh } from './locale.js'
 import { HubPage } from './hub-page.js'
+import { installMergedWorkspaceBadges } from './merged-badge.js'
 import { RemoteSessionPanel } from './fallback/remote-session.js'
 import { WorkspaceSidebar } from './fallback/workspace-sidebar.js'
 import { createHubStore } from './store.js'
@@ -17,6 +18,7 @@ import { probeTransport, transportAvailable } from './transport-probe.js'
 import { isObject, markReadAttemptKey, readService } from './util.js'
 
 export { applyTranscriptEvent, applyTranscriptFrame, panelErrorMessage } from './fallback/remote-session.js'
+export { escapeCssAttributeValue, installMergedWorkspaceBadges, mergedWorkspaceBadgeCss, mergedWorkspaceBadgeEntries } from './merged-badge.js'
 
 export const inject = ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus', 'sessions']
 
@@ -27,6 +29,7 @@ export function apply(ctx: Context): void {
   const uiWorkspace = readService(ctx, 'uiWorkspace')
   const workspaces = readService(ctx, 'workspaces')
   const sessions = readService(ctx, 'sessions')
+  ctx.effect(() => installMergedWorkspaceBadges(workspaces), 'multi-host-hub: merged workspace badges')
   const refreshSessions = () => {
     if (sessions === undefined || sessions === null || typeof sessions.refresh !== 'function') return undefined
     try {

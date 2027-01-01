@@ -17,6 +17,7 @@ export default defineConfig([
       'protocol/wire': 'src/protocol/wire.ts',
       'protocol/errors': 'src/protocol/errors.ts',
       'protocol/http': 'src/protocol/http.ts',
+      'protocol/workspace-merge': 'src/protocol/workspace-merge.ts',
       'core/aggregate': 'src/core/aggregate.ts',
       'core/auth': 'src/core/auth.ts',
       'core/callback-page': 'src/core/callback-page.ts',

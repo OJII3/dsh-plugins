@@ -2873,6 +2873,119 @@ function HubPage(props) {
 	}))));
 }
 
+// src/protocol/workspace-merge.ts
+const WORKSPACE_HOST_COUNT_FIELD = "multiHostHubHostCount";
+function workspaceHostCount(view) {
+	if (view === null || typeof view !== "object") return 1;
+	const value = view[WORKSPACE_HOST_COUNT_FIELD];
+	if (typeof value !== "number" || !Number.isFinite(value) || value <= 1) return 1;
+	return Math.floor(value);
+}
+
+// src/ui/merged-badge.ts
+const MERGED_BADGE_STYLE_ATTRIBUTE = "data-dsh-multi-host-hub-merged-badge";
+function snapshotItems(snapshot) {
+	if (Array.isArray(snapshot)) return snapshot;
+	if (snapshot !== null && typeof snapshot === "object") {
+		const items = snapshot.items;
+		if (Array.isArray(items)) return items;
+	}
+	return [];
+}
+function mergedWorkspaceBadgeEntries(snapshot) {
+	const entries = [];
+	for (const item of snapshotItems(snapshot)) {
+		if (item === null || typeof item !== "object") continue;
+		const view = item;
+		if (typeof view.workspaceId !== "string" || view.workspaceId === "") continue;
+		const hostCount = workspaceHostCount(view);
+		if (hostCount <= 1) continue;
+		entries.push({
+			workspaceId: view.workspaceId,
+			hostCount
+		});
+	}
+	return entries;
+}
+function escapeCssAttributeValue(value) {
+	let escaped = "";
+	for (const char of value) if (char === "\\") escaped += "\\\\";
+	else if (char === "\"") escaped += "\\\"";
+	else if (char === "\n") escaped += "\\a ";
+	else if (char === "\r") escaped += "\\d ";
+	else if (char === "\f") escaped += "\\c ";
+	else if (char === "\0") escaped += "\\fffd ";
+	else escaped += char;
+	return escaped;
+}
+function mergedWorkspaceBadgeCss(snapshot) {
+	const entries = mergedWorkspaceBadgeEntries(snapshot);
+	if (entries.length === 0) return "";
+	const rules = [];
+	for (const { workspaceId, hostCount } of entries) {
+		const projectText = `${`[data-row-key="workspace:${escapeCssAttributeValue(workspaceId)}"]`} > span:nth-child(3)`;
+		rules.push(`${projectText} {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}`);
+		rules.push(`${projectText}::after {
+  content: "${hostCount}";
+  flex: none;
+  box-sizing: border-box;
+  min-width: 16px;
+  padding: 0 4px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}`);
+	}
+	return rules.join("\n");
+}
+function installMergedWorkspaceBadges(workspaces) {
+	if (typeof document === "undefined") return () => {};
+	const list = workspaces !== null && typeof workspaces === "object" ? workspaces.list : void 0;
+	if (list === null || typeof list !== "object") return () => {};
+	const workspaceList = list;
+	if (typeof workspaceList.getSnapshot !== "function") return () => {};
+	const doc = document;
+	const parent = doc.head ?? doc.documentElement;
+	if (parent === null || parent === void 0 || typeof doc.createElement !== "function") return () => {};
+	const style = doc.createElement("style");
+	style.setAttribute(MERGED_BADGE_STYLE_ATTRIBUTE, "");
+	parent.appendChild(style);
+	const update = () => {
+		let snapshot = null;
+		try {
+			snapshot = workspaceList.getSnapshot?.();
+		} catch {
+			snapshot = null;
+		}
+		style.textContent = mergedWorkspaceBadgeCss(snapshot);
+	};
+	let unsubscribe = null;
+	if (typeof workspaceList.subscribe === "function") try {
+		unsubscribe = workspaceList.subscribe(update);
+	} catch {
+		unsubscribe = null;
+	}
+	update();
+	let disposed = false;
+	return () => {
+		if (disposed) return;
+		disposed = true;
+		if (typeof unsubscribe === "function") try {
+			unsubscribe();
+		} catch {}
+		style.remove();
+	};
+}
+
 // src/ui/fallback/remote-session.ts
 const EMPTY_TRANSCRIPT = {
 	entries: [],
@@ -4144,6 +4257,7 @@ function apply(ctx) {
 	const uiWorkspace = readService(ctx, "uiWorkspace");
 	const workspaces = readService(ctx, "workspaces");
 	const sessions = readService(ctx, "sessions");
+	ctx.effect(() => installMergedWorkspaceBadges(workspaces), "multi-host-hub: merged workspace badges");
 	const refreshSessions = () => {
 		if (sessions === void 0 || sessions === null || typeof sessions.refresh !== "function") return void 0;
 		try {
@@ -4430,7 +4544,11 @@ function apply(ctx) {
 exports.apply = apply;
 exports.applyTranscriptEvent = applyTranscriptEvent;
 exports.applyTranscriptFrame = applyTranscriptFrame;
+exports.escapeCssAttributeValue = escapeCssAttributeValue;
 exports.inject = inject;
+exports.installMergedWorkspaceBadges = installMergedWorkspaceBadges;
+exports.mergedWorkspaceBadgeCss = mergedWorkspaceBadgeCss;
+exports.mergedWorkspaceBadgeEntries = mergedWorkspaceBadgeEntries;
 exports.panelErrorMessage = panelErrorMessage;
     return module.exports;
   },
