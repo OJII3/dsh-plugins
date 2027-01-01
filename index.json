@@ -125,11 +125,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798755889,
+          "publishTimestamp": 1798788951,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "499648fed1e384ccf49b938064c92fff935e986d",
+            "commit": "861a0ae54e03e7deaf65dcff43009797e78e565f",
             "path": "plugins/mobile-sidebar"
           },
           "engines": {
