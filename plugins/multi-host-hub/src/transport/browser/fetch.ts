@@ -1,4 +1,4 @@
-import { ROUTE_PATHS } from '../../protocol/routes.js'
+import { PROJECT_MERGE_MARKER, ROUTE_PATHS } from '../../protocol/routes.js'
 import {
   FILE_UPLOAD_PATH,
   REMOTE_EVENT_RESULT_ENDPOINT,
@@ -55,6 +55,7 @@ export function createFetchRouter(context: TransportContext): {
     isLocalWorkspaceResourcePath,
     currentBaseURI,
   } = context
+  const projectMergeEnabled = (globalThis as Record<string, unknown>)[PROJECT_MERGE_MARKER] === true
 
 
   const sleep = (ms: number, signal: AbortSignal | null | undefined): Promise<void> => {
@@ -585,6 +586,31 @@ export function createFetchRouter(context: TransportContext): {
         }
       }
       if (targetHost !== null) return callHubRpc(request, targetHost, rewriteVirtualToRaw(args, targetHost), init?.signal)
+    }
+    if (projectMergeEnabled && request.method === 'session/create') {
+      const requestRecord = isRecord(args.request) ? args.request : null
+      const workspaceId = requestRecord !== null && typeof requestRecord.workspaceId === 'string' ? requestRecord.workspaceId : ''
+      const sessionId = requestRecord !== null && typeof requestRecord.sessionId === 'string' ? requestRecord.sessionId : ''
+      if (requestRecord !== null && workspaceId !== '' && sessionId !== '') {
+        const workspaceHost = parseVirtualSessionId(workspaceId)?.hostId ?? null
+        const sessionHost = parseVirtualSessionId(sessionId)?.hostId ?? null
+        if (workspaceHost !== sessionHost) {
+          const modifiedRequest: Record<string, unknown> = { ...requestRecord }
+          delete modifiedRequest.sessionId
+          const modifiedArgs = { ...args, request: modifiedRequest }
+          if (workspaceHost !== null) {
+            return callHubRpc(request, workspaceHost, rewriteVirtualToRaw(modifiedArgs, workspaceHost), init?.signal)
+          }
+          const payloadRecord = isRecord(request.payload) ? request.payload : {}
+          const body = JSON.stringify({
+            type: request.type,
+            rpcId: request.rpcId,
+            method: request.method,
+            payload: { ...payloadRecord, args: modifiedArgs },
+          })
+          return originalFetch(input, { ...(init ?? {}), body })
+        }
+      }
     }
     const refs: VirtualRef[] = []
     collectVirtualRefs(args, refs)
