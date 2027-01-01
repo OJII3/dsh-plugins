@@ -1,10 +1,10 @@
 # Fireworks Nexus provider
 
-Adds the **Fireworks Nexus** LLM provider to DeepSeek Harness as a self-contained OpenAI-compatible Chat Completions adapter. The plugin registers route `fireworks-nexus` on `ctx.llm`, declares the configurable provider `Fireworks Nexus` when no other plugin already declared it, and offers endpoint model discovery. Its configuration uses the same field set as a pi-ai provider profile, so **Settings → Models** opens the route with the built-in pi-ai card for editing the API key, models, reasoning levels, base URL, display name, API protocol, and retry policy. The plugin still serves requests with its own adapter: it does not import pi-ai, does not use pi-ai provider rows, and does not modify the DSH installation.
+Adds the **Fireworks Nexus** LLM provider to DeepSeek Harness as a self-contained OpenAI-compatible Chat Completions adapter. The plugin registers route `fireworks-nexus` on `ctx.llm`, declares the configurable provider `Fireworks Nexus` when no other plugin already declared it, and offers endpoint model discovery. Its configuration uses the same field set as a pi-ai provider profile, so **Settings → Models** opens the route with the built-in pi-ai card. The plugin still serves requests with its own adapter: it does not import pi-ai, does not use pi-ai provider rows, and does not modify the DSH installation.
 
 Install from the [custom plugin index](https://raw.githubusercontent.com/OJii3/dsh-plugins/main/index.json) or with **Plugins > Add plugin** using the absolute path to this directory, then enable the inserted `fireworks-nexus` row.
 
-Only one adapter may own a route. If the composed configuration configures `llm-pi-ai.providers.fireworks-nexus` (a pi-ai profile for this route) or a standalone pi-ai provider row whose `provider` is `fireworks-nexus`, this plugin detects it from `configEditor.configuration()` (falling back to `settings.describe()` when no config editor is mounted or its configuration read fails) and defers its adapter and directory registration with a warning, leaving pi-ai in control. Disabled rows are ignored. It re-evaluates on `loader/volatile-update` (globally, so other entries' changes are observed) and `llm/adapters-updated`: once the pi-ai profile is removed, this plugin registers its own adapter and directory entry, and the Models page card edits this plugin's configuration. When a running pi-ai profile starts owning the route, this plugin releases its own registrations and triggers the `llm-pi-ai` entry's volatile-update handler so pi-ai can register the route without a reload. To switch to this plugin, remove the `providers.fireworks-nexus` profile from the `llm-pi-ai` section (or disable that provider row). If `llm-pi-ai` only declares the `fireworks-nexus` directory entry without configuring a profile, this plugin skips its own directory entry and still registers its adapter route.
+Only one adapter may own a route. If the composed configuration configures `llm-pi-ai.providers.fireworks-nexus` (a pi-ai profile for this route) or a standalone pi-ai provider row whose `provider` is `fireworks-nexus`, this plugin defers to pi-ai with a warning, leaving pi-ai in control. To switch to this plugin, remove the `providers.fireworks-nexus` profile from the `llm-pi-ai` section or disable that provider row. Once the pi-ai profile is removed, this plugin registers its own adapter and directory entry, and the Models page card edits this plugin's configuration; switching works without a reload. If `llm-pi-ai` only declares the `fireworks-nexus` directory entry without configuring a profile, this plugin skips its own directory entry and still registers its adapter route.
 
 ## Provider
 
@@ -17,11 +17,11 @@ Only one adapter may own a route. If the composed configuration configures `llm-
 
 ## Credentials
 
-`apiKeyEnv` is unset by default in the schema and resolves to `FIREWORKS_NEXUS_API_KEY` when omitted. When that default reference is unset, the adapter falls back to `FIREWORKS_API_KEY`. Keys are resolved through the DSH credentials service (or the launching environment when no credentials service is mounted), trimmed with `normalizeApiKey`, and never included in errors or logs. A missing key fails with `MISSING_CREDENTIAL`; a blank key fails with `MISSING_CREDENTIAL`; characters that cannot travel in an HTTP header fail with `INVALID_CREDENTIAL`.
+`apiKeyEnv` resolves to `FIREWORKS_NEXUS_API_KEY` when omitted. When that default reference is unset, the adapter falls back to `FIREWORKS_API_KEY`. Keys are resolved through the DSH credentials service (or the launching environment when no credentials service is mounted), trimmed with `normalizeApiKey`, and never included in errors or logs. A missing key fails with `MISSING_CREDENTIAL`; a blank key fails with `MISSING_CREDENTIAL`; characters that cannot travel in an HTTP header fail with `INVALID_CREDENTIAL`.
 
 ## Configuration
 
-The Config schema's field set matches a pi-ai provider profile (`apiKeyEnv`, `displayName`, `api`, `baseURL`, `models`, `modelOverrides`, `compat`, `defaultContextWindow`, `defaultMaxTokens`, `defaultInput`, `headers`, `reasoning`, `thinkingBudgets`, `cacheRetention`, `transport`, `timeoutMs`, `websocketConnectTimeoutMs`, `streamIdleTimeoutMs`, `maxRequestImageBytes`, `maxRequestImages`, `imageOffloadCountQuantum`, `requestImageBudgetCount`, `requestImagePixelBudget`, `requestImageMaxDimension`, `requestImageMaxBytes`, `retryPolicy`). Those fields are volatile; Models page edits reach the next request without restarting the plugin. `retryPolicy` and `displayName` changes re-register the route atomically, and `displayName` also updates the provider directory entry. Changes to model/metadata config (`models`, `defaultContextWindow`, `defaultMaxTokens`, `defaultInput`, `reasoning`) emit `llm/models-updated` for the route. `serviceTier` is non-volatile: edit it only in the `fireworks-nexus` row of `cordis.patch.yml`, and restart to apply it.
+The Config schema's field set matches a pi-ai provider profile. Those fields are volatile; Models page edits reach the next request without restarting the plugin.
 
 Older field names (`reasoningEffort`, `defaultInputModalities`, and `models[].inputModalities`) are no longer read; use `reasoning`, `defaultInput`, and `models[].input`. Omitting `models[].reasoningEfforts` also changed meaning: it previously fell back to the default effort map and now means the model does not reason (the same as `false`).
 
@@ -81,7 +81,7 @@ Each `models` entry supports:
 | `accounts/fireworks/models/deepseek-v4p1-flash-1214` | DeepSeek V4.1 Flash 1214 | 1,048,576 | 384,000 | same efforts; default `high` |
 | `accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast` | DeepSeek V4.1 Flash 1214 Ultra-fast | 1,048,576 | 384,000 | same efforts; default `high` |
 
-Unlisted model ids resolve with `defaultContextWindow`, `defaultMaxTokens`, and `defaultInput`, and have no reasoning because they carry no `reasoningEfforts` map.
+Unlisted model ids resolve with `defaultContextWindow`, `defaultMaxTokens`, and `defaultInput`, and have no reasoning.
 
 ## Reasoning
 
@@ -91,7 +91,7 @@ Official Fireworks docs list the `reasoning_effort` enum as `none`, `low`, `medi
 off -> none, low -> low, medium -> medium, high -> high, xhigh -> xhigh, max -> max
 ```
 
-Custom `reasoningEfforts` maps with arbitrary non-empty keys are allowed. The Models page offers the six levels `off`, `low`, `medium`, `high`, `xhigh`, and `max` (it does not offer `minimal`), while custom keys remain valid in configuration. Omitting `reasoningEfforts` means the model does not reason, the same as `reasoningEfforts: false`; the Models page removes the field when its reasoning switch is off. A `null` value is accepted only for the `off` key and is normalized to the wire value `none`; `null` on any other key, an empty string, an empty map, and a map that offers no level beyond `off` are rejected. `defaultReasoningEffort` (or the route-level `reasoning`) is advertised and sent only when it is one of the model's offered effort ids. The adapter sends `reasoning_effort` only, never `thinking` alongside it. Prior assistant reasoning blocks are replayed as `reasoning_content` on the assistant message; the stream reader also accepts the `reasoning_text` alias.
+Custom `reasoningEfforts` maps with arbitrary non-empty keys are allowed. The Models page offers the six levels `off`, `low`, `medium`, `high`, `xhigh`, and `max` (it does not offer `minimal`), while custom keys remain valid in configuration. Omitting `reasoningEfforts` means the model does not reason, the same as `reasoningEfforts: false`; the Models page removes the field when its reasoning switch is off. A `null` value is accepted only for the `off` key and is normalized to the wire value `none`; `null` on any other key, an empty string, an empty map, and a map that offers no level beyond `off` are rejected. The adapter sends `reasoning_effort` only, never `thinking` alongside it. Prior assistant reasoning blocks are replayed as `reasoning_content` on the assistant message; the stream reader also accepts the `reasoning_text` alias.
 
 ## Streaming and protocol
 
@@ -121,12 +121,11 @@ Custom `reasoningEfforts` maps with arbitrary non-empty keys are allowed. The Mo
 
 `registerModelDiscovery` serves the plugin's settings namespace. When `request.provider === 'fireworks-nexus'`, discovery answers from the current configured catalog mapped to `LlmDiscoveredModel` (`id`, `name`, `contextWindow`, `maxTokens`, `inputModalities`) with no network call and no credential lookup. Drafts and other providers interrogate `GET ${baseURL}/models` with `Authorization: Bearer <key>` and the harness attribution headers, parse the OpenAI-style `data[].id` list, read optional name/context/output fields, and enrich ids present in the configured catalog with catalog capacities and modalities. A missing configured credential (and no draft `apiKey` in the request) returns `[]` without a network call. Non-JSON replies, missing `data`, and HTTP failures fail with `DISCOVERY_FAILED`; response bodies are bounded at 4 MiB, body-read failures are wrapped as `DISCOVERY_FAILED` with cause, and caller aborts fail with `ABORTED`.
 
-The Models card's **Fetch available models** button uses the `llm-pi-ai` namespace's discovery because the card's adapter namespace is `llm-pi-ai`. It therefore does not use this plugin's saved key, configured headers, or catalog-only `fireworks-nexus` discovery response. Enter the API key in the card before fetching, or edit the model list manually. The plugin's `registerModelDiscovery(settingsNs='fireworks-nexus')` remains registered for callers that address this namespace directly.
+The Models card's **Fetch available models** button uses the `llm-pi-ai` namespace's discovery. It therefore does not use this plugin's saved key, configured headers, or catalog-only `fireworks-nexus` discovery response. Enter the API key in the card before fetching, or edit the model list manually. The plugin's `registerModelDiscovery(settingsNs='fireworks-nexus')` remains registered for callers that address this namespace directly.
 
 ## Limitations
 
-- No custom client UI; the built-in Models page card edits the profile-shaped fields, while `serviceTier` remains a `cordis.patch.yml` setting.
+- No custom client UI; the built-in Models page card edits the profile-shaped fields.
 - No provider-specific replay metadata; reasoning replay uses durable reasoning blocks.
-- No streaming idle timeout beyond the caller's `AbortSignal`; `streamIdleTimeoutMs` is accepted for profile compatibility but not applied.
-- The Models card's **Fetch available models** routes to `llm-pi-ai` discovery, not this plugin's discovery; enter the API key in the card before fetching or edit models manually.
+- No streaming idle timeout beyond the caller's `AbortSignal`.
 - Discovery lists what the endpoint advertises; for a draft/other provider it does not inject catalog-only ids such as `auto`. The `fireworks-nexus` route itself answers from the configured catalog.

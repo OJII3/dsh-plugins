@@ -85,7 +85,6 @@ export const DEFAULT_MODELS: FireworksNexusModel[] = [
   },
 ]
 
-/** The built-in catalog in the pi-ai profile shape the Models page edits. */
 export const DEFAULT_MODEL_PROFILES: FireworksNexusModelProfile[] = DEFAULT_MODELS.map(({ inputModalities, reasoningEfforts, ...model }): FireworksNexusModelProfile => ({
   ...model,
   ...inputModalities === undefined ? {} : { input: [...inputModalities] },

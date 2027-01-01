@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "ChatGPT provider",
-    "description": "Adds a ChatGPT provider to Models, preconfigured with ChatGPT models and the built-in Sign in with ChatGPT flow. It uses the shipped llm-pi-ai adapter and its openai route, with no extra code or dependencies. OpenAI decides plan eligibility and its Sign in with ChatGPT Terms apply."
+    "description": "Adds a ChatGPT provider to Models, preconfigured with ChatGPT models and the built-in Sign in with ChatGPT flow. OpenAI decides plan eligibility and its Sign in with ChatGPT Terms apply."
   }
 }

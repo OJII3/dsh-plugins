@@ -23,8 +23,6 @@ export function reasoningInfo(
   snapshot: ResolvedConfig,
   configured: FireworksNexusModel | undefined,
 ): LlmModelReasoningInfo | undefined {
-  // An omitted map is a model that does not reason: the Models page removes
-  // `reasoningEfforts` when its reasoning switch is off, matching `false`.
   if (configured?.reasoningEfforts === undefined || configured.reasoningEfforts === false) return undefined
   const effortsMap = configured.reasoningEfforts
   const efforts: LlmReasoningEffortInfo[] = Object.keys(effortsMap).map(id => ({
