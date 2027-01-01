@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fireworks Nexus",
+    "description": "Fireworks Nexus LLM プロバイダーを自己完結型の OpenAI 互換 Chat Completions アダプターとして追加します。モデル、推論エフォートのマッピング、画像制限、セッションアフィニティ、エンドポイントからのモデル取得を設定できます。pi-ai や組み込みの fireworks-nexus ルートには依存しません。"
+  }
+}
