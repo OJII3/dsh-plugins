@@ -80,11 +80,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798788189,
+          "publishTimestamp": 1798790260,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "703829536b30164c1fe5f80a2382a3139ed54bb6",
+            "commit": "f4c0056915ba6d1e68e6d2dd0f44cd6fc8932033",
             "path": "plugins/fireworks-nexus"
           },
           "engines": {
@@ -125,11 +125,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798788951,
+          "publishTimestamp": 1798790260,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "861a0ae54e03e7deaf65dcff43009797e78e565f",
+            "commit": "f4c0056915ba6d1e68e6d2dd0f44cd6fc8932033",
             "path": "plugins/mobile-sidebar"
           },
           "engines": {
@@ -172,11 +172,11 @@
       "versions": [
         {
           "version": "0.8.1",
-          "publishTimestamp": 1798771202,
+          "publishTimestamp": 1798790260,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "b469f61a0eac4f09cf2549175247feaadd2c3523",
+            "commit": "f4c0056915ba6d1e68e6d2dd0f44cd6fc8932033",
             "path": "plugins/multi-host-hub"
           },
           "engines": {
@@ -213,11 +213,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798575005,
+          "publishTimestamp": 1798790260,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "8b1bd850327de85a5c2acad0363b676c0231900d",
+            "commit": "f4c0056915ba6d1e68e6d2dd0f44cd6fc8932033",
             "path": "plugins/project-model-memory"
           },
           "engines": {
@@ -301,11 +301,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798639940,
+          "publishTimestamp": 1798790260,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "2c6ffcd37fbade02e1eedce9e9fb01e05d880f91",
+            "commit": "f4c0056915ba6d1e68e6d2dd0f44cd6fc8932033",
             "path": "plugins/pwa-push"
           },
           "engines": {
