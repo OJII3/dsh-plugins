@@ -1097,8 +1097,7 @@ const Config = z.object({
 	requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET).volatile(),
 	requestImageMaxDimension: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_DIMENSION).volatile(),
 	requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES).volatile(),
-	retryPolicy: RetryPolicySchema.volatile(),
-	serviceTier: z.union([...SERVICE_TIERS])
+	retryPolicy: RetryPolicySchema.volatile()
 });
 function readValue(value) {
 	if (value === void 0) return void 0;
