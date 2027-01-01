@@ -6706,6 +6706,193 @@ await test('Transport router proxies uploads and composes office preview events'
   socket.close()
 })
 
+await test('Transport router composes forge change-request states across hosts', async () => {
+  const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
+  const encoder = new TextEncoder()
+  const controllable = (init) => {
+    let controllerRef = null
+    let aborted = false
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        const signal = init?.signal
+        if (signal !== undefined && signal !== null) {
+          const onAbort = () => {
+            aborted = true
+            try { controller.error(new DOMException('aborted', 'AbortError')) } catch {}
+          }
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }
+      },
+    }), { status: 200, headers: { 'content-type': 'application/x-ndjson' } })
+    return {
+      response,
+      isAborted: () => aborted,
+      push(value) {
+        if (controllerRef === null) throw new Error('stream not started')
+        controllerRef.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
+      },
+      close() {
+        if (controllerRef === null) return
+        try { controllerRef.close() } catch {}
+      },
+    }
+  }
+  let hostsPayload = { hosts: [{ id: 'host-1' }, { id: 'host-2' }] }
+  const streamCalls = []
+  const streamsByKey = new Map()
+  const latestStream = (endpoint, hostId) => streamsByKey.get(`${endpoint}:${hostId}`)
+  const fakeFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let body = null
+    if (typeof init?.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = null }
+    }
+    if (url.includes('/api/multi-host-hub/hosts')) {
+      return new Response(JSON.stringify(hostsPayload), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/transport/stream')) {
+      const stream = controllable(init)
+      streamCalls.push({ body, stream })
+      streamsByKey.set(`${body.endpoint}:${body.hostId}`, stream)
+      return stream.response
+    }
+    return new Response(JSON.stringify({
+      type: 'server-response',
+      rpcId: body?.rpcId,
+      result: { ok: true, value: {} },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const wsInstances = []
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.sent = []
+      this.listeners = { open: [], message: [], error: [], close: [] }
+      this.closed = false
+      wsInstances.push(this)
+    }
+    addEventListener(type, handler) {
+      if (this.listeners[type] === undefined) this.listeners[type] = []
+      this.listeners[type].push(handler)
+    }
+    removeEventListener(type, handler) {
+      const list = this.listeners[type] ?? []
+      const index = list.indexOf(handler)
+      if (index !== -1) list.splice(index, 1)
+    }
+    send(data) { this.sent.push(data) }
+    close(code, reason) {
+      this.closed = true
+      this.closeArgs = [code, reason]
+      this.readyState = 3
+      this.emit('close', {})
+    }
+    emit(type, event) {
+      for (const handler of [...(this.listeners[type] ?? [])]) handler(event)
+    }
+  }
+  const router = transport.createTransportRouter({
+    fetch: fakeFetch,
+    WebSocket: FakeWebSocket,
+    baseURI: 'http://local.test/',
+    eventsRefreshMs: 20,
+    eventsRetryMs: 20,
+    eventsRetryMaxMs: 60,
+    baselineTimeoutMs: 200,
+  })
+  const socket = router.createWebSocket('http://local.test/api/remote.mux')
+  const real = wsInstances[0]
+  const messages = []
+  socket.addEventListener('message', event => messages.push(JSON.parse(event.data)))
+  const openLocal = (streamId, endpoint, args = {}) => {
+    socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } }))
+  }
+  const localItem = (streamId, value) => real.emit('message', { data: JSON.stringify({ type: 'item', streamId, value }) })
+  const valuesFor = (streamId) => messages.filter(message => message.streamId === streamId && message.type === 'item').map(message => message.value)
+  const changeState = (url, number) => ({
+    url,
+    number,
+    title: `pr-${number}`,
+    state: 'open',
+    draft: false,
+    checksRollup: 'success',
+    reviewDecision: 'approved',
+    mergeability: 'mergeable',
+  })
+  const localState = changeState('https://github.com/o/r/pull/1', 1)
+  const host1State = changeState('https://github.com/o/r/pull/2', 2)
+  const host2State = changeState('https://github.com/o/r/pull/3', 3)
+
+  openLocal('forge-states', 'forgePanel/changeRequestStates')
+  assert.deepEqual(JSON.parse(real.sent.at(-1)), {
+    type: 'open',
+    streamId: 'forge-states',
+    endpoint: 'forgePanel/changeRequestStates',
+    payload: { args: {} },
+  }, 'change-request state stream open is forwarded to the local mux')
+  await waitFor(
+    () => latestStream('forgePanel/changeRequestStates', 'host-1') !== undefined && latestStream('forgePanel/changeRequestStates', 'host-2') !== undefined,
+    'change-request state streams open for every host',
+  )
+  assert.equal(streamCalls.length, 2)
+  assert.deepEqual(streamCalls.map(call => call.body.endpoint), ['forgePanel/changeRequestStates', 'forgePanel/changeRequestStates'])
+  assert.deepEqual(streamCalls.map(call => call.body.hostId).sort(), ['host-1', 'host-2'])
+  assert.ok(streamCalls.every(call => JSON.stringify(call.body.args) === '{}'), 'change-request state streams open without arguments')
+
+  localItem('forge-states', { type: 'baseline', states: [localState] })
+  latestStream('forgePanel/changeRequestStates', 'host-1').push({ type: 'item', value: { type: 'baseline', states: [host1State] } })
+  const earlyLocal = changeState('https://github.com/o/r/pull/8', 8)
+  localItem('forge-states', { type: 'changed', states: [earlyLocal] })
+  latestStream('forgePanel/changeRequestStates', 'host-2').push({ type: 'item', value: { type: 'baseline', states: [host2State] } })
+  await waitFor(() => valuesFor('forge-states').some(value => value.type === 'baseline'), 'a merged baseline arrives')
+  const baselines = valuesFor('forge-states').filter(value => value.type === 'baseline')
+  assert.equal(baselines.length, 1, 'only one merged baseline is emitted')
+  assert.deepEqual(baselines[0].states, [localState, earlyLocal, host1State, host2State], 'the merged baseline carries folded changes and every host state with urls unchanged')
+  await waitFor(() => valuesFor('forge-states').length === 2, 'a changed frame queued before the baseline flush is forwarded')
+  assert.deepEqual(valuesFor('forge-states')[1], { type: 'changed', states: [earlyLocal] })
+
+  const localChanged = changeState('https://github.com/o/r/pull/4', 4)
+  const hostChanged = changeState('https://github.com/o/r/pull/5', 5)
+  localItem('forge-states', { type: 'changed', states: [localChanged] })
+  latestStream('forgePanel/changeRequestStates', 'host-1').push({ type: 'item', value: { type: 'changed', states: [hostChanged] } })
+  await waitFor(() => valuesFor('forge-states').length === 4, 'local and remote changed frames are forwarded')
+  assert.deepEqual(valuesFor('forge-states')[2], { type: 'changed', states: [localChanged] })
+  assert.deepEqual(valuesFor('forge-states')[3], { type: 'changed', states: [hostChanged] })
+
+  const host1CallsBefore = streamCalls.filter(call => call.body.endpoint === 'forgePanel/changeRequestStates' && call.body.hostId === 'host-1').length
+  latestStream('forgePanel/changeRequestStates', 'host-1').push({ type: 'end' })
+  await waitFor(
+    () => streamCalls.filter(call => call.body.endpoint === 'forgePanel/changeRequestStates' && call.body.hostId === 'host-1').length === host1CallsBefore + 1,
+    'an ended change-request state stream reconnects',
+  )
+  const host1Reconnected = changeState('https://github.com/o/r/pull/6', 6)
+  latestStream('forgePanel/changeRequestStates', 'host-1').push({ type: 'item', value: { type: 'baseline', states: [host1Reconnected] } })
+  await waitFor(() => valuesFor('forge-states').length === 5, 'a reconnected host baseline arrives')
+  assert.deepEqual(valuesFor('forge-states')[4], {
+    type: 'baseline',
+    states: [localState, earlyLocal, localChanged, host1Reconnected, host2State],
+  }, 'a reconnected host baseline is folded into a composed baseline that prunes the stale host urls')
+
+  hostsPayload = { hosts: [{ id: 'host-1' }] }
+  await waitFor(() => latestStream('forgePanel/changeRequestStates', 'host-2').isAborted(), 'a removed host change-request state stream aborts')
+  await waitFor(() => valuesFor('forge-states').length === 6, 'removing a host emits a pruned composed baseline')
+  assert.deepEqual(valuesFor('forge-states')[5], {
+    type: 'baseline',
+    states: [localState, earlyLocal, localChanged, host1Reconnected],
+  }, 'the post-removal baseline excludes the removed host states')
+  const localAfterRemoval = changeState('https://github.com/o/r/pull/7', 7)
+  localItem('forge-states', { type: 'changed', states: [localAfterRemoval] })
+  await waitFor(() => valuesFor('forge-states').length === 7, 'the composed stream keeps forwarding after a host removal')
+  assert.deepEqual(valuesFor('forge-states')[6], { type: 'changed', states: [localAfterRemoval] })
+  assert.ok(!messages.some(message => message.streamId === 'forge-states' && message.type === 'end'), 'removing a host does not end the composed stream')
+
+  socket.close()
+})
+
+
 function listenersLeft(context) {
   let count = 0
   for (const handlers of context.listeners.values()) count += handlers.size

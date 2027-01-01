@@ -1809,7 +1809,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 			})();
 		};
 		const composedStreams = /* @__PURE__ */ new Map();
-		const isComposedEndpoint = (endpoint) => endpoint === "session/control" || endpoint === "sessionStatus/follow" || endpoint === "workspace/follow" || endpoint === "session/searchStream" || endpoint === "officePreview/events" || endpoint === "sessionAutoResume/watch";
+		const isComposedEndpoint = (endpoint) => endpoint === "session/control" || endpoint === "sessionStatus/follow" || endpoint === "workspace/follow" || endpoint === "session/searchStream" || endpoint === "officePreview/events" || endpoint === "sessionAutoResume/watch" || endpoint === "forgePanel/changeRequestStates";
 		const emptyWorkspaceSource = () => ({
 			items: /* @__PURE__ */ new Map(),
 			itemOrder: [],
@@ -2023,6 +2023,19 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				});
 			}
 		};
+		const foldChangeStates = (target, states) => {
+			for (const state of states) if (isRecord(state) && typeof state.url === "string") target.set(state.url, state);
+		};
+		const composedChangeStatesFrame = (stream) => {
+			if (stream.localChangeStates === null && stream.hostChangeStates.size === 0) return null;
+			const states = [];
+			if (stream.localChangeStates !== null) states.push(...stream.localChangeStates.values());
+			for (const hostStates of stream.hostChangeStates.values()) states.push(...hostStates.values());
+			return {
+				type: "baseline",
+				states
+			};
+		};
 		const composedBaselineFrame = (stream) => {
 			if (stream.endpoint === "session/control") {
 				if (stream.localControlBaseline === null && stream.hostControlBaselines.size === 0) return null;
@@ -2048,6 +2061,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				};
 			}
 			if (stream.endpoint === "officePreview/events" || stream.endpoint === "session/searchStream" || stream.endpoint === "sessionAutoResume/watch") return null;
+			if (stream.endpoint === "forgePanel/changeRequestStates") return composedChangeStatesFrame(stream);
 			if (stream.localWorkspace === null && stream.hostWorkspace.size === 0) return null;
 			return {
 				type: "baseline",
@@ -2112,6 +2126,14 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				return;
 			}
 			if (stream.endpoint === "officePreview/events") return;
+			if (stream.endpoint === "forgePanel/changeRequestStates") {
+				stream.hostChangeStates.delete(hostId);
+				if (stream.baselineFlushed) {
+					const frame = composedChangeStatesFrame(stream);
+					if (frame !== null) emitComposedItem(stream, frame);
+				}
+				return;
+			}
 			const source = stream.hostWorkspace.get(hostId);
 			stream.hostWorkspace.delete(hostId);
 			stream.workspaceSourceOrder = stream.workspaceSourceOrder.filter((key) => key !== hostId);
@@ -2373,6 +2395,35 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				else emitComposedItem(stream, composedAutoResumeView(stream));
 				return;
 			}
+			if (stream.endpoint === "forgePanel/changeRequestStates") {
+				if (!isRecord(value)) return;
+				if (value.type !== "baseline" && value.type !== "changed" || !Array.isArray(value.states)) return;
+				const states = value.states;
+				if (value.type === "baseline") {
+					const map = /* @__PURE__ */ new Map();
+					foldChangeStates(map, states);
+					stream.hostChangeStates.set(hostId, map);
+					host.baselineSettled = true;
+					host.retryDelayMs = eventsRetryMs;
+					if (!stream.baselineFlushed) maybeFlushComposedBaseline(stream);
+					else {
+						const frame = composedChangeStatesFrame(stream);
+						if (frame !== null) emitComposedItem(stream, frame);
+					}
+					return;
+				}
+				let map = stream.hostChangeStates.get(hostId);
+				if (map === void 0) {
+					map = /* @__PURE__ */ new Map();
+					stream.hostChangeStates.set(hostId, map);
+				}
+				foldChangeStates(map, states);
+				queueComposedValue(stream, {
+					type: "changed",
+					states
+				});
+				return;
+			}
 			if (!isRecord(value)) return;
 			const frame = value;
 			if (stream.remoteSearchDone.has(hostId)) return;
@@ -2469,6 +2520,35 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 					stream.localBaselineSettled = true;
 					maybeFlushComposedBaseline(stream);
 				} else emitComposedItem(stream, composedAutoResumeView(stream));
+				return;
+			}
+			if (stream.endpoint === "forgePanel/changeRequestStates") {
+				if (!isRecord(value)) return;
+				if (value.type !== "baseline" && value.type !== "changed" || !Array.isArray(value.states)) return;
+				const states = value.states;
+				if (value.type === "baseline") {
+					const map = /* @__PURE__ */ new Map();
+					foldChangeStates(map, states);
+					stream.localChangeStates = map;
+					if (stream.baselineFlushed) {
+						const frame = composedChangeStatesFrame(stream);
+						if (frame !== null) emitComposedItem(stream, frame);
+						return;
+					}
+					stream.localBaselineSettled = true;
+					maybeFlushComposedBaseline(stream);
+					return;
+				}
+				let map = stream.localChangeStates;
+				if (map === null) {
+					map = /* @__PURE__ */ new Map();
+					stream.localChangeStates = map;
+				}
+				foldChangeStates(map, states);
+				queueComposedValue(stream, {
+					type: "changed",
+					states
+				});
 				return;
 			}
 			if (!isRecord(value)) return;
@@ -2767,7 +2847,9 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				remoteSearchDone: /* @__PURE__ */ new Map(),
 				searchDoneEmitted: false,
 				localAutoResume: null,
-				hostAutoResume: /* @__PURE__ */ new Map()
+				hostAutoResume: /* @__PURE__ */ new Map(),
+				localChangeStates: null,
+				hostChangeStates: /* @__PURE__ */ new Map()
 			};
 			composedStreams.set(streamId, stream);
 			if (endpoint === "session/searchStream") {

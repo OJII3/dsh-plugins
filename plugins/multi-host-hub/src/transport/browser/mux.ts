@@ -72,7 +72,7 @@ interface RemoteEventHost {
   stopped: boolean
 }
 
-type ComposedEndpoint = 'session/control' | 'sessionStatus/follow' | 'workspace/follow' | 'session/searchStream' | 'officePreview/events' | 'sessionAutoResume/watch'
+type ComposedEndpoint = 'session/control' | 'sessionStatus/follow' | 'workspace/follow' | 'session/searchStream' | 'officePreview/events' | 'sessionAutoResume/watch' | 'forgePanel/changeRequestStates'
 
 type SearchDoneInfo = Pick<Extract<SessionSearchFrame, { type: 'done' }>, 'hasMore' | 'available' | 'complete' | 'progress'>
 
@@ -117,6 +117,8 @@ interface ComposedStreamState {
   searchDoneEmitted: boolean
   localAutoResume: SessionAutoResumeView | null
   hostAutoResume: Map<string, SessionAutoResumeView>
+  localChangeStates: Map<string, unknown> | null
+  hostChangeStates: Map<string, Map<string, unknown>>
 }
 
 const MAX_REMOTE_EVENT_PENDING = 1000
@@ -761,6 +763,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
     || endpoint === 'session/searchStream'
     || endpoint === 'officePreview/events'
     || endpoint === 'sessionAutoResume/watch'
+    || endpoint === 'forgePanel/changeRequestStates'
 
   const emptyWorkspaceSource = (): WorkspaceSourceState => ({
     items: new Map(),
@@ -971,6 +974,18 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       })
     }
   }
+  const foldChangeStates = (target: Map<string, unknown>, states: unknown[]): void => {
+    for (const state of states) {
+      if (isRecord(state) && typeof state.url === 'string') target.set(state.url, state)
+    }
+  }
+  const composedChangeStatesFrame = (stream: ComposedStreamState): Record<string, unknown> | null => {
+    if (stream.localChangeStates === null && stream.hostChangeStates.size === 0) return null
+    const states: unknown[] = []
+    if (stream.localChangeStates !== null) states.push(...stream.localChangeStates.values())
+    for (const hostStates of stream.hostChangeStates.values()) states.push(...hostStates.values())
+    return { type: 'baseline', states }
+  }
   const composedBaselineFrame = (stream: ComposedStreamState): unknown | null => {
     if (stream.endpoint === 'session/control') {
       if (stream.localControlBaseline === null && stream.hostControlBaselines.size === 0) return null
@@ -991,6 +1006,7 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       return { type: 'baseline', items }
     }
     if (stream.endpoint === 'officePreview/events' || stream.endpoint === 'session/searchStream' || stream.endpoint === 'sessionAutoResume/watch') return null
+    if (stream.endpoint === 'forgePanel/changeRequestStates') return composedChangeStatesFrame(stream)
     if (stream.localWorkspace === null && stream.hostWorkspace.size === 0) return null
     return { type: 'baseline', value: mergedWorkspaceBaselineValue(stream) }
   }
@@ -1055,6 +1071,14 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       return
     }
     if (stream.endpoint === 'officePreview/events') return
+    if (stream.endpoint === 'forgePanel/changeRequestStates') {
+      stream.hostChangeStates.delete(hostId)
+      if (stream.baselineFlushed) {
+        const frame = composedChangeStatesFrame(stream)
+        if (frame !== null) emitComposedItem(stream, frame)
+      }
+      return
+    }
     const source = stream.hostWorkspace.get(hostId)
     stream.hostWorkspace.delete(hostId)
     stream.workspaceSourceOrder = stream.workspaceSourceOrder.filter(key => key !== hostId)
@@ -1285,6 +1309,32 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       else emitComposedItem(stream, composedAutoResumeView(stream))
       return
     }
+    if (stream.endpoint === 'forgePanel/changeRequestStates') {
+      if (!isRecord(value)) return
+      if ((value.type !== 'baseline' && value.type !== 'changed') || !Array.isArray(value.states)) return
+      const states = value.states
+      if (value.type === 'baseline') {
+        const map = new Map<string, unknown>()
+        foldChangeStates(map, states)
+        stream.hostChangeStates.set(hostId, map)
+        host.baselineSettled = true
+        host.retryDelayMs = eventsRetryMs
+        if (!stream.baselineFlushed) maybeFlushComposedBaseline(stream)
+        else {
+          const frame = composedChangeStatesFrame(stream)
+          if (frame !== null) emitComposedItem(stream, frame)
+        }
+        return
+      }
+      let map = stream.hostChangeStates.get(hostId)
+      if (map === undefined) {
+        map = new Map()
+        stream.hostChangeStates.set(hostId, map)
+      }
+      foldChangeStates(map, states)
+      queueComposedValue(stream, { type: 'changed', states })
+      return
+    }
     if (!isRecord(value)) return
     const frame = value as SessionSearchFrame
     if (stream.remoteSearchDone.has(hostId)) return
@@ -1386,6 +1436,32 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       } else {
         emitComposedItem(stream, composedAutoResumeView(stream))
       }
+      return
+    }
+    if (stream.endpoint === 'forgePanel/changeRequestStates') {
+      if (!isRecord(value)) return
+      if ((value.type !== 'baseline' && value.type !== 'changed') || !Array.isArray(value.states)) return
+      const states = value.states
+      if (value.type === 'baseline') {
+        const map = new Map<string, unknown>()
+        foldChangeStates(map, states)
+        stream.localChangeStates = map
+        if (stream.baselineFlushed) {
+          const frame = composedChangeStatesFrame(stream)
+          if (frame !== null) emitComposedItem(stream, frame)
+          return
+        }
+        stream.localBaselineSettled = true
+        maybeFlushComposedBaseline(stream)
+        return
+      }
+      let map = stream.localChangeStates
+      if (map === null) {
+        map = new Map()
+        stream.localChangeStates = map
+      }
+      foldChangeStates(map, states)
+      queueComposedValue(stream, { type: 'changed', states })
       return
     }
     if (!isRecord(value)) return
@@ -1697,6 +1773,8 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       searchDoneEmitted: false,
       localAutoResume: null,
       hostAutoResume: new Map(),
+      localChangeStates: null,
+      hostChangeStates: new Map(),
     }
     composedStreams.set(streamId, stream)
     if (endpoint === 'session/searchStream') {
