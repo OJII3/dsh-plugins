@@ -162,7 +162,7 @@ describe('LLM providers bundle', () => {
     expect(readme).toContain('Plugins → Add plugin')
   })
 
-  test('ChatGPT component re-exports the shipped provider plugin', async () => {
+  test('ChatGPT component wraps the shipped provider plugin with the pi-ai profile form', async () => {
     const chatgpt = (await import('./lib/chatgpt.js')) as {
       apply?: unknown
       inject?: unknown
@@ -173,6 +173,11 @@ describe('LLM providers bundle', () => {
     expect(chatgpt.inject).toEqual(['piAiProviders'])
     expect(chatgpt.Config).toBeDefined()
     expect(chatgpt.name).toBe('chatgpt-provider')
+    const piAi = (await import('@deepseek-ai/dsh-llm-pi-ai')) as any
+    const profileKeys = Object.keys(piAi.Config.dict.providers.inner.dict).sort()
+    const rowKeys = Object.keys((chatgpt.Config as any).dict).sort()
+    expect(rowKeys).toEqual(profileKeys)
+    expect(rowKeys).not.toContain('provider')
   })
 })
 
@@ -491,7 +496,7 @@ describe('configuration', () => {
     expect(resolveConfig(plainOptions(custom)).models[0]?.reasoningEfforts).toEqual({ fast: 'low' })
   })
 
-  test('exposes exactly the pi-ai profile fields as volatile and keeps serviceTier non-volatile', () => {
+  test('exposes exactly the pi-ai profile fields as volatile so the Models page recognizes the row', () => {
     const expected = [
       'apiKeyEnv', 'displayName', 'api', 'baseURL', 'models', 'modelOverrides', 'compat',
       'defaultContextWindow', 'defaultMaxTokens', 'defaultInput', 'headers', 'reasoning',
@@ -506,8 +511,8 @@ describe('configuration', () => {
       .map(([name]) => name)
     expect(volatile.toSorted()).toEqual(expected.toSorted())
     expect(volatile).toHaveLength(26)
-    expect(Object.keys(dict)).toContain('serviceTier')
-    expect(dict['serviceTier']?.meta?.volatile).toBeFalsy()
+    expect(Object.keys(dict).toSorted()).toEqual(expected.toSorted())
+    expect((Config({ serviceTier: 'auto' } as any) as any).serviceTier).toBe('auto')
     expect(DEFAULT_MODEL_PROFILES.map(model => model.id)).toEqual(DEFAULT_MODELS.map(model => model.id))
   })
 
@@ -1691,4 +1696,3 @@ describe('plugin apply', () => {
     expect(requests).toHaveLength(2)
   })
 })
-

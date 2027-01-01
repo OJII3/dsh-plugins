@@ -13,7 +13,7 @@ Install from the [custom plugin index](https://raw.githubusercontent.com/OJii3/d
 
 ## ChatGPT provider
 
-The ChatGPT component re-exports the shipped `@deepseek-ai/dsh-llm-pi-ai/provider` plugin; the bundle inserts its provider row with the preconfigured ChatGPT profile. No configuration is required; the inserted `chatgpt` row is enabled when the bundle is enabled.
+The ChatGPT component wraps the shipped `@deepseek-ai/dsh-llm-pi-ai/provider` plugin and supplies the `openai` route itself, so the row's schema is the pi-ai profile form the Models page recognizes. The bundle inserts its provider row with the preconfigured ChatGPT profile. No configuration is required; the inserted `chatgpt` row is enabled when the bundle is enabled.
 
 ### What it adds
 

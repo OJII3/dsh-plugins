@@ -75,6 +75,9 @@ const modelSchema = z.object({
   compat: z.any(),
 }).default(undefined as any)
 
+// The Models page recognizes a provider row by its schema field set matching
+// the pi-ai profile. serviceTier is intentionally not declared here: unknown
+// keys survive schema parsing, so cordis.patch.yml can still set it.
 export const Config = z.object({
   apiKeyEnv: z.string().role('credential-ref').volatile(),
   displayName: z.string().default(DISPLAY_NAME).volatile(),
@@ -102,7 +105,6 @@ export const Config = z.object({
   requestImageMaxDimension: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_DIMENSION).volatile(),
   requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES).volatile(),
   retryPolicy: RetryPolicySchema.volatile(),
-  serviceTier: z.union([...SERVICE_TIERS]),
 })
 
 export interface Options {
