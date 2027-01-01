@@ -252,11 +252,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798826867,
+          "publishTimestamp": 1798845087,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "0d8645eec0c3645926be326aa5a60def7e806311",
+            "commit": "d0947a3a80cf99c817f9f34b61f2c0047d04b5c0",
             "path": "plugins/pwa-push"
           },
           "engines": {
