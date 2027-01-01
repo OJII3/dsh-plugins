@@ -104,7 +104,7 @@ describe('LLM providers bundle', () => {
   })
 
   test('locales provide titles and descriptions for the bundle and each component', async () => {
-    for (const language of ['en', 'ja', 'zh']) {
+    for (const language of ['en', 'ja']) {
       for (const relativePath of [
         `locale/${language}.json`,
         `locale/chatgpt/${language}.json`,

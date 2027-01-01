@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "多主机中心",
-    "description": "在左侧边栏添加用于注册 DSH 主机的“多主机中心”入口，并将远程工作区和会话集成到侧边栏。位于 Cloudflare Access 之后的主机需要手动配置 Managed OAuth，且不支持创建远程工作区。",
-    "detail": "docs/DETAIL.zh.md"
-  }
-}

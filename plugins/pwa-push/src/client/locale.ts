@@ -42,23 +42,3 @@ export const ja = {
   'settings.testFailed': 'テスト通知を送信できませんでした。',
 }
 
-export const zh = {
-  'settings.title': '会话通知',
-  'settings.description': '即使应用已关闭，也会在主代理回合完成或需要输入时通知你。子代理已排除。同时覆盖多主机中心管理的远程主机。',
-  'settings.blocked': '浏览器设置已阻止通知。',
-  'settings.unsupported': '此浏览器不支持推送通知。',
-  'settings.inactive': '开启后，即使应用已关闭也能收到通知。',
-  'settings.permission': '开启并允许浏览器通知。',
-  'settings.active': '后台推送已启用。',
-  'settings.syncing': '正在更新推送订阅…',
-  'settings.retrying': '正在重试连接主机…',
-  'settings.error': '推送设置失败。请检查连接后重试。',
-  'settings.install': '在 iOS 上，请将此应用添加到主屏幕以接收推送通知。',
-  'settings.remoteHosts': '覆盖的远程主机',
-  'settings.devices': '已订阅设备',
-  'settings.test': '发送测试通知',
-  'settings.testing': '发送中…',
-  'settings.testSent': '测试通知已发送。',
-  'settings.testNone': '没有已订阅的设备。',
-  'settings.testFailed': '无法发送测试通知。',
-}

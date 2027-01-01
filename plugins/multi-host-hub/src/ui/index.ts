@@ -8,7 +8,7 @@ import { virtualSessionId } from '../protocol/ids.js'
 import { postSessionAction, requestJson } from './api.js'
 import { HostPicker } from './host-picker.js'
 import { HubIcon } from './icons.js'
-import { PANEL_ID, NS, REMOTE_PANEL_ID, en, ja, zh } from './locale.js'
+import { PANEL_ID, NS, REMOTE_PANEL_ID, en, ja } from './locale.js'
 import { HubPage } from './hub-page.js'
 import { installMergedWorkspaceBadges } from './merged-badge.js'
 import { RemoteSessionPanel } from './fallback/remote-session.js'
@@ -23,7 +23,14 @@ export { escapeCssAttributeValue, installMergedWorkspaceBadges, mergedWorkspaceB
 export const inject = ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus', 'sessions']
 
 export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.locale.register(NS, { en, ja, zh }), 'multi-host-hub: dictionaries')
+  ctx.effect(() => {
+    const disposeEn = ctx.locale.register(NS, 'en', en)
+    const disposeJa = ctx.locale.register(NS, 'ja', ja)
+    return () => {
+      disposeJa()
+      disposeEn()
+    }
+  }, 'multi-host-hub: dictionaries')
   const t = ctx.locale.bind(NS)
   const hubStore = createHubStore()
   const uiWorkspace = readService(ctx, 'uiWorkspace')

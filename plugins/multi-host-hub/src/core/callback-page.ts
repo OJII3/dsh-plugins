@@ -54,20 +54,7 @@ const CALLBACK_TEXT: Record<Locale, CallbackText> = {
       'not-found': 'サインインの完了前にホストが削除されました。',
     },
   },
-  zh: {
-    okTitle: '已连接 Cloudflare Access',
-    okBody: '可以关闭此标签页并返回多主机中心。',
-    errorTitle: 'Cloudflare Access 登录失败',
-    errorBody: '请返回多主机中心并重试。',
-    reasons: {
-      'oauth-expired': '登录会话已过期。请从多主机中心重新开始登录。',
-      'oauth-denied': 'Cloudflare Access 拒绝了此次登录。',
-      'oauth-unavailable': '此主机无法使用 Managed OAuth。请在其 Access 应用上启用 Managed OAuth 并允许中心的回调 URL 作为重定向 URI（步骤见 README）。',
-      'oauth-registration-failed': '客户端注册失败。请在主机的 Access 应用上允许中心的回调 URL 作为重定向 URI（步骤见 README）。',
-      'oauth-token-failed': '无法用授权码换取令牌。',
-      'not-found': '登录完成前主机已被移除。',
-    },
-  },
+
 }
 
 export function callbackPage(result: CallbackResult): string {

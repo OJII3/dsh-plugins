@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "ChatGPT 提供商",
-    "description": "在设置 → Models 中添加 ChatGPT 提供商卡片，预配置 ChatGPT 模型和内置的 Sign in with ChatGPT 登录流程。套餐资格由 OpenAI 决定，并适用 OpenAI 的 Sign in with ChatGPT 条款。"
-  }
-}

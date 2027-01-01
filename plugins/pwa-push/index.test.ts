@@ -9,7 +9,7 @@ import {
 } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { notificationSessionCandidates } from './src/client/click.ts'
-import { en, ja, zh } from './src/client/locale.ts'
+import { en, ja } from './src/client/locale.ts'
 import { PushSync, type ClientTarget } from './src/client/state.ts'
 import { HubNotificationBridge } from './src/hub.ts'
 import { NotificationService, buildPayload } from './src/notify.ts'
@@ -461,7 +461,6 @@ describe('browser helpers and settings', () => {
 
   test('keeps the locale dictionaries in sync', () => {
     expect(Object.keys(ja).sort()).toEqual(Object.keys(en).sort())
-    expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort())
   })
 
   test('subscribes, syncs, and unsubscribes through the Host routes', async () => {

@@ -50,7 +50,6 @@ export function normalizeLocale(raw: unknown): Locale {
   if (typeof raw !== 'string') return 'en'
   const lower = raw.trim().toLowerCase()
   if (lower.startsWith('ja')) return 'ja'
-  if (lower.startsWith('zh')) return 'zh'
   return 'en'
 }
 
