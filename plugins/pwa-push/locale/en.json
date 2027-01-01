@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Multi-host push notifications",
-    "description": "Syncs this browser's Session notifications Web Push subscription to remote hosts managed by Multi-host hub, so their notifications reach the mobile PWA while the app is closed, and opens remote Sessions from notifications. Uses DSH's built-in Session notifications and Service Worker."
+    "description": "Sends Web Push notifications when the main agent finishes or needs input, including remote hosts via Multi-host hub. Replaces the built-in Session notifications row and works in the mobile PWA while closed."
   }
 }

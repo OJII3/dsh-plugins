@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-project-model-memory",
   "version": "0.1.0",
-  "description": "Remembers the model explicitly chosen in each DSH Workspace and selects it automatically when a new or blank session starts in that workspace. Only sessions attached to a workspace are affected, and a remembered model that is no longer in the provider catalog is skipped so the session keeps its default model.",
+  "description": "Remembers the model explicitly chosen in each workspace and selects it for new or blank sessions there. Only workspace-attached sessions are affected; turning the plugin off stops new sessions inheriting remembered models.",
   "keywords": [
     "model",
     "model-selection",

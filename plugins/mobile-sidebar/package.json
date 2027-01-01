@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-mobile-sidebar",
   "version": "0.1.0",
-  "description": "Adds touch gestures to the DSH Web UI sidebar: swipe right on the main content to open the left sidebar, swipe left on the sidebar to close it, and fill the frame with the drawer on screens 480px wide or narrower.",
+  "description": "Adds touch gestures to the Web UI: swipe right on the main content to open the left sidebar and left on the sidebar to close it. On phones the drawer fills the frame and cannot be closed by tapping the mask.",
   "keywords": [
     "mobile",
     "sidebar",

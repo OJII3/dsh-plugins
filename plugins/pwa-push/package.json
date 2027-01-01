@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-pwa-push",
   "version": "0.1.0",
-  "description": "Self-contained Web Push notifications for the main agent's completed turn and pending input, including remote hosts managed by Multi-host hub. Sends to a mobile PWA while the app is closed, excludes subagents, and opens the affected local or remote Session from the notification. Disables the shipped Session notifications row to avoid duplicate alerts.",
+  "description": "Sends Web Push notifications when the main agent finishes or needs input, including remote hosts via Multi-host hub. Replaces the built-in Session notifications row and works in the mobile PWA while closed.",
   "keywords": [
     "pwa",
     "push",

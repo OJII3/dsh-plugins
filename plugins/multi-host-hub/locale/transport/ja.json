@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "マルチホストハブ transport",
-    "description": "マルチホストハブの transport 中継ルートを提供し、owner 向けに transport script をページへ注入します。transport 行がインストールされている場合、組み込みの DSH Web UI のサイドバーと会話 UI がリモートホストのワークスペースとセッションを扱えます。無効にすると新しいページはフォールバックのサイドバーとリモートセッションパネルになります。Config で transportSessionsMaxPerHost（既定 10000）と transportSessionsTimeoutMs（既定 2500ms）を設定できます。"
+    "description": "マルチホストハブ用の transport 中継ルートを提供し、owner 向けにスクリプトを注入するため、組み込みのサイドバーと会話 UI がリモートホストで動作します。無効にすると新しいページはフォールバックのサイドバーのままです。Config でホストごとのセッション上限とタイムアウトを設定できます。"
   }
 }

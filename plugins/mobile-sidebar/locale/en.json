@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Mobile sidebar gestures",
-    "description": "On touch devices, swipe right across the main content to open the left sidebar and swipe left on the sidebar to close it; a collapsed rail expands on a rightward swipe of 60px or more. On phones, the sidebar drawer fills the frame: viewport width 480px or less, or a coarse-pointer device 480px or less tall. Vertical scrolling and horizontally scrolled elements keep native behavior. The sidebar toggle, Escape, and navigation still work; when the drawer fills the frame, the mask cannot be tapped. Turning the plugin off removes the gestures and the full-width drawer."
+    "description": "Adds touch gestures to the Web UI: swipe right on the main content to open the left sidebar and left on the sidebar to close it. On phones the drawer fills the frame and cannot be closed by tapping the mask."
   }
 }
