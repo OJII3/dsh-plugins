@@ -286,7 +286,7 @@ export function installSidebarGestures(doc: Document, layout: LayoutService): ()
     const dx = touch.clientX - current.startX
     const dy = touch.clientY - current.startY
     if (current.mode === 'open-rail') {
-      if (shouldExpandRail(dx, dy)) settle(current, true, true)
+      if (current.dragging && shouldExpandRail(dx, dy)) settle(current, true, true)
       return
     }
     if (!current.dragging) return

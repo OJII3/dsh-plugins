@@ -8,6 +8,8 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 // src/client/gesture-logic.ts
 const SWIPE_OPEN_DISTANCE = 60;
 const SWIPE_SLOP = 8;
+const SWIPE_CLAIM_DISTANCE = 16;
+const SWIPE_HORIZONTAL_RATIO = 1.5;
 const SWIPE_OPEN_FRACTION = .5;
 const SWIPE_FLING_VELOCITY = .35;
 const SWIPE_VELOCITY_WINDOW_MS = 100;
@@ -33,18 +35,19 @@ function shouldToggleDrawer(closing, progress, velocity) {
 	return velocity >= .35 || velocity > -.35 && progress >= .5;
 }
 function shouldExpandRail(dx, dy) {
-	return dx >= 60 && dx > Math.abs(dy);
+	return dx >= 60 && dx > Math.abs(dy) * 1.5;
 }
 function classifyMove(closing, dx, dy) {
-	if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) return "vertical";
+	const horizontal = Math.abs(dx);
+	const vertical = Math.abs(dy);
+	if (vertical > horizontal && vertical > 8) return "vertical";
+	const horizontalClaim = horizontal > 16 && horizontal > vertical * 1.5;
 	if (closing) {
-		if (dx > 8 && dx > Math.abs(dy)) return "opposite";
-		if (-dx <= 8 || -dx <= Math.abs(dy)) return "pending";
-		return "claim";
+		if (dx > 8 && dx > vertical) return "opposite";
+		return horizontalClaim && dx < 0 ? "claim" : "pending";
 	}
-	if (dx < -8 && -dx > Math.abs(dy)) return "opposite";
-	if (dx <= 8 || dx <= Math.abs(dy)) return "pending";
-	return "claim";
+	if (dx < -8 && -dx > vertical) return "opposite";
+	return horizontalClaim && dx > 0 ? "claim" : "pending";
 }
 
 // src/client/gestures.ts
@@ -284,7 +287,7 @@ function installSidebarGestures(doc, layout) {
 		const dx = touch.clientX - current.startX;
 		const dy = touch.clientY - current.startY;
 		if (current.mode === "open-rail") {
-			if (shouldExpandRail(dx, dy)) settle(current, true, true);
+			if (current.dragging && shouldExpandRail(dx, dy)) settle(current, true, true);
 			return;
 		}
 		if (!current.dragging) return;
@@ -327,6 +330,10 @@ function mobileSidebarStyle() {
 	return `@media (max-width: ${480}px), (pointer: coarse) and (max-height: ${480}px) {
   [data-sidebar-drawer] > [data-sidebar-mask] + div { width: 100% !important; }
   [data-sidebar-drawer] [data-shortcut-modal="sidebar"] { width: 100% !important; }
+}
+@media (pointer: coarse) {
+  [data-sidebar-drawer] > [data-sidebar-mask] + div { touch-action: pan-y pinch-zoom; }
+  [data-sidebar-drawer]:not([data-sidebar-collapsed]) [data-sidebar-list-area] { overflow-y: auto !important; }
 }`;
 }
 function installMobileSidebarStyle(doc) {
