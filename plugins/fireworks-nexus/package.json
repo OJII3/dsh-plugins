@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-fireworks-nexus",
   "version": "0.1.0",
-  "description": "Adds the Fireworks Nexus LLM provider to DeepSeek Harness as a self-contained OpenAI-compatible Chat Completions adapter with configurable models, reasoning effort mapping, session affinity, image limits, and endpoint model discovery.",
+  "description": "Adds the Fireworks Nexus provider as a self-contained OpenAI-compatible Chat Completions adapter. Configure it in Settings → Models; if pi-ai already configures fireworks-nexus, this plugin defers to pi-ai.",
   "keywords": [
     "fireworks",
     "nexus",

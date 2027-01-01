@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-multi-host-hub",
   "version": "0.8.1",
-  "description": "Registers multiple DSH hosts and integrates their remote workspaces and sessions into the built-in DSH Web UI, with a Multi-host hub page for managing hosts.",
+  "description": "Adds a Multi-host hub entry to the left sidebar for registering DSH hosts and integrates their remote workspaces and sessions into the sidebar. Hosts behind Cloudflare Access need manual Managed OAuth setup, and remote workspace creation is unsupported.",
   "keywords": [
     "multi-host",
     "hub",

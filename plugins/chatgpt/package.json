@@ -1,7 +1,7 @@
 {
   "name": "@ojii3/dsh-plugin-chatgpt",
   "version": "0.1.0",
-  "description": "Adds a ChatGPT provider to DeepSeek Harness: a preconfigured openai provider row with ChatGPT models and the built-in Sign in with ChatGPT flow.",
+  "description": "Adds a ChatGPT provider card to Settings → Models, preconfigured with ChatGPT models and the built-in Sign in with ChatGPT flow. OpenAI determines plan eligibility, and its Sign in with ChatGPT Terms apply.",
   "keywords": [
     "chatgpt",
     "openai",

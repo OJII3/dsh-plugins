@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Project model memory",
-    "description": "Remembers the model explicitly chosen in each workspace and selects it automatically when a new or blank session starts in that workspace. Only sessions attached to a workspace are affected; a remembered model that is no longer in the provider catalog is skipped so the session keeps its default model. Turning the plugin off stops new sessions from inheriting remembered models."
+    "description": "Remembers the model explicitly chosen in each workspace and selects it for new or blank sessions there. Only workspace-attached sessions are affected; turning the plugin off stops new sessions inheriting remembered models."
   }
 }
