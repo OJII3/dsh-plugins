@@ -7,6 +7,22 @@ import type { BuiltinLlmFailureCode, LlmFailure, ProviderTraceId } from '@deepse
 
 export type ResponseIdentity = Pick<LlmFailure, 'requestId' | 'traceId'>
 
+/**
+ * Merge configured provider headers beneath the headers the adapter owns:
+ * attribution, content type, accept, and authorization always win.
+ */
+export function mergeProviderHeaders(
+  base: Readonly<Record<string, string>>,
+  configured: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const reserved = new Set(Object.keys(base).map(name => name.toLowerCase()))
+  const headers: Record<string, string> = { ...base }
+  for (const [name, value] of Object.entries(configured)) {
+    if (!reserved.has(name.toLowerCase())) headers[name] = value
+  }
+  return headers
+}
+
 const REQUEST_ID_HEADERS = ['request-id', 'x-request-id']
 const TRACE_ID_HEADER = 'x-firerouter-trace-id'
 

@@ -6,7 +6,7 @@ import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import type { ResolvedConfig } from './config.ts'
 import { normalizeBaseURL } from './config.ts'
 import { ROUTE } from './models.ts'
-import { providerErrorDetail, readBoundedText, responseIdentity } from './transport.ts'
+import { mergeProviderHeaders, providerErrorDetail, readBoundedText, responseIdentity } from './transport.ts'
 
 const MAX_DISCOVERY_BYTES = 4 * 1024 * 1024
 
@@ -123,11 +123,11 @@ export async function discoverModels(
     if (apiKey === undefined) return []
   }
   const url = `${baseURL}/models`
-  const headers: Record<string, string> = {
+  const headers = mergeProviderHeaders({
     ...attributionHeaders(),
     accept: 'application/json',
-  }
-  if (apiKey !== undefined) headers.authorization = `Bearer ${apiKey}`
+    ...apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` },
+  }, options.snapshot.headers)
   let response: Response
   try {
     response = await fetch(url, { method: 'GET', headers, signal, redirect: 'error' })

@@ -8,7 +8,6 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type { ResolvedConfig } from './config.ts'
-import { DEFAULT_REASONING_EFFORTS } from './models.ts'
 
 export interface WireTextPart { type: 'text'; text: string }
 export interface WireImagePart { type: 'image_url'; image_url: { url: string } }
@@ -199,7 +198,7 @@ function toolsOf(tools: readonly ToolSchema[] | undefined): WireTool[] | undefin
 
 function reasoningEffortWire(options: GenerateOptions<string>, snapshot: ResolvedConfig): string | undefined {
   const configured = snapshot.models.find(entry => entry.id === options.model)
-  if (configured?.reasoningEfforts === false) {
+  if (configured?.reasoningEfforts === undefined || configured.reasoningEfforts === false) {
     if (options.reasoningEffort !== undefined) {
       throw new LlmError(
         `Fireworks Nexus model "${options.model}" does not support reasoning effort "${String(options.reasoningEffort)}"`,
@@ -208,7 +207,7 @@ function reasoningEffortWire(options: GenerateOptions<string>, snapshot: Resolve
     }
     return undefined
   }
-  const efforts = configured?.reasoningEfforts ?? DEFAULT_REASONING_EFFORTS
+  const efforts = configured.reasoningEfforts
   if (options.reasoningEffort !== undefined) {
     const wire = Object.hasOwn(efforts, options.reasoningEffort) ? efforts[options.reasoningEffort] : undefined
     if (wire === undefined) {

@@ -21,6 +21,9 @@ export const DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM = 10
 export const SERVICE_TIERS = ['auto', 'default', 'flex', 'priority', 'spot'] as const
 export type ServiceTier = (typeof SERVICE_TIERS)[number]
 
+export const REASONING_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type ReasoningLevel = (typeof REASONING_LEVELS)[number]
+
 export const DEFAULT_REASONING_EFFORTS: Readonly<Record<string, string>> = {
   off: 'none',
   low: 'low',
@@ -39,6 +42,18 @@ export interface FireworksNexusModel {
   inputModalities?: readonly ModelModality[]
   reasoningEfforts?: Readonly<Record<string, string>> | false
   defaultReasoningEffort?: string
+}
+
+export interface FireworksNexusModelProfile {
+  id: string
+  name?: string
+  description?: string
+  contextWindow?: number
+  maxTokens?: number
+  input?: readonly ModelModality[]
+  reasoningEfforts?: false | Readonly<Record<string, string | null>>
+  defaultReasoningEffort?: string
+  compat?: unknown
 }
 
 export const DEFAULT_MODELS: FireworksNexusModel[] = [
@@ -69,3 +84,12 @@ export const DEFAULT_MODELS: FireworksNexusModel[] = [
     defaultReasoningEffort: 'high',
   },
 ]
+
+/** The built-in catalog in the pi-ai profile shape the Models page edits. */
+export const DEFAULT_MODEL_PROFILES: FireworksNexusModelProfile[] = DEFAULT_MODELS.map(({ inputModalities, reasoningEfforts, ...model }): FireworksNexusModelProfile => ({
+  ...model,
+  ...inputModalities === undefined ? {} : { input: [...inputModalities] },
+  ...reasoningEfforts === undefined ? {} : {
+    reasoningEfforts: reasoningEfforts === false ? false : { ...reasoningEfforts },
+  },
+}))
