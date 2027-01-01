@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ChatGPT 提供商",
+    "description": "在 Models 中添加预配置了 ChatGPT 模型和内置 Sign in with ChatGPT 的 ChatGPT 提供商。它使用自带的 llm-pi-ai 适配器及其 openai 路由，不需要额外代码或依赖。套餐资格由 OpenAI 决定，并适用 OpenAI 的 Sign in with ChatGPT 条款。"
+  }
+}

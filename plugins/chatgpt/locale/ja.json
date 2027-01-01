@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ChatGPT プロバイダー",
+    "description": "ChatGPT モデルと組み込みの Sign in with ChatGPT を設定済みの ChatGPT プロバイダーを Models に追加します。同梱の llm-pi-ai アダプターと openai ルートを使い、追加のコードや依存関係はありません。プランの対象は OpenAI が決め、OpenAI の Sign in with ChatGPT 規約が適用されます。"
+  }
+}
