@@ -5,7 +5,11 @@ description: Write and maintain GitHub Actions workflows.
 
 # GitHub Actions
 
-When writing or updating GitHub Actions workflows, check that every `uses:` action is on an up-to-date version and use the latest versions, including basic actions such as `actions/checkout`. Verify the latest release upstream; do not rely on memory. Use release refs such as `@v4` rather than pinning commit SHAs manually.
+## Action versions
+
+When writing or updating a workflow, check that every `uses:` action is on the latest version. Do not skip this check for basic actions such as `actions/checkout`. Verify the latest release upstream; do not rely on memory. Use release refs such as `@v4` rather than pinning commit SHAs manually.
+
+## Lock dependencies
 
 Manage GitHub Actions dependencies with `gh actions-lock`:
 
