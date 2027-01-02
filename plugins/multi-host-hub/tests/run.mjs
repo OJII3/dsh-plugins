@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -3388,6 +3388,48 @@ await test('Transport row registers relay routes, injects the owner script, and 
     assert.equal((await requestUrl(routes, '/api/multi-host-hub/transport/upload?hostId=host-missing&sessionId=s1', { method: 'POST', body: 'x' })).status, 404)
   } finally {
     for (const dispose of disposers.reverse()) await dispose()
+  }
+})
+
+await test('Transport row reads transport-browser.js at each index injection so a rebuilt script takes effect on the next page load', async () => {
+  const tempDir = mkdtempSync(join(pkgDir, '.tmp-transport-'))
+  const tempLib = join(tempDir, 'lib')
+  cpSync(join(pkgDir, 'lib'), tempLib, { recursive: true })
+  try {
+    const tempTransport = await import(pathToFileURL(join(tempLib, 'transport-host.js')).href)
+    const hub = createFakeHubService({ hosts: [] })
+    const context = createHostContext(createCredentials(new Map()))
+    context.ctx.provide('multiHostHub', hub.service)
+    tempTransport.apply(context.ctx, {})
+    try {
+      const injection = context.listenerOptions.find(entry => entry.event === 'webserver/index-inject')
+      assert.ok(injection, 'the transport row registers the index injection')
+      const firstScript = 'globalThis.__DSH_MULTI_HOST_TRANSPORT__=true;globalThis.__FRESH_ONE__=1;'
+      writeFileSync(join(tempLib, 'transport-browser.js'), firstScript)
+      const firstTable = []
+      injection.handler(firstTable, { principal: { kind: 'owner' } })
+      assert.deepEqual(firstTable, [{ kind: 'script', placement: 'head', text: firstScript }], 'the first injection reads the current transport script')
+      const secondScript = 'globalThis.__DSH_MULTI_HOST_TRANSPORT__=true;globalThis.__FRESH_TWO__=2;'
+      writeFileSync(join(tempLib, 'transport-browser.js'), secondScript)
+      const secondTable = []
+      injection.handler(secondTable, { principal: { kind: 'owner' } })
+      assert.deepEqual(secondTable, [{ kind: 'script', placement: 'head', text: secondScript }], 'a rebuilt script is injected on the next page load without re-applying the row')
+      writeFileSync(join(tempLib, 'transport-browser.js'), '<script>globalThis.x=1</script>')
+      const guardedTable = []
+      injection.handler(guardedTable, { principal: { kind: 'owner' } })
+      assert.equal(guardedTable.length, 0, 'a script containing a closing script tag is skipped')
+      assert.ok(context.warnings.some(warning => warning.includes('contains </script')), 'the closing script tag warning is logged per event')
+      rmSync(join(tempLib, 'transport-browser.js'))
+      const missingTable = []
+      injection.handler(missingTable, { principal: { kind: 'owner' } })
+      assert.equal(missingTable.length, 0, 'a missing script pushes nothing')
+      assert.ok(context.warnings.some(warning => warning.includes('could not read transport script')), 'a read failure logs the existing warning per event')
+      assert.equal(context.listenerOptions.filter(entry => entry.event === 'webserver/index-inject').length, 1, 'the injection listener is registered once at activation')
+    } finally {
+      for (const dispose of context.disposers.reverse()) await dispose()
+    }
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true })
   }
 })
 
@@ -9135,8 +9177,29 @@ await test('Client uses the built-in sidebar when the transport router is instal
   }
 })
 
-function createHostPickerReact() {
-  const state = { values: [], cursor: 0 }
+function createHostPickerReact(options = {}) {
+  const effectsEnabled = options.effects === true
+  const state = { values: [], cursor: 0, effectCursor: 0, effects: [], pending: [] }
+  const clearEffects = () => {
+    for (const effect of state.effects) {
+      if (effect !== undefined && typeof effect.cleanup === 'function') {
+        try { effect.cleanup() } catch {}
+      }
+    }
+    state.effects = []
+    state.pending = []
+  }
+  const runEffects = () => {
+    if (!effectsEnabled) return
+    const pending = state.pending
+    state.pending = []
+    for (const { index, fn } of pending) {
+      let cleanup
+      try { cleanup = fn() } catch { cleanup = undefined }
+      const entry = state.effects[index]
+      if (entry !== undefined) entry.cleanup = typeof cleanup === 'function' ? cleanup : undefined
+    }
+  }
   const React = {
     Fragment: 'Fragment',
     createElement(type, props, ...children) {
@@ -9150,15 +9213,39 @@ function createHostPickerReact() {
         values[index] = typeof next === 'function' ? next(values[index]) : next
       }]
     },
-    useEffect() {},
+    useEffect(fn, deps) {
+      if (!effectsEnabled) return
+      const index = state.effectCursor++
+      const previous = state.effects[index]
+      const nextDeps = Array.isArray(deps) ? deps : undefined
+      let changed = previous === undefined
+      if (!changed && previous !== undefined) {
+        if (nextDeps === undefined || previous.deps === undefined) changed = true
+        else if (nextDeps.length !== previous.deps.length) changed = true
+        else if (nextDeps.some((dep, i) => !Object.is(dep, previous.deps[i]))) changed = true
+      }
+      if (!changed) return
+      if (previous !== undefined && typeof previous.cleanup === 'function') {
+        try { previous.cleanup() } catch {}
+      }
+      state.effects[index] = { deps: nextDeps, cleanup: undefined }
+      state.pending.push({ index, fn })
+    },
     useCallback(fn) { return fn },
     useMemo(fn) { return fn() },
     useRef(value) { return { current: value } },
   }
   return {
     React,
-    beginRender() { state.values = []; state.cursor = 0 },
-    rerender() { state.cursor = 0 },
+    beginRender() {
+      clearEffects()
+      state.values = []
+      state.cursor = 0
+      state.effectCursor = 0
+    },
+    rerender() { state.cursor = 0; state.effectCursor = 0 },
+    finishRender() { runEffects() },
+    unmount() { clearEffects() },
   }
 }
 
@@ -9348,7 +9435,7 @@ function createHostPickerHarness(options = {}) {
       return name === 'conversation' ? conversation : undefined
     },
   }
-  const react = createHostPickerReact()
+  const react = createHostPickerReact({ effects: options.effects === true })
   const plugin = loadClientPluginWithReact(react.React)
   globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
   plugin.apply(ctx)
@@ -9386,12 +9473,16 @@ function createHostPickerHarness(options = {}) {
       hubStore,
       ...overrides,
     }
-    return hostRegistration.component(lastProps)
+    const tree = hostRegistration.component(lastProps)
+    react.finishRender()
+    return tree
   }
   const rerender = (overrides = {}) => {
     lastProps = { ...lastProps, ...overrides }
     react.rerender()
-    return hostRegistration.component(lastProps)
+    const tree = hostRegistration.component(lastProps)
+    react.finishRender()
+    return tree
   }
   return {
     hostRegistration,
@@ -9416,6 +9507,7 @@ function createHostPickerHarness(options = {}) {
     navigationCalls: () => navigationCalls,
     sourceHolds: () => sourceHolds,
     dispose() {
+      react.unmount()
       if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
       else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
     },
@@ -9779,6 +9871,338 @@ await test('Client new-session host picker matches the selected project by path 
     await waitFor(() => openCalls.length === 1, 'an expanded same-path workspace opens on its host')
     assert.equal(openCalls[0], 'mhh:host-2:p1')
   } finally {
+    harness.dispose()
+  }
+})
+
+await test('Client new-session host picker resolves the selected project per host through workspace/follow when member ids are missing', async () => {
+  const mergedWorkspace = {
+    workspaceId: 'w-local',
+    defaultEnvironmentId: 'e-local',
+    path: '/project',
+    title: 'Project',
+    sessionIds: ['s-local'],
+    createdAt: '',
+    updatedAt: '',
+    multiHostHubHostCount: 2,
+  }
+  const sessionsById = {
+    'mhh:host-1:s-blank': { sessionId: 'mhh:host-1:s-blank', blank: true, cwd: '/project', running: false, updatedAt: 1 },
+  }
+  const harness = createHostPickerHarness({
+    workspaceItems: [mergedWorkspace],
+    sessionId: 's-local',
+    sessionsById,
+    toScopeIds: ['mhh:host-1:s-blank', 'mhh:host-1:created'],
+    effects: true,
+  })
+  const { render, rerender, openCalls, openedSessions, createdSessions, moved, rebindCalls } = harness
+  const savedFetch = globalThis.fetch
+  const streamRequests = []
+  try {
+    globalThis.fetch = async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (!url.includes('/api/multi-host-hub/transport/stream')) return new Response('{}', { status: 404 })
+      const body = JSON.parse(init.body)
+      streamRequests.push({
+        url,
+        method: init.method,
+        headers: init.headers,
+        cache: init.cache,
+        hasSignal: init.signal !== undefined && init.signal !== null,
+        body,
+      })
+      if (body.hostId === 'host-1') {
+        return new Response(
+          '{"type":"item","value":{"type":"baseline","value":{"items":[{"workspaceId":"raw-1","path":"/project"}],"environments":[],"archivedSessionIds":[],"pinnedSessionIds":[]}}}\n',
+          { status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+        )
+      }
+      return new Response(
+        '{"type":"item","value":{"type":"baseline","value":{"items":[{"workspaceId":"raw-2","path":"/other"}],"environments":[],"archivedSessionIds":[],"pinnedSessionIds":[]}}}\n',
+        { status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+      )
+    }
+    render()
+    const loadingTree = expandTree(rerender())
+    const loadingRows = findAll(loadingTree, node => hasClass(node, 'mhp-host-row'))
+    const loadingByName = name => loadingRows.find(row => treeText(row).includes(name))
+    assert.equal(loadingByName('Home server').props.disabled, true, 'hosts without a match stay disabled while the fallback lookup runs')
+    assert.equal(loadingByName('Home server').props.title, 'Loading…', 'hosts without a match show the loading text while the fallback lookup runs')
+    await waitFor(() => streamRequests.length === 3, 'every registered host is looked up through the transport relay')
+    assert.deepEqual(
+      streamRequests.map(entry => entry.body),
+      [
+        { hostId: 'host-1', endpoint: 'workspace/follow', args: {} },
+        { hostId: 'host-2', endpoint: 'workspace/follow', args: {} },
+        { hostId: 'host-3', endpoint: 'workspace/follow', args: {} },
+      ],
+      'each host lookup uses the workspace/follow stream endpoint',
+    )
+    for (const entry of streamRequests) {
+      assert.ok(entry.url.endsWith('/api/multi-host-hub/transport/stream'), 'the fallback uses the transport stream route')
+      assert.equal(entry.method, 'POST', 'the fallback posts to the transport stream route')
+      assert.equal(entry.headers['content-type'], 'application/json', 'the fallback sends a JSON content type')
+      assert.equal(entry.headers.accept, 'application/json', 'the fallback accepts JSON')
+      assert.equal(entry.cache, 'no-store', 'the fallback bypasses the response cache')
+      assert.equal(entry.hasSignal, true, 'the fallback passes an abort signal')
+    }
+    await waitFor(() => {
+      const tree = expandTree(rerender())
+      const workRow = findOne(tree, node => hasClass(node, 'mhp-host-row') && treeText(node).includes('Work desktop'))
+      return workRow !== undefined && workRow.props.disabled === false
+    }, 'the host whose baseline contains the project becomes enabled')
+    const tree = expandTree(rerender())
+    const hostRows = findAll(tree, node => hasClass(node, 'mhp-host-row'))
+    const hostName = row => treeText(findOne([row], node => hasClass(node, 'mhp-host-name')))
+    const byName = name => hostRows.find(row => hostName(row) === name)
+    assert.equal(byName('Local').props.disabled, true, 'the current host row stays disabled')
+    assert.equal(byName('Work desktop').props.disabled, false, 'the matching host row is enabled')
+    assert.equal(byName('Work desktop').props.title, undefined, 'the matching host row carries no explanation')
+    assert.equal(byName('Home server').props.disabled, true, 'a host without the project stays disabled')
+    assert.equal(byName('Home server').props.title, 'This project is not on this host', 'a host without the project explains why after resolution')
+    assert.equal(byName('Empty host').props.disabled, true, 'every host without the project stays disabled')
+    assert.equal(byName('Empty host').props.title, 'This project is not on this host', 'every host without the project explains why after resolution')
+    byName('Home server').props.onClick()
+    byName('Empty host').props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(openCalls.length, 0, 'a host without the project opens nothing')
+    assert.equal(openedSessions.length, 0, 'a host without the project opens no session')
+    assert.equal(createdSessions.length, 0, 'a host without the project creates no session')
+    byName('Work desktop').props.onClick()
+    await waitFor(() => openedSessions.length === 1, 'the resolved member workspace opens on its host')
+    assert.deepEqual(createdSessions, [{ workspaceId: 'mhh:host-1:raw-1', sessionId: 'mhh:host-1:s-blank' }], 'the resolved virtual workspace id reuses the host blank session')
+    assert.equal(openedSessions[0], 'mhh:host-1:s-blank', 'the reused blank session is opened')
+    assert.deepEqual(rebindCalls, [{ toSessionId: 'mhh:host-1:s-blank', ids: ['a1'], ordinary: true }], 'draft attachments rebind to the resolved host session')
+    assert.ok(moved.some(entry => entry[0] === 'to.setDraft'), 'the draft moves to the resolved host session')
+  } finally {
+    globalThis.fetch = savedFetch
+    harness.dispose()
+  }
+})
+
+await test('Client new-session host picker leaves hosts disabled without throwing when the fallback stream fails', async () => {
+  const mergedWorkspace = {
+    workspaceId: 'w-local',
+    defaultEnvironmentId: 'e-local',
+    path: '/project',
+    title: 'Project',
+    sessionIds: ['s-local'],
+    createdAt: '',
+    updatedAt: '',
+    multiHostHubHostCount: 2,
+  }
+  const harness = createHostPickerHarness({
+    workspaceItems: [mergedWorkspace],
+    sessionId: 's-local',
+    effects: true,
+  })
+  const { render, rerender, openCalls, createdSessions } = harness
+  const savedFetch = globalThis.fetch
+  const streamRequests = []
+  try {
+    globalThis.fetch = async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (!url.includes('/api/multi-host-hub/transport/stream')) return new Response('{}', { status: 404 })
+      const body = JSON.parse(init.body)
+      streamRequests.push(body)
+      if (body.hostId === 'host-1') return new Response('', { status: 500 })
+      if (body.hostId === 'host-2') throw new Error('network down')
+      return new Response('not json\n', { status: 200 })
+    }
+    render()
+    await waitFor(() => {
+      if (streamRequests.length !== 3) return false
+      const tree = expandTree(rerender())
+      const rows = findAll(tree, node => hasClass(node, 'mhp-host-row'))
+      const workRow = rows.find(row => treeText(row).includes('Work desktop'))
+      const homeRow = rows.find(row => treeText(row).includes('Home server'))
+      const emptyRow = rows.find(row => treeText(row).includes('Empty host'))
+      return workRow?.props.title === 'This project is not on this host'
+        && homeRow?.props.title === 'This project is not on this host'
+        && emptyRow?.props.title === 'This project is not on this host'
+    }, 'failed lookups settle back to the no-project title')
+    const tree = expandTree(rerender())
+    const hostRows = findAll(tree, node => hasClass(node, 'mhp-host-row'))
+    const hostName = row => treeText(findOne([row], node => hasClass(node, 'mhp-host-name')))
+    const byName = name => hostRows.find(row => hostName(row) === name)
+    assert.equal(byName('Work desktop').props.disabled, true, 'a failed stream leaves its host disabled')
+    assert.equal(byName('Home server').props.disabled, true, 'a rejected fetch leaves its host disabled')
+    assert.equal(byName('Empty host').props.disabled, true, 'an unparseable stream leaves its host disabled')
+    assert.equal(byName('Empty host').props.title, 'This project is not on this host', 'a failed lookup shows the no-project title')
+    byName('Work desktop').props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(openCalls.length, 0, 'a failed lookup opens nothing')
+    assert.equal(createdSessions.length, 0, 'a failed lookup creates no session')
+  } finally {
+    globalThis.fetch = savedFetch
+    harness.dispose()
+  }
+})
+
+await test('Client new-session host picker ignores a resolved match from a previous project after switching projects', async () => {
+  const workspaceA = {
+    workspaceId: 'w-local-a',
+    defaultEnvironmentId: 'e-local-a',
+    path: '/project-a',
+    title: 'Project A',
+    sessionIds: ['s-a'],
+    createdAt: '',
+    updatedAt: '',
+    multiHostHubHostCount: 2,
+  }
+  const workspaceB = {
+    workspaceId: 'w-local-b',
+    defaultEnvironmentId: 'e-local-b',
+    path: '/project-b',
+    title: 'Project B',
+    sessionIds: ['s-b'],
+    createdAt: '',
+    updatedAt: '',
+    multiHostHubHostCount: 2,
+  }
+  const sessionsById = {
+    'mhh:host-1:s-b': { sessionId: 'mhh:host-1:s-b', blank: true, cwd: '/project-b', running: false, updatedAt: 1 },
+  }
+  const harness = createHostPickerHarness({
+    workspaceItems: [workspaceA],
+    sessionId: 's-a',
+    sessionsById,
+    toScopeIds: ['mhh:host-1:s-b', 'mhh:host-1:created'],
+    effects: true,
+  })
+  const { render, rerender, openCalls, openedSessions, createdSessions } = harness
+  const savedFetch = globalThis.fetch
+  let phase = 'A'
+  try {
+    globalThis.fetch = async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (!url.includes('/api/multi-host-hub/transport/stream')) return new Response('{}', { status: 404 })
+      const body = JSON.parse(init.body)
+      if (phase === 'A') {
+        if (body.hostId === 'host-1') {
+          return new Response(
+            '{"type":"item","value":{"type":"baseline","value":{"items":[{"workspaceId":"raw-a","path":"/project-a"}],"environments":[],"archivedSessionIds":[],"pinnedSessionIds":[]}}}\n',
+            { status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+          )
+        }
+        return new Response(
+          '{"type":"item","value":{"type":"baseline","value":{"items":[],"environments":[],"archivedSessionIds":[],"pinnedSessionIds":[]}}}\n',
+          { status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+        )
+      }
+      return await new Promise((resolve, reject) => {
+        const signal = init.signal
+        if (signal === undefined || signal === null) return
+        if (signal.aborted) reject(new Error('aborted'))
+        else signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    }
+    render()
+    const hostRow = tree => findOne(tree, node => hasClass(node, 'mhp-host-row') && treeText(node).includes('Work desktop'))
+    await waitFor(() => {
+      const row = hostRow(expandTree(rerender()))
+      return row !== undefined && row.props.disabled === false
+    }, 'the previous project resolves its host match')
+    phase = 'B'
+    const selectB = selector => selector({ items: [workspaceB] })
+    const switchedTree = expandTree(rerender({ sessionId: 's-b', useWorkspaces: selectB }))
+    const switchedRow = hostRow(switchedTree)
+    assert.equal(switchedRow.props.disabled, true, 'the previous project match does not enable a host for the new project')
+    assert.equal(switchedRow.props.title, 'Loading…', 'the new project shows its own pending lookup')
+    switchedRow.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(openCalls.length, 0, 'clicking the stale host row does not open the previous project workspace')
+    assert.equal(openedSessions.length, 0, 'no session opens from a stale host match')
+    assert.equal(createdSessions.length, 0, 'no session is created from a stale host match')
+    const settledTree = expandTree(rerender())
+    const settledRow = hostRow(settledTree)
+    assert.equal(settledRow.props.disabled, true, 'the host stays disabled while the new project lookup is pending')
+    assert.equal(settledRow.props.title, 'Loading…', 'the new project keeps its loading title until its own lookup settles')
+  } finally {
+    globalThis.fetch = savedFetch
+    harness.dispose()
+  }
+})
+
+await test('Client new-session host picker enables each host as soon as its own project lookup resolves', async () => {
+  const mergedWorkspace = {
+    workspaceId: 'w-local',
+    defaultEnvironmentId: 'e-local',
+    path: '/project',
+    title: 'Project',
+    sessionIds: ['s-local'],
+    createdAt: '',
+    updatedAt: '',
+    multiHostHubHostCount: 2,
+  }
+  const harness = createHostPickerHarness({
+    workspaceItems: [mergedWorkspace],
+    sessionId: 's-local',
+    effects: true,
+  })
+  const { render, rerender, hubSnapshot } = harness
+  const twoHostSnapshot = { ...hubSnapshot, hosts: hubSnapshot.hosts.slice(0, 2) }
+  const twoHostStore = {
+    getSnapshot: () => twoHostSnapshot,
+    subscribe: () => () => {},
+    refresh: async () => true,
+  }
+  const savedFetch = globalThis.fetch
+  const streamRequests = []
+  let releaseSlow = null
+  const slowGate = new Promise(resolve => { releaseSlow = resolve })
+  const baseline = items => `{"type":"item","value":{"type":"baseline","value":{"items":${JSON.stringify(items)},"environments":[],"archivedSessionIds":[],"pinnedSessionIds":[]}}}\n`
+  try {
+    globalThis.fetch = async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (!url.includes('/api/multi-host-hub/transport/stream')) return new Response('{}', { status: 404 })
+      const body = JSON.parse(init.body)
+      streamRequests.push(body.hostId)
+      if (body.hostId === 'host-1') {
+        return new Response(baseline([{ workspaceId: 'raw-1', path: '/project' }]), {
+          status: 200,
+          headers: { 'content-type': 'application/x-ndjson' },
+        })
+      }
+      return await Promise.race([
+        slowGate,
+        new Promise((resolve, reject) => {
+          const signal = init.signal
+          if (signal === undefined || signal === null) return
+          if (signal.aborted) reject(new Error('aborted'))
+          else signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        }),
+      ])
+    }
+    render({ hubStore: twoHostStore })
+    const hostRow = (tree, name) => findOne(tree, node => hasClass(node, 'mhp-host-row') && treeText(node).includes(name))
+    await waitFor(() => {
+      const fastRow = hostRow(expandTree(rerender()), 'Work desktop')
+      return fastRow !== undefined && fastRow.props.disabled === false
+    }, 'the fast host becomes enabled before the slow host resolves')
+    const pendingTree = expandTree(rerender())
+    const fastRow = hostRow(pendingTree, 'Work desktop')
+    const slowRow = hostRow(pendingTree, 'Home server')
+    assert.equal(fastRow.props.disabled, false, 'the fast host row is enabled')
+    assert.equal(fastRow.props.title, undefined, 'the fast host row carries no loading title')
+    assert.equal(slowRow.props.disabled, true, 'the slow host stays disabled while its lookup is pending')
+    assert.equal(slowRow.props.title, 'Loading…', 'the slow host keeps its loading title')
+    assert.deepEqual(streamRequests, ['host-1', 'host-2'], 'only the two registered hosts are looked up')
+    releaseSlow(new Response(baseline([{ workspaceId: 'raw-2', path: '/project' }]), {
+      status: 200,
+      headers: { 'content-type': 'application/x-ndjson' },
+    }))
+    await waitFor(() => {
+      const row = hostRow(expandTree(rerender()), 'Home server')
+      return row !== undefined && row.props.disabled === false
+    }, 'the slow host settles once its lookup resolves')
+    const settledTree = expandTree(rerender())
+    const settledSlowRow = hostRow(settledTree, 'Home server')
+    assert.equal(settledSlowRow.props.disabled, false, 'the slow host becomes enabled after resolution')
+    assert.equal(settledSlowRow.props.title, undefined, 'the slow host drops its loading title after resolution')
+  } finally {
+    globalThis.fetch = savedFetch
     harness.dispose()
   }
 })

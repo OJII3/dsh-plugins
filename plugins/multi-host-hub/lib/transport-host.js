@@ -683,28 +683,28 @@ function apply(ctx, config = {}) {
 			return errorResponse(failure.code, sessionFailureStatus(failure), failure.detail);
 		}
 	}
-	let transportScript = null;
-	try {
-		const script = readFileSync(new URL("./transport-browser.js", import.meta.url), "utf8");
-		if (/<\/script/i.test(script)) ctx.logger?.warn("multi-host-hub-transport: transport script contains <\/script; skipping injection");
-		else transportScript = script;
-	} catch (error) {
-		ctx.logger?.warn(`multi-host-hub-transport: could not read transport script: ${error instanceof Error ? error.message : String(error)}`);
-	}
-	if (transportScript !== null) {
-		const script = transportScript;
-		ctx.on("webserver/index-inject", (table, peer) => {
-			if (peer?.principal?.kind !== "owner") return;
-			if (!Array.isArray(table)) return;
-			const projectMerge = ctx.get?.("multiHostProjectMerge");
-			const text = typeof projectMerge === "object" && projectMerge !== null && projectMerge.enabled === true ? `globalThis[${JSON.stringify(PROJECT_MERGE_MARKER)}]=true;${script}` : script;
-			table.push({
-				kind: "script",
-				placement: "head",
-				text
-			});
-		}, { prepend: true });
-	}
+	ctx.on("webserver/index-inject", (table, peer) => {
+		if (peer?.principal?.kind !== "owner") return;
+		if (!Array.isArray(table)) return;
+		let script;
+		try {
+			script = readFileSync(new URL("./transport-browser.js", import.meta.url), "utf8");
+		} catch (error) {
+			ctx.logger?.warn(`multi-host-hub-transport: could not read transport script: ${error instanceof Error ? error.message : String(error)}`);
+			return;
+		}
+		if (/<\/script/i.test(script)) {
+			ctx.logger?.warn("multi-host-hub-transport: transport script contains <\/script; skipping injection");
+			return;
+		}
+		const projectMerge = ctx.get?.("multiHostProjectMerge");
+		const text = typeof projectMerge === "object" && projectMerge !== null && projectMerge.enabled === true ? `globalThis[${JSON.stringify(PROJECT_MERGE_MARKER)}]=true;${script}` : script;
+		table.push({
+			kind: "script",
+			placement: "head",
+			text
+		});
+	}, { prepend: true });
 	function dispose() {
 		disposed = true;
 		unsubscribe();

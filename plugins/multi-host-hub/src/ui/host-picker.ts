@@ -1,6 +1,7 @@
 import { parseVirtualSessionId } from '../protocol/ids.js'
-import { workspaceMemberIds } from '../protocol/workspace-merge.js'
+import { workspaceHostCount, workspaceMemberIds } from '../protocol/workspace-merge.js'
 import { Fragment, h, useEffect, useRef, useState } from './react.js'
+import { fetchHostProjectWorkspaceIds } from './api.js'
 import { ChevronIcon, HostIcon } from './icons.js'
 import type { Translate } from './locale.js'
 import { useHubData } from './store.js'
@@ -9,6 +10,16 @@ import { HOST_PICKER_CSS } from './style.js'
 import { workspaceLabel } from './util.js'
 
 const EMPTY_WORKSPACES: any[] = []
+const EMPTY_MATCHES: Record<string, string[]> = {}
+
+interface ProjectResolution {
+  projectPath: string
+  hostIdsKey: string
+  matches: Record<string, string[]>
+  pending: number
+}
+
+const EMPTY_RESOLUTION: ProjectResolution = { projectPath: '', hostIdsKey: '', matches: {}, pending: 0 }
 
 export interface HostWorkspaceGroup {
   key: string
@@ -72,11 +83,37 @@ export function HostPicker(props: HostPickerProps) {
     : 'ready'
   const hub = useHubData(hubStore)
   const hosts = Array.isArray(hub.hosts) ? hub.hosts : []
+  const currentWorkspace = workspaceItems.find((workspace: any) => workspace !== null
+    && workspace !== undefined
+    && typeof workspace.workspaceId === 'string'
+    && Array.isArray(workspace.sessionIds)
+    && sessionId !== undefined
+    && workspace.sessionIds.includes(sessionId))
+  const projectPath = currentWorkspace !== undefined && typeof currentWorkspace.path === 'string' && currentWorkspace.path !== ''
+    ? currentWorkspace.path
+    : null
+  const memberIds = workspaceMemberIds(currentWorkspace)
+  const projectMode = projectPath !== null || memberIds.length > 0
+  const needsMemberLookup = projectMode
+    && projectPath !== null
+    && memberIds.length === 0
+    && workspaceHostCount(currentWorkspace) > 1
+  const hostIdsKey = hosts
+    .map((host: any) => (host !== null && host !== undefined && typeof host.id === 'string' && host.id !== '' ? host.id : ''))
+    .filter((id: string) => id !== '')
+    .join('\n')
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const rootRef = useRef<any>(null)
+  const [resolution, setResolution] = useState<ProjectResolution>(EMPTY_RESOLUTION)
+  const resolutionCurrent = needsMemberLookup
+    && projectPath !== null
+    && resolution.projectPath === projectPath
+    && resolution.hostIdsKey === hostIdsKey
+  const resolvedMatches = resolutionCurrent ? resolution.matches : EMPTY_MATCHES
+  const resolving = needsMemberLookup && (!resolutionCurrent || resolution.pending > 0)
 
   useEffect(() => {
     if (!open) return undefined
@@ -101,17 +138,67 @@ export function HostPicker(props: HostPickerProps) {
     }
   }, [open])
 
+  useEffect(() => {
+    if (!needsMemberLookup || projectPath === null) {
+      setResolution(previous => (
+        previous.projectPath === '' && previous.hostIdsKey === '' && previous.pending === 0
+          && Object.keys(previous.matches).length === 0
+          ? previous
+          : EMPTY_RESOLUTION
+      ))
+      return undefined
+    }
+    const lookupHostIds: string[] = []
+    for (const id of hostIdsKey === '' ? [] : hostIdsKey.split('\n')) {
+      if (id !== '' && !lookupHostIds.includes(id)) lookupHostIds.push(id)
+    }
+    if (lookupHostIds.length === 0) {
+      setResolution({ projectPath, hostIdsKey, matches: {}, pending: 0 })
+      return undefined
+    }
+    let cancelled = false
+    let controller: AbortController | null = null
+    try {
+      if (typeof AbortController === 'function') controller = new AbortController()
+    } catch {
+      controller = null
+    }
+    const signal = controller === null ? undefined : controller.signal
+    setResolution({ projectPath, hostIdsKey, matches: {}, pending: lookupHostIds.length })
+    for (const hostId of lookupHostIds) {
+      void (async () => {
+        let ids: string[] = []
+        try {
+          const resolved = await fetchHostProjectWorkspaceIds(hostId, projectPath, signal)
+          if (Array.isArray(resolved)) ids = resolved
+        } catch {
+          ids = []
+        }
+        if (cancelled) return
+        setResolution(previous => {
+          if (previous.projectPath !== projectPath || previous.hostIdsKey !== hostIdsKey) return previous
+          return {
+            projectPath,
+            hostIdsKey,
+            matches: { ...previous.matches, [hostId]: ids },
+            pending: previous.pending > 0 ? previous.pending - 1 : 0,
+          }
+        })
+      })()
+    }
+    return () => {
+      cancelled = true
+      if (controller !== null) {
+        try { controller.abort() } catch {}
+      }
+    }
+  }, [hostIdsKey, projectPath, needsMemberLookup])
+
   if (!main) return null
   if (hosts.length === 0) return null
   if (hub.transportStale === true) return null
 
   const groups = buildHostGroups(hosts, workspaceItems, t)
-  const currentWorkspace = workspaceItems.find((workspace: any) => workspace !== null
-    && workspace !== undefined
-    && typeof workspace.workspaceId === 'string'
-    && Array.isArray(workspace.sessionIds)
-    && sessionId !== undefined
-    && workspace.sessionIds.includes(sessionId))
   const currentHostId = sessionId === undefined
     ? hostOfId(currentWorkspace?.workspaceId)
     : hostOfId(sessionId)
@@ -119,11 +206,6 @@ export function HostPicker(props: HostPickerProps) {
   const currentName = currentGroup !== undefined
     ? currentGroup.name
     : currentHostId !== null ? currentHostId : t('hostPicker.local')
-  const projectPath = currentWorkspace !== undefined && typeof currentWorkspace.path === 'string' && currentWorkspace.path !== ''
-    ? currentWorkspace.path
-    : null
-  const memberIds = workspaceMemberIds(currentWorkspace)
-  const projectMode = projectPath !== null || memberIds.length > 0
   const workspaceById = new Map<string, any>()
   for (const workspace of workspaceItems) {
     if (workspace === null || workspace === undefined || typeof workspace.workspaceId !== 'string') continue
@@ -175,6 +257,15 @@ export function HostPicker(props: HostPickerProps) {
       if (workspace === null || workspace === undefined || typeof workspace.workspaceId !== 'string') continue
       if (typeof workspace.path !== 'string' || workspace.path !== projectPath) continue
       if (!ids.includes(workspace.workspaceId)) ids.push(workspace.workspaceId)
+    }
+    if (group.hostId !== null) {
+      const resolved = resolvedMatches[group.hostId]
+      if (Array.isArray(resolved)) {
+        for (const id of resolved) {
+          if (typeof id !== 'string' || id === '') continue
+          if (!ids.includes(id)) ids.push(id)
+        }
+      }
     }
     return ids
   }
@@ -246,7 +337,9 @@ export function HostPicker(props: HostPickerProps) {
           'aria-expanded': matches.length > 1 ? expanded === group.key : undefined,
           disabled,
           title: matches.length === 0
-            ? workspacePhase !== 'ready' ? t('loading') : t('hostPicker.noProject')
+            ? workspacePhase !== 'ready' || (needsMemberLookup && resolving)
+              ? t('loading')
+              : t('hostPicker.noProject')
             : undefined,
           onClick: () => { selectProjectHost(group, matches) },
         },

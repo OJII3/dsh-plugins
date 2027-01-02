@@ -667,32 +667,29 @@ export function apply(ctx: TransportContext, config: Config = {}): void {
     }
   }
 
-  let transportScript: string | null = null
-  try {
-    const script = readFileSync(new URL('./transport-browser.js', import.meta.url), 'utf8')
+  ctx.on('webserver/index-inject', (table, peer) => {
+    if (peer?.principal?.kind !== 'owner') return
+    if (!Array.isArray(table)) return
+    let script: string
+    try {
+      script = readFileSync(new URL('./transport-browser.js', import.meta.url), 'utf8')
+    } catch (error) {
+      ctx.logger?.warn(`multi-host-hub-transport: could not read transport script: ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
     if (/<\/script/i.test(script)) {
       ctx.logger?.warn('multi-host-hub-transport: transport script contains </script; skipping injection')
-    } else {
-      transportScript = script
+      return
     }
-  } catch (error) {
-    ctx.logger?.warn(`multi-host-hub-transport: could not read transport script: ${error instanceof Error ? error.message : String(error)}`)
-  }
-  if (transportScript !== null) {
-    const script = transportScript
-    ctx.on('webserver/index-inject', (table, peer) => {
-      if (peer?.principal?.kind !== 'owner') return
-      if (!Array.isArray(table)) return
-      const projectMerge = ctx.get?.('multiHostProjectMerge')
-      const mergeEnabled = typeof projectMerge === 'object'
-        && projectMerge !== null
-        && (projectMerge as { enabled?: unknown }).enabled === true
-      const text = mergeEnabled
-        ? `globalThis[${JSON.stringify(PROJECT_MERGE_MARKER)}]=true;${script}`
-        : script
-      table.push({ kind: 'script', placement: 'head', text })
-    }, { prepend: true })
-  }
+    const projectMerge = ctx.get?.('multiHostProjectMerge')
+    const mergeEnabled = typeof projectMerge === 'object'
+      && projectMerge !== null
+      && (projectMerge as { enabled?: unknown }).enabled === true
+    const text = mergeEnabled
+      ? `globalThis[${JSON.stringify(PROJECT_MERGE_MARKER)}]=true;${script}`
+      : script
+    table.push({ kind: 'script', placement: 'head', text })
+  }, { prepend: true })
 
   function dispose(): void {
     disposed = true
