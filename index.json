@@ -10,8 +10,8 @@
         "en": "Coding utilities"
       },
       "description": {
-        "en": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code.",
-        "ja": "prune-comments-and-docs など、コーディングユーティリティコンポーネントを追加します。prune-comments-and-docs はコードを言い換えるだけのコメントやドキュメントのみを削除するスキルです。"
+        "en": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code, and github-actions, the skill for writing and maintaining GitHub Actions workflows.",
+        "ja": "prune-comments-and-docs や github-actions など、コーディングユーティリティコンポーネントを追加します。prune-comments-and-docs はコードを言い換えるだけのコメントやドキュメントのみを削除するスキルで、github-actions は GitHub Actions ワークフローを作成・保守するスキルです。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNMTMgNy41IDUuNSAxOCAxMyAyOC41IiBzdHJva2U9IiMwRUE1RTkiIHN0cm9rZS13aWR0aD0iMi4yIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNMjMgNy41IDMwLjUgMTggMjMgMjguNSIgc3Ryb2tlPSIjMEVBNUU5IiBzdHJva2Utd2lkdGg9IjIuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPHBhdGggZD0iTTIwIDEwLjUgMTYgMjUuNSIgc3Ryb2tlPSIjRjU5RTBCIiBzdHJva2Utd2lkdGg9IjIuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo=",
       "author": "OJII3",
@@ -26,6 +26,10 @@
           "utilities",
           "coding-utilities",
           "prune-comments-and-docs",
+          "github-actions",
+          "github",
+          "actions",
+          "ci",
           "comments",
           "documentation",
           "docs",
@@ -38,11 +42,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798878985,
+          "publishTimestamp": 1798880074,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "6f3408af6ac2ed5def3c2cc5e7b9f11b00c64844",
+            "commit": "66867b43c45070e9660085913953c21b92a4d454",
             "path": "plugins/coding-utilities"
           },
           "engines": {
