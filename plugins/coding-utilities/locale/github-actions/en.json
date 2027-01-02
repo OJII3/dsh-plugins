@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "GitHub Actions",
+    "description": "Adds the github-actions skill, invoked with /github-actions in a session. It writes and maintains GitHub Actions workflows, keeps action versions current, and locks dependencies with gh actions-lock."
+  }
+}

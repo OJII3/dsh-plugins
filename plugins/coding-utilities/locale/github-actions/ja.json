@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "github-actions スキルを追加します。セッションで /github-actions と入力して呼び出します。GitHub Actions ワークフローを作成・保守し、アクションのバージョンを最新に保ち、gh actions-lock で依存関係をロックします。"
+  }
+}
