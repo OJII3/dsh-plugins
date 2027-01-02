@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "prune-comments-and-docs スキルを追加します。セッションで /prune-comments-and-docs と入力して呼び出します。コードを言い換えるだけのコメントやドキュメントのみを削除し、ファイルを編集するのは呼び出したときだけです。"
+  }
+}

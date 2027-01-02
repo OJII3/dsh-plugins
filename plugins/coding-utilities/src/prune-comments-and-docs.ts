@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url'
 const PROVIDER_NAME = 'prune-comments-and-docs'
 const FALLBACK_NAME = 'prune-comments-and-docs'
 const FALLBACK_DESCRIPTION = 'Removes comments and documentation that only restate the code.'
-const SKILL_URL = new URL('../assets/SKILL.md', import.meta.url)
+const SKILL_URL = new URL('../assets/prune-comments-and-docs/SKILL.md', import.meta.url)
 const SKILL_PATH = fileURLToPath(SKILL_URL)
 const RESOURCE_BASE = {
   kind: 'directory',
-  path: fileURLToPath(new URL('../assets/', import.meta.url)),
+  path: fileURLToPath(new URL('../assets/prune-comments-and-docs/', import.meta.url)),
 }
 const INVOCATION = { modelInvocable: true, userInvocable: true }
 

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Coding utilities",
+    "description": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code."
+  }
+}

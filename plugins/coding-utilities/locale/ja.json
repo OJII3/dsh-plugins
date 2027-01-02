@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "prune-comments-and-docs など、コーディングユーティリティコンポーネントを追加します。prune-comments-and-docs はコードを言い換えるだけのコメントやドキュメントのみを削除するスキルです。"
+  }
+}
