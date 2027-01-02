@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Multi-host push notifications",
+    "title": "PWA push notifications",
     "description": "Sends Web Push notifications when the main agent finishes or needs input, including remote hosts via Multi-host hub. Replaces the built-in Session notifications row and works in the mobile PWA while closed."
   }
 }

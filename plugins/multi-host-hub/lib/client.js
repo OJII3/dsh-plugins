@@ -2448,8 +2448,8 @@ const en = {
 	"hostPicker.defaultFailed": "Could not create a default workspace on this host."
 };
 const ja = {
-	panel: "マルチホストハブ",
-	title: "マルチホストハブ",
+	panel: "Multi-host hub",
+	title: "Multi-host hub",
 	refresh: "更新",
 	refreshing: "更新中…",
 	backToConversation: "会話に戻る",
@@ -2457,7 +2457,7 @@ const ja = {
 	loadError: "ハブを読み込めませんでした。",
 	retry: "再試行",
 	"noHosts.title": "ホストが登録されていません",
-	"noHosts.body": "「マルチホストハブ」のホストページで DSH ホストの URL と認証トークンを追加すると、このサイドバーにそのワークスペースとセッションが表示されます。",
+	"noHosts.body": "「Multi-host hub」のホストページで DSH ホストの URL と認証トークンを追加すると、このサイドバーにそのワークスペースとセッションが表示されます。",
 	openHosts: "ホストを開く",
 	"host.notificationsUnavailable": "通知を取得できません",
 	"project.noProject": "プロジェクトなし",
@@ -2471,7 +2471,7 @@ const ja = {
 	"workspaces.add": "ワークスペースを追加",
 	"workspaces.refresh": "更新",
 	"workspaces.empty": "ワークスペースはまだありません",
-	"workspaces.emptyHint": "ワークスペースを追加してセッションを開始するか、マルチホストハブでホストを管理します。",
+	"workspaces.emptyHint": "ワークスペースを追加してセッションを開始するか、Multi-host hubでホストを管理します。",
 	"workspaces.defaultName": "デフォルトワークスペース",
 	"workspaces.ungrouped": "未分類",
 	"workspaces.newSession": "新しいセッション",
@@ -2527,7 +2527,7 @@ const ja = {
 	"hosts.error.notFound": "ホストは存在しません。更新してからもう一度お試しください。",
 	"hosts.error.storage": "ホスト設定を保存できませんでした。もう一度お試しください。",
 	"hosts.error.generic": "ホスト設定が受け付けられませんでした。",
-	"error.access-required": "Cloudflare Access へのサインインが必要です。「マルチホストハブ」のホストページでこのホストにサインインしてください。",
+	"error.access-required": "Cloudflare Access へのサインインが必要です。「Multi-host hub」のホストページでこのホストにサインインしてください。",
 	"error.auth-failed": "ホストが認証トークンを拒否しました。",
 	"error.timeout": "ホストが時間内に応答しませんでした。",
 	"error.unreachable": "ホストに接続できませんでした。",

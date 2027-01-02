@@ -7,8 +7,7 @@
     {
       "name": "@ojii3/dsh-plugin-llm-providers",
       "title": {
-        "en": "LLM providers",
-        "ja": "LLM プロバイダー"
+        "en": "LLM providers"
       },
       "description": {
         "en": "Adds the ChatGPT LLM provider component: a ChatGPT provider card using the built-in Sign in with ChatGPT flow.",
@@ -53,8 +52,7 @@
     {
       "name": "@ojii3/dsh-plugin-mobile-sidebar",
       "title": {
-        "en": "Mobile sidebar gestures",
-        "ja": "モバイルサイドバースワイプ"
+        "en": "Mobile sidebar gestures"
       },
       "description": {
         "en": "Adds touch gestures to the Web UI: swipe right on the main content to open the left sidebar and left on the sidebar to close it. On phones the drawer fills the frame and cannot be closed by tapping the mask.",
@@ -96,12 +94,11 @@
     {
       "name": "@ojii3/dsh-plugin-multi-host-hub",
       "title": {
-        "en": "Multi-host hub",
-        "ja": "マルチホストハブ"
+        "en": "Multi-host hub"
       },
       "description": {
         "en": "Adds a Multi-host hub entry to the left sidebar for registering DSH hosts and integrates their remote workspaces and sessions into the sidebar. Hosts behind Cloudflare Access need manual Managed OAuth setup, and remote workspace creation is unsupported.",
-        "ja": "左サイドバーに DSH ホストを登録する「マルチホストハブ」の項目を追加し、リモートのワークスペースとセッションをサイドバーに統合します。Cloudflare Access 配下のホストは Managed OAuth の手動設定が必要で、リモートでのワークスペース作成には対応していません。"
+        "ja": "左サイドバーに DSH ホストを登録する「Multi-host hub」の項目を追加し、リモートのワークスペースとセッションをサイドバーに統合します。Cloudflare Access 配下のホストは Managed OAuth の手動設定が必要で、リモートでのワークスペース作成には対応していません。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2Ij4KICA8cGF0aCBkPSJNMTggMTggOC42IDEwTTE4IDE4IDI3LjQgMTBNMTggMThWMjgiIHN0cm9rZT0iIzI0N2JiZiIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTgiIHI9IjQuNiIgZmlsbD0iIzI0N2JiZiIvPgogIDxjaXJjbGUgY3g9IjgiIGN5PSI5LjQiIHI9IjMuMiIgZmlsbD0iIzdmYjJkYyIvPgogIDxjaXJjbGUgY3g9IjI4IiBjeT0iOS40IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI5IiByPSIzLjIiIGZpbGw9IiM3ZmIyZGMiLz4KPC9zdmc+Cg==",
       "author": "OJII3",
@@ -224,12 +221,11 @@
     {
       "name": "@ojii3/dsh-plugin-pwa-push",
       "title": {
-        "en": "Multi-host push notifications",
-        "ja": "マルチホスト PWA 通知"
+        "en": "PWA push notifications"
       },
       "description": {
         "en": "Sends Web Push notifications when the main agent finishes or needs input, including remote hosts via Multi-host hub. Replaces the built-in Session notifications row and works in the mobile PWA while closed.",
-        "ja": "メインエージェントの完了時や入力待ちの際に、マルチホストハブ経由のリモートホストも含めて Web Push 通知を送ります。組み込みの「セッション通知」行を置き換え、アプリを閉じていてもモバイル PWA で動作します。"
+        "ja": "メインエージェントの完了時や入力待ちの際に、Multi-host hub経由のリモートホストも含めて Web Push 通知を送ります。組み込みの「セッション通知」行を置き換え、アプリを閉じていてもモバイル PWA で動作します。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cmVjdCB4PSI5LjUiIHk9IjUiIHdpZHRoPSIxNyIgaGVpZ2h0PSIyNiIgcng9IjMuMiIgc3Ryb2tlPSIjNEQ2QkZFIiBzdHJva2Utd2lkdGg9IjEuOCIvPgogIDxwYXRoIGQ9Ik0xNCAxMi41aDhNMTQgMTYuNWg4IiBzdHJva2U9IiM3Rjk1RkYiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIxOCIgY3k9IjI0LjUiIHI9IjEuNyIgZmlsbD0iIzRENkJGRSIvPgogIDxwYXRoIGQ9Ik0yNS41IDguMmE3LjIgNy4yIDAgMCAxIDMuNyAzLjkiIHN0cm9rZT0iIzRENkJGRSIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0yNS4yIDQuOGExMC43IDEwLjcgMCAwIDEgNi4yIDYiIHN0cm9rZT0iIzdGOTVGRiIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K",
       "author": "OJII3",

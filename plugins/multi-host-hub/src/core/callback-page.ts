@@ -42,9 +42,9 @@ const CALLBACK_TEXT: Record<Locale, CallbackText> = {
   },
   ja: {
     okTitle: 'Cloudflare Access に接続しました',
-    okBody: 'このタブを閉じてマルチホストハブに戻ってください。',
+    okBody: 'このタブを閉じてMulti-host hubに戻ってください。',
     errorTitle: 'Cloudflare Access のサインインに失敗しました',
-    errorBody: 'マルチホストハブに戻ってもう一度お試しください。',
+    errorBody: 'Multi-host hubに戻ってもう一度お試しください。',
     reasons: {
       'oauth-expired': 'サインインの有効期限が切れました。ハブからもう一度サインインしてください。',
       'oauth-denied': 'Cloudflare Access によりサインインが拒否されました。',

@@ -1,7 +1,6 @@
 {
   "meta": {
-    "title": "マルチホストハブ",
-    "description": "左サイドバーに DSH ホストを登録する「マルチホストハブ」の項目を追加し、リモートのワークスペースとセッションをサイドバーに統合します。Cloudflare Access 配下のホストは Managed OAuth の手動設定が必要で、リモートでのワークスペース作成には対応していません。",
+    "description": "左サイドバーに DSH ホストを登録する「Multi-host hub」の項目を追加し、リモートのワークスペースとセッションをサイドバーに統合します。Cloudflare Access 配下のホストは Managed OAuth の手動設定が必要で、リモートでのワークスペース作成には対応していません。",
     "detail": "docs/DETAIL.ja.md"
   }
 }

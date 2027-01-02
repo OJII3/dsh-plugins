@@ -4,7 +4,7 @@ import { Config as ProviderConfig, apply as applyProvider, inject } from '@deeps
 import type { ProviderRowConfig } from '@deepseek-ai/dsh-llm-pi-ai'
 
 export { inject }
-export const name = 'chatgpt-provider'
+export const name = 'chatgpt'
 
 // The Models page recognizes a pi-ai provider row only when the row's schema
 // carries exactly the profile fields. The shipped provider row also declares
