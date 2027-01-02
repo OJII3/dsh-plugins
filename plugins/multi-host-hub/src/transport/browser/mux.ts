@@ -1,6 +1,6 @@
 import { syntheticEventId } from '../../protocol/ids.js'
 import { PROJECT_MERGE_MARKER, ROUTE_PATHS } from '../../protocol/routes.js'
-import { WORKSPACE_HOST_COUNT_FIELD } from '../../protocol/workspace-merge.js'
+import { WORKSPACE_HOST_COUNT_FIELD, WORKSPACE_MEMBER_IDS_FIELD } from '../../protocol/workspace-merge.js'
 import {
   REMOTE_EVENT_STREAM_ENDPOINT,
   REMOTE_EVENT_STREAM_PAYLOAD,
@@ -916,8 +916,14 @@ export function createMuxSocket(context: TransportContext, WebSocketImpl: WebSoc
       createdAt = earlierIso(createdAt, member.createdAt)
       updatedAt = laterIso(updatedAt, member.updatedAt)
     }
+    const memberIds: string[] = []
+    for (const member of members) {
+      if (typeof member.workspaceId !== 'string' || member.workspaceId === '') continue
+      if (!memberIds.includes(member.workspaceId)) memberIds.push(member.workspaceId)
+    }
     const merged: Record<string, unknown> = { ...representative, sessionIds }
     if (hostCount > 1) merged[WORKSPACE_HOST_COUNT_FIELD] = hostCount
+    if (memberIds.length > 1) merged[WORKSPACE_MEMBER_IDS_FIELD] = memberIds
     if (createdAt !== undefined) merged.createdAt = createdAt
     if (updatedAt !== undefined) merged.updatedAt = updatedAt
     return merged as unknown as WorkspaceView

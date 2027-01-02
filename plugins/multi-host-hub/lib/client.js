@@ -130,6 +130,28 @@ async function postSessionAction(hostId, sessionId, action, extra) {
 	});
 }
 
+// src/protocol/workspace-merge.ts
+const WORKSPACE_HOST_COUNT_FIELD = "multiHostHubHostCount";
+function workspaceHostCount(view) {
+	if (view === null || typeof view !== "object") return 1;
+	const value = view[WORKSPACE_HOST_COUNT_FIELD];
+	if (typeof value !== "number" || !Number.isFinite(value) || value <= 1) return 1;
+	return Math.floor(value);
+}
+const WORKSPACE_MEMBER_IDS_FIELD = "multiHostHubWorkspaceIds";
+function workspaceMemberIds(view) {
+	if (view === null || typeof view !== "object") return [];
+	const value = view[WORKSPACE_MEMBER_IDS_FIELD];
+	if (!Array.isArray(value)) return [];
+	const ids = [];
+	for (const id of value) {
+		if (typeof id !== "string" || id === "") continue;
+		if (ids.includes(id)) continue;
+		ids.push(id);
+	}
+	return ids;
+}
+
 // src/ui/react.ts
 const h = react.createElement;
 const Fragment = react.Fragment;
@@ -1876,6 +1898,10 @@ function buildHostGroups(hosts, workspaces, t) {
 	}
 	return groups;
 }
+function hostOfId(id) {
+	const parsed = parseVirtualSessionId(id);
+	return parsed === null ? null : parsed.hostId;
+}
 function HostPicker(props) {
 	const { t, sessionId, hubStore, openWorkspaceOnHost, initializeHostWorkspace } = props;
 	const useSessionRetainInfo = props.useSessionRetainInfo;
@@ -1917,21 +1943,28 @@ function HostPicker(props) {
 	if (hub.transportStale === true) return null;
 	const groups = buildHostGroups(hosts, workspaceItems, t);
 	const currentWorkspace = workspaceItems.find((workspace) => workspace !== null && workspace !== void 0 && typeof workspace.workspaceId === "string" && Array.isArray(workspace.sessionIds) && sessionId !== void 0 && workspace.sessionIds.includes(sessionId));
-	const parsedCurrent = currentWorkspace === void 0 ? null : parseVirtualSessionId(currentWorkspace.workspaceId);
-	const currentHostId = parsedCurrent === null ? null : parsedCurrent.hostId;
+	const currentHostId = sessionId === void 0 ? hostOfId(currentWorkspace?.workspaceId) : hostOfId(sessionId);
 	const currentGroup = groups.find((group) => group.hostId === currentHostId);
 	const currentName = currentGroup !== void 0 ? currentGroup.name : currentHostId !== null ? currentHostId : t("hostPicker.local");
+	const projectPath = currentWorkspace !== void 0 && typeof currentWorkspace.path === "string" && currentWorkspace.path !== "" ? currentWorkspace.path : null;
+	const memberIds = workspaceMemberIds(currentWorkspace);
+	const projectMode = projectPath !== null || memberIds.length > 0;
+	const workspaceById = /* @__PURE__ */ new Map();
+	for (const workspace of workspaceItems) {
+		if (workspace === null || workspace === void 0 || typeof workspace.workspaceId !== "string") continue;
+		workspaceById.set(workspace.workspaceId, workspace);
+	}
 	const close = () => {
 		setOpen(false);
 		setExpanded(null);
 		setError(null);
 	};
-	const openTarget = async (workspaceId) => {
+	const openTarget = async (workspaceId, path) => {
 		if (busy || typeof openWorkspaceOnHost !== "function") return;
 		setBusy(true);
 		setError(null);
 		try {
-			await openWorkspaceOnHost(workspaceId, sessionId);
+			await openWorkspaceOnHost(workspaceId, sessionId, path);
 			close();
 		} catch (error) {
 			try {
@@ -1948,6 +1981,30 @@ function HostPicker(props) {
 		if (group.workspaces.length === 1) {
 			const only = group.workspaces[0];
 			if (only !== void 0 && typeof only.workspaceId === "string") openTarget(only.workspaceId);
+			return;
+		}
+		setExpanded((previous) => previous === group.key ? null : group.key);
+	};
+	const projectMatches = (group) => {
+		const ids = [];
+		if (memberIds.length > 0) {
+			for (const id of memberIds) if (hostOfId(id) === group.hostId && !ids.includes(id)) ids.push(id);
+			return ids;
+		}
+		if (projectPath === null) return ids;
+		for (const workspace of group.workspaces) {
+			if (workspace === null || workspace === void 0 || typeof workspace.workspaceId !== "string") continue;
+			if (typeof workspace.path !== "string" || workspace.path !== projectPath) continue;
+			if (!ids.includes(workspace.workspaceId)) ids.push(workspace.workspaceId);
+		}
+		return ids;
+	};
+	const selectProjectHost = (group, matches) => {
+		if (busy || matches.length === 0 || group.hostId === currentHostId) return;
+		setError(null);
+		if (matches.length === 1) {
+			const only = matches[0];
+			if (only !== void 0) openTarget(only, projectPath ?? void 0);
 			return;
 		}
 		setExpanded((previous) => previous === group.key ? null : group.key);
@@ -1977,37 +2034,68 @@ function HostPicker(props) {
 		className: "mhp-error",
 		role: "alert"
 	}, error) : null;
-	const groupNodes = groups.map((group) => h("div", {
-		key: group.key,
-		className: "mhp-group"
-	}, h("button", {
-		type: "button",
-		className: `mhp-host-row${group.hostId === currentHostId ? " mhp-current" : ""}`,
-		"aria-expanded": group.workspaces.length === 1 ? void 0 : expanded === group.key,
-		disabled: busy,
-		onClick: () => {
-			selectHost(group);
+	const workspaceRow = (workspace, fallbackPath) => {
+		const workspaceId = workspace !== null && workspace !== void 0 && typeof workspace.workspaceId === "string" ? workspace.workspaceId : "";
+		return h("button", {
+			key: workspaceId !== "" ? workspaceId : `mhp-path:${String(fallbackPath ?? "")}`,
+			type: "button",
+			className: `mhp-workspace-row${workspaceId !== "" && workspaceId === currentWorkspace?.workspaceId ? " mhp-current" : ""}`,
+			disabled: busy,
+			title: typeof workspace?.path === "string" ? workspace.path : void 0,
+			onClick: () => {
+				openTarget(workspaceId, fallbackPath ?? void 0);
+			}
+		}, h("span", { className: "mhp-workspace-title" }, workspaceLabel(workspace, t)), typeof workspace?.path === "string" && workspace.path !== "" ? h("span", { className: "mhp-workspace-path" }, workspace.path) : null);
+	};
+	const groupNode = (group) => {
+		if (projectMode) {
+			const matches = projectMatches(group);
+			const isCurrent = group.hostId === currentHostId;
+			const disabled = busy || isCurrent || matches.length === 0;
+			return h("div", {
+				key: group.key,
+				className: "mhp-group"
+			}, h("button", {
+				type: "button",
+				className: `mhp-host-row${isCurrent ? " mhp-current" : ""}`,
+				"aria-expanded": matches.length > 1 ? expanded === group.key : void 0,
+				disabled,
+				title: matches.length === 0 ? workspacePhase !== "ready" ? t("loading") : t("hostPicker.noProject") : void 0,
+				onClick: () => {
+					selectProjectHost(group, matches);
+				}
+			}, h("span", { className: "mhp-host-name" }, group.name)), h("div", {
+				className: "mhp-workspaces",
+				hidden: expanded !== group.key
+			}, matches.length > 1 ? matches.map((workspaceId) => workspaceRow(workspaceById.get(workspaceId) ?? {
+				workspaceId,
+				path: projectPath ?? void 0
+			}, projectPath)) : null));
 		}
-	}, h("span", { className: "mhp-host-name" }, group.name), h("span", { className: "mhp-host-count" }, String(group.workspaces.length))), h("div", {
-		className: "mhp-workspaces",
-		hidden: expanded !== group.key
-	}, group.workspaces.length === 0 ? workspacePhase !== "ready" ? h("p", { className: "mhp-empty-text" }, t("loading")) : h("div", { className: "mhp-empty" }, h("p", { className: "mhp-empty-text" }, t("hostPicker.noWorkspaces")), h("button", {
-		type: "button",
-		className: "mhp-action",
-		disabled: busy,
-		onClick: () => {
-			createDefault(group);
-		}
-	}, t("hostPicker.createDefault"))) : group.workspaces.map((workspace) => h("button", {
-		key: workspace.workspaceId,
-		type: "button",
-		className: `mhp-workspace-row${workspace.workspaceId === currentWorkspace?.workspaceId ? " mhp-current" : ""}`,
-		disabled: busy,
-		title: typeof workspace.path === "string" ? workspace.path : void 0,
-		onClick: () => {
-			openTarget(workspace.workspaceId);
-		}
-	}, h("span", { className: "mhp-workspace-title" }, workspaceLabel(workspace, t)), typeof workspace.path === "string" && workspace.path !== "" ? h("span", { className: "mhp-workspace-path" }, workspace.path) : null)))));
+		return h("div", {
+			key: group.key,
+			className: "mhp-group"
+		}, h("button", {
+			type: "button",
+			className: `mhp-host-row${group.hostId === currentHostId ? " mhp-current" : ""}`,
+			"aria-expanded": group.workspaces.length === 1 ? void 0 : expanded === group.key,
+			disabled: busy,
+			onClick: () => {
+				selectHost(group);
+			}
+		}, h("span", { className: "mhp-host-name" }, group.name), h("span", { className: "mhp-host-count" }, String(group.workspaces.length))), h("div", {
+			className: "mhp-workspaces",
+			hidden: expanded !== group.key
+		}, group.workspaces.length === 0 ? workspacePhase !== "ready" ? h("p", { className: "mhp-empty-text" }, t("loading")) : h("div", { className: "mhp-empty" }, h("p", { className: "mhp-empty-text" }, t("hostPicker.noWorkspaces")), h("button", {
+			type: "button",
+			className: "mhp-action",
+			disabled: busy,
+			onClick: () => {
+				createDefault(group);
+			}
+		}, t("hostPicker.createDefault"))) : group.workspaces.map((workspace) => workspaceRow(workspace, null))));
+	};
+	const groupNodes = groups.map(groupNode);
 	return h(Fragment, null, h("style", null, HOST_PICKER_CSS), h("div", {
 		className: "mhp-root",
 		ref: rootRef
@@ -2153,6 +2241,7 @@ const en = {
 	"hostPicker.menu": "Choose host",
 	"hostPicker.local": "Local",
 	"hostPicker.noWorkspaces": "No workspaces on this host",
+	"hostPicker.noProject": "This project is not on this host",
 	"hostPicker.createDefault": "Create default workspace",
 	"hostPicker.error": "Could not switch to this host.",
 	"hostPicker.defaultFailed": "Could not create a default workspace on this host."
@@ -2267,6 +2356,7 @@ const ja = {
 	"hostPicker.menu": "ホストを選択",
 	"hostPicker.local": "ローカル",
 	"hostPicker.noWorkspaces": "このホストにはワークスペースがありません",
+	"hostPicker.noProject": "このホストにこのプロジェクトはありません",
 	"hostPicker.createDefault": "デフォルトワークスペースを作成",
 	"hostPicker.error": "このホストに切り替えられませんでした。",
 	"hostPicker.defaultFailed": "このホストにデフォルトワークスペースを作成できませんでした。"
@@ -2757,15 +2847,6 @@ function HubPage(props) {
 		loading,
 		onChanged: hostsChanged
 	}))));
-}
-
-// src/protocol/workspace-merge.ts
-const WORKSPACE_HOST_COUNT_FIELD = "multiHostHubHostCount";
-function workspaceHostCount(view) {
-	if (view === null || typeof view !== "object") return 1;
-	const value = view[WORKSPACE_HOST_COUNT_FIELD];
-	if (typeof value !== "number" || !Number.isFinite(value) || value <= 1) return 1;
-	return Math.floor(value);
 }
 
 // src/ui/merged-badge.ts
@@ -4300,11 +4381,114 @@ function apply(ctx) {
 			for (const id of attachmentIds) from.removeAttachment(id);
 		} catch {}
 	};
-	const openWorkspaceOnHost = async (workspaceId, fromSessionId) => {
+	const workspaceSnapshot = () => {
+		if (workspaces === void 0 || workspaces === null) return null;
+		const list = workspaces.list;
+		if (list === void 0 || list === null || typeof list.getSnapshot !== "function") return null;
+		try {
+			return list.getSnapshot();
+		} catch {
+			return null;
+		}
+	};
+	const workspaceIsListed = (workspaceId) => {
+		const snapshot = workspaceSnapshot();
+		return snapshot !== null && snapshot !== void 0 && Array.isArray(snapshot.items) && snapshot.items.some((item) => item !== null && item !== void 0 && item.workspaceId === workspaceId);
+	};
+	const archivedSessionIds = () => {
+		const snapshot = workspaceSnapshot();
+		return new Set(snapshot !== null && snapshot !== void 0 && Array.isArray(snapshot.archivedSessionIds) ? snapshot.archivedSessionIds.filter((id) => typeof id === "string") : []);
+	};
+	const reusableBlankSession = (hostId, path, archived) => {
+		if (path === void 0 || path === "") return void 0;
+		if (sessions === void 0 || sessions === null || sessions.list === void 0 || sessions.list === null) return void 0;
+		if (typeof sessions.list.getSnapshot !== "function") return void 0;
+		let snapshot = null;
+		try {
+			snapshot = sessions.list.getSnapshot();
+		} catch {
+			return;
+		}
+		if (!isObject(snapshot) || !isObject(snapshot.byId)) return void 0;
+		const ids = Array.isArray(snapshot.ids) ? snapshot.ids : Object.keys(snapshot.byId);
+		for (const id of ids) {
+			if (typeof id !== "string" || id === "" || archived.has(id)) continue;
+			const summary = snapshot.byId[id];
+			if (!isObject(summary) || summary.blank !== true) continue;
+			if (typeof summary.cwd !== "string" || summary.cwd !== path) continue;
+			const parsed = parseVirtualSessionId(id);
+			if ((parsed === null ? null : parsed.hostId) !== hostId) continue;
+			return id;
+		}
+	};
+	const beginNavigation = () => {
+		const layout = ctx.layout;
+		if (layout === void 0 || layout === null || typeof layout.beginNavigation !== "function") return void 0;
+		try {
+			const signal = layout.beginNavigation();
+			return signal !== void 0 && signal !== null && typeof signal.aborted === "boolean" ? signal : void 0;
+		} catch {
+			return;
+		}
+	};
+	const retainSourceSession = (fromSessionId) => {
+		if (fromSessionId === void 0 || fromSessionId === "") return void 0;
+		if (sessions === void 0 || sessions === null || typeof sessions.retain !== "function") return void 0;
+		try {
+			const reference = sessions.retain(fromSessionId, {
+				source: "multiHostHubTransfer",
+				connection: false
+			});
+			return reference !== void 0 && reference !== null && typeof reference.release === "function" ? reference : void 0;
+		} catch {
+			return;
+		}
+	};
+	const releaseReference = (reference) => {
+		if (reference === void 0) return;
+		try {
+			reference.release();
+		} catch {}
+	};
+	const openMemberWorkspace = async (workspaceId, hostId, path, fromSessionId, moveDraftTo) => {
+		if (sessions === void 0 || sessions === null || typeof sessions.create !== "function") return false;
+		if (uiWorkspace === void 0 || uiWorkspace === null || typeof uiWorkspace.openSession !== "function") return false;
+		const navigation = beginNavigation();
+		const source = retainSourceSession(fromSessionId);
+		try {
+			const reuse = reusableBlankSession(hostId, path, archivedSessionIds());
+			const created = await sessions.create(reuse === void 0 ? { workspaceId } : {
+				workspaceId,
+				sessionId: reuse
+			});
+			const toSessionId = typeof created === "string" ? created : "";
+			if (toSessionId === "") return false;
+			if (navigation !== void 0 && navigation.aborted === true) return true;
+			uiWorkspace.openSession(toSessionId);
+			moveDraftTo(toSessionId);
+			return true;
+		} finally {
+			releaseReference(source);
+		}
+	};
+	const openWorkspaceOnHost = async (workspaceId, fromSessionId, path) => {
 		if (uiWorkspace === void 0 || uiWorkspace === null || typeof uiWorkspace.openWorkspace !== "function") throw new Error("uiWorkspace is unavailable");
-		await uiWorkspace.openWorkspace(workspaceId, (toSessionId) => {
+		const moveDraftTo = (toSessionId) => {
 			moveDraft(fromSessionId, toSessionId);
-		});
+		};
+		const parsed = parseVirtualSessionId(workspaceId);
+		if (parsed !== null && !workspaceIsListed(workspaceId)) {
+			try {
+				if (await openMemberWorkspace(workspaceId, parsed.hostId, path, fromSessionId, moveDraftTo)) return;
+			} catch (error) {
+				try {
+					console.warn("multi-host-hub: could not open the host workspace session:", error);
+				} catch {}
+				throw error;
+			}
+			throw new Error(`multi-host-hub: could not open the merged member workspace ${workspaceId}`);
+		}
+		await uiWorkspace.openWorkspace(workspaceId, moveDraftTo);
 	};
 	const markRemoteRead = (hostId, sessionId, refresh = false, attemptKey) => {
 		if (typeof hostId !== "string" || hostId === "" || typeof sessionId !== "string" || sessionId === "") return;

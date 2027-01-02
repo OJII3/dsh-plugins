@@ -1,4 +1,5 @@
 import { parseVirtualSessionId } from '../protocol/ids.js'
+import { workspaceMemberIds } from '../protocol/workspace-merge.js'
 import { Fragment, h, useEffect, useRef, useState } from './react.js'
 import { ChevronIcon, HostIcon } from './icons.js'
 import type { Translate } from './locale.js'
@@ -41,13 +42,18 @@ export function buildHostGroups(hosts: HostListEntry[], workspaces: any[], t: Tr
   return groups
 }
 
+function hostOfId(id: unknown): string | null {
+  const parsed = parseVirtualSessionId(id)
+  return parsed === null ? null : parsed.hostId
+}
+
 export interface HostPickerProps {
   t: Translate
   sessionId?: string
   useSessionRetainInfo?: (selector: (info: any) => any) => any
   useWorkspaces?: (selector: (state: any) => any) => any
   hubStore?: HubStore
-  openWorkspaceOnHost?: (workspaceId: string, fromSessionId?: string) => Promise<void>
+  openWorkspaceOnHost?: (workspaceId: string, fromSessionId?: string, path?: string) => Promise<void>
   initializeHostWorkspace?: (hostId: string | null) => Promise<string | null>
 }
 
@@ -106,12 +112,23 @@ export function HostPicker(props: HostPickerProps) {
     && Array.isArray(workspace.sessionIds)
     && sessionId !== undefined
     && workspace.sessionIds.includes(sessionId))
-  const parsedCurrent = currentWorkspace === undefined ? null : parseVirtualSessionId(currentWorkspace.workspaceId)
-  const currentHostId = parsedCurrent === null ? null : parsedCurrent.hostId
+  const currentHostId = sessionId === undefined
+    ? hostOfId(currentWorkspace?.workspaceId)
+    : hostOfId(sessionId)
   const currentGroup = groups.find(group => group.hostId === currentHostId)
   const currentName = currentGroup !== undefined
     ? currentGroup.name
     : currentHostId !== null ? currentHostId : t('hostPicker.local')
+  const projectPath = currentWorkspace !== undefined && typeof currentWorkspace.path === 'string' && currentWorkspace.path !== ''
+    ? currentWorkspace.path
+    : null
+  const memberIds = workspaceMemberIds(currentWorkspace)
+  const projectMode = projectPath !== null || memberIds.length > 0
+  const workspaceById = new Map<string, any>()
+  for (const workspace of workspaceItems) {
+    if (workspace === null || workspace === undefined || typeof workspace.workspaceId !== 'string') continue
+    workspaceById.set(workspace.workspaceId, workspace)
+  }
 
   const close = () => {
     setOpen(false)
@@ -119,12 +136,12 @@ export function HostPicker(props: HostPickerProps) {
     setError(null)
   }
 
-  const openTarget = async (workspaceId: string) => {
+  const openTarget = async (workspaceId: string, path?: string) => {
     if (busy || typeof openWorkspaceOnHost !== 'function') return
     setBusy(true)
     setError(null)
     try {
-      await openWorkspaceOnHost(workspaceId, sessionId)
+      await openWorkspaceOnHost(workspaceId, sessionId, path)
       close()
     } catch (error) {
       try { console.warn('multi-host-hub: could not open host workspace:', error) } catch {}
@@ -140,6 +157,34 @@ export function HostPicker(props: HostPickerProps) {
     if (group.workspaces.length === 1) {
       const only = group.workspaces[0]
       if (only !== undefined && typeof only.workspaceId === 'string') void openTarget(only.workspaceId)
+      return
+    }
+    setExpanded(previous => (previous === group.key ? null : group.key))
+  }
+
+  const projectMatches = (group: HostWorkspaceGroup): string[] => {
+    const ids: string[] = []
+    if (memberIds.length > 0) {
+      for (const id of memberIds) {
+        if (hostOfId(id) === group.hostId && !ids.includes(id)) ids.push(id)
+      }
+      return ids
+    }
+    if (projectPath === null) return ids
+    for (const workspace of group.workspaces) {
+      if (workspace === null || workspace === undefined || typeof workspace.workspaceId !== 'string') continue
+      if (typeof workspace.path !== 'string' || workspace.path !== projectPath) continue
+      if (!ids.includes(workspace.workspaceId)) ids.push(workspace.workspaceId)
+    }
+    return ids
+  }
+
+  const selectProjectHost = (group: HostWorkspaceGroup, matches: string[]) => {
+    if (busy || matches.length === 0 || group.hostId === currentHostId) return
+    setError(null)
+    if (matches.length === 1) {
+      const only = matches[0]
+      if (only !== undefined) void openTarget(only, projectPath ?? undefined)
       return
     }
     setExpanded(previous => (previous === group.key ? null : group.key))
@@ -171,40 +216,74 @@ export function HostPicker(props: HostPickerProps) {
     ? h('p', { className: 'mhp-error', role: 'alert' }, error)
     : null
 
-  const groupNodes = groups.map(group => h('div', { key: group.key, className: 'mhp-group' },
-    h('button', {
+  const workspaceRow = (workspace: any, fallbackPath: string | null) => {
+    const workspaceId = workspace !== null && workspace !== undefined && typeof workspace.workspaceId === 'string'
+      ? workspace.workspaceId
+      : ''
+    return h('button', {
+      key: workspaceId !== '' ? workspaceId : `mhp-path:${String(fallbackPath ?? '')}`,
       type: 'button',
-      className: `mhp-host-row${group.hostId === currentHostId ? ' mhp-current' : ''}`,
-      'aria-expanded': group.workspaces.length === 1 ? undefined : expanded === group.key,
+      className: `mhp-workspace-row${workspaceId !== '' && workspaceId === currentWorkspace?.workspaceId ? ' mhp-current' : ''}`,
       disabled: busy,
-      onClick: () => { selectHost(group) },
+      title: typeof workspace?.path === 'string' ? workspace.path : undefined,
+      onClick: () => { void openTarget(workspaceId, fallbackPath ?? undefined) },
     },
-    h('span', { className: 'mhp-host-name' }, group.name),
-    h('span', { className: 'mhp-host-count' }, String(group.workspaces.length))),
-    h('div', { className: 'mhp-workspaces', hidden: expanded !== group.key },
-      group.workspaces.length === 0
-        ? workspacePhase !== 'ready'
-          ? h('p', { className: 'mhp-empty-text' }, t('loading'))
-          : h('div', { className: 'mhp-empty' },
-            h('p', { className: 'mhp-empty-text' }, t('hostPicker.noWorkspaces')),
-            h('button', {
-              type: 'button',
-              className: 'mhp-action',
-              disabled: busy,
-              onClick: () => { void createDefault(group) },
-            }, t('hostPicker.createDefault')))
-        : group.workspaces.map(workspace => h('button', {
-          key: workspace.workspaceId,
+    h('span', { className: 'mhp-workspace-title' }, workspaceLabel(workspace, t)),
+    typeof workspace?.path === 'string' && workspace.path !== ''
+      ? h('span', { className: 'mhp-workspace-path' }, workspace.path)
+      : null)
+  }
+
+  const groupNode = (group: HostWorkspaceGroup) => {
+    if (projectMode) {
+      const matches = projectMatches(group)
+      const isCurrent = group.hostId === currentHostId
+      const disabled = busy || isCurrent || matches.length === 0
+      return h('div', { key: group.key, className: 'mhp-group' },
+        h('button', {
           type: 'button',
-          className: `mhp-workspace-row${workspace.workspaceId === currentWorkspace?.workspaceId ? ' mhp-current' : ''}`,
-          disabled: busy,
-          title: typeof workspace.path === 'string' ? workspace.path : undefined,
-          onClick: () => { void openTarget(workspace.workspaceId) },
+          className: `mhp-host-row${isCurrent ? ' mhp-current' : ''}`,
+          'aria-expanded': matches.length > 1 ? expanded === group.key : undefined,
+          disabled,
+          title: matches.length === 0
+            ? workspacePhase !== 'ready' ? t('loading') : t('hostPicker.noProject')
+            : undefined,
+          onClick: () => { selectProjectHost(group, matches) },
         },
-        h('span', { className: 'mhp-workspace-title' }, workspaceLabel(workspace, t)),
-        typeof workspace.path === 'string' && workspace.path !== ''
-          ? h('span', { className: 'mhp-workspace-path' }, workspace.path)
-          : null)))))
+        h('span', { className: 'mhp-host-name' }, group.name)),
+        h('div', { className: 'mhp-workspaces', hidden: expanded !== group.key },
+          matches.length > 1
+            ? matches.map(workspaceId => workspaceRow(
+              workspaceById.get(workspaceId) ?? { workspaceId, path: projectPath ?? undefined },
+              projectPath))
+            : null))
+    }
+    return h('div', { key: group.key, className: 'mhp-group' },
+      h('button', {
+        type: 'button',
+        className: `mhp-host-row${group.hostId === currentHostId ? ' mhp-current' : ''}`,
+        'aria-expanded': group.workspaces.length === 1 ? undefined : expanded === group.key,
+        disabled: busy,
+        onClick: () => { selectHost(group) },
+      },
+      h('span', { className: 'mhp-host-name' }, group.name),
+      h('span', { className: 'mhp-host-count' }, String(group.workspaces.length))),
+      h('div', { className: 'mhp-workspaces', hidden: expanded !== group.key },
+        group.workspaces.length === 0
+          ? workspacePhase !== 'ready'
+            ? h('p', { className: 'mhp-empty-text' }, t('loading'))
+            : h('div', { className: 'mhp-empty' },
+              h('p', { className: 'mhp-empty-text' }, t('hostPicker.noWorkspaces')),
+              h('button', {
+                type: 'button',
+                className: 'mhp-action',
+                disabled: busy,
+                onClick: () => { void createDefault(group) },
+              }, t('hostPicker.createDefault')))
+          : group.workspaces.map(workspace => workspaceRow(workspace, null))))
+  }
+
+  const groupNodes = groups.map(groupNode)
 
   return h(Fragment, null,
     h('style', null, HOST_PICKER_CSS),

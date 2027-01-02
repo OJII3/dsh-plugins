@@ -6465,6 +6465,7 @@ await test('Transport router merges same-path workspaces across hosts when proje
   const transport = await import(pathToFileURL(join(pkgDir, 'lib', 'transport-router.js')).href)
   const workspaceMerge = await import(pathToFileURL(join(pkgDir, 'lib', 'protocol', 'workspace-merge.js')).href)
   const hostCountField = workspaceMerge.WORKSPACE_HOST_COUNT_FIELD
+  const memberIdsField = workspaceMerge.WORKSPACE_MEMBER_IDS_FIELD
   const encoder = new TextEncoder()
   const savedMarker = globalThis.__DSH_MULTI_HOST_PROJECT_MERGE__
   const controllable = (init) => {
@@ -6619,10 +6620,18 @@ await test('Transport router merges same-path workspaces across hosts when proje
     assert.equal(mergedA.updatedAt, '2025-01-10T00:00:00.000Z')
     assert.equal(workspaceMerge.workspaceHostCount(mergedA), 3, 'a local and two remote hosts count as three hosts')
     assert.equal(mergedA[hostCountField], 3, 'the merged view records the distinct host count')
+    assert.deepEqual(
+      workspaceMerge.workspaceMemberIds(mergedA),
+      ['lw1', 'mhh:host-1:w1', 'mhh:host-2:w2'],
+      'the merged view records its member workspace ids with the representative first',
+    )
+    assert.deepEqual(mergedA[memberIdsField], ['lw1', 'mhh:host-1:w1', 'mhh:host-2:w2'], 'member ids carry the virtual ids of remote members')
     assert.equal(items.find(item => item.workspaceId === 'mhh:host-1:w3')[hostCountField], undefined, 'single-host remote workspaces carry no host count')
     assert.equal(items.find(item => item.workspaceId === 'mhh:host-2:w4')[hostCountField], undefined, 'other single-host remote workspaces carry no host count')
     assert.equal(items.find(item => item.workspaceId === 'lw2')[hostCountField], undefined, 'unmerged local workspaces carry no host count')
     assert.equal(items.find(item => item.workspaceId === 'mhh:host-1:w6')[hostCountField], undefined, 'empty-path workspaces carry no host count')
+    assert.equal(items.find(item => item.workspaceId === 'mhh:host-1:w3')[memberIdsField], undefined, 'single-host workspaces carry no member ids')
+    assert.equal(items.find(item => item.workspaceId === 'lw2')[memberIdsField], undefined, 'unmerged local workspaces carry no member ids')
     assert.ok(!items.some(item => item.workspaceId === 'mhh:host-1:w1' || item.workspaceId === 'mhh:host-2:w2'), 'merged members are not separate rows')
     assert.ok(items.some(item => item.workspaceId === 'mhh:host-1:w6') && items.some(item => item.workspaceId === 'mhh:host-2:w7'), 'empty paths stay separate')
     assert.deepEqual(baselineFrames[0].value.environments.map(env => env.environmentId), ['le1', 'le2', 'mhh:host-1:e1', 'mhh:host-1:e3', 'mhh:host-2:e2', 'mhh:host-2:e4'])
@@ -6658,6 +6667,7 @@ await test('Transport router merges same-path workspaces across hosts when proje
     assert.equal(repA2.defaultEnvironmentId, 'mhh:host-1:e1')
     assert.deepEqual(repA2.sessionIds, ['mhh:host-1:s1', 'mhh:host-1:s2', 'mhh:host-2:s2', 'mhh:host-2:t1', 'mhh:host-2:t2'])
     assert.equal(repA2[hostCountField], 2, 'removing the local host reduces the merged host count')
+    assert.deepEqual(repA2[memberIdsField], ['mhh:host-1:w1', 'mhh:host-2:w2'], 'merged replaces keep the remaining member workspace ids')
     assert.ok(!replace2.value.items.some(item => item.workspaceId === 'lw1'))
 
     merged.localItem('m1', { type: 'upsert', workspace: view('lw4', 'le4', '/proj/c', 'Local C', ['ls4'], '2025-01-02T00:00:00.000Z', '2025-01-03T00:00:00.000Z') })
@@ -9125,17 +9135,57 @@ await test('Client uses the built-in sidebar when the transport router is instal
   }
 })
 
-await test('Client new-session host picker selects host workspaces, moves the draft, and creates a default workspace', async () => {
-  const plugin = loadedClientPlugin
-  assert.ok(plugin, 'client plugin is loaded')
+function createHostPickerReact() {
+  const state = { values: [], cursor: 0 }
+  const React = {
+    Fragment: 'Fragment',
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children: children.flat() }
+    },
+    useState(initial) {
+      const values = state.values
+      const index = state.cursor++
+      if (index >= values.length) values[index] = typeof initial === 'function' ? initial() : initial
+      return [values[index], (next) => {
+        values[index] = typeof next === 'function' ? next(values[index]) : next
+      }]
+    },
+    useEffect() {},
+    useCallback(fn) { return fn },
+    useMemo(fn) { return fn() },
+    useRef(value) { return { current: value } },
+  }
+  return {
+    React,
+    beginRender() { state.values = []; state.cursor = 0 },
+    rerender() { state.cursor = 0 },
+  }
+}
+
+function loadClientPluginWithReact(ReactImpl) {
+  let entry
+  const source = readFileSync(join(pkgDir, 'lib', 'client.js'), 'utf8')
+  const loader = new Function('window', source)
+  loader({ __ModuleLoader__: { load(value) { entry = value } } })
+  return entry.factory((id) => {
+    if (id === 'react') return ReactImpl
+    throw new Error(`unexpected require ${id}`)
+  })
+}
+
+function createHostPickerHarness(options = {}) {
   const savedTransportMarker = globalThis.__DSH_MULTI_HOST_TRANSPORT__
-  const savedFetch = globalThis.fetch
   const registrations = []
   const dicts = []
   const openCalls = []
+  const openedSessions = []
+  const createdSessions = []
+  const refreshCalls = []
+  const fetchCalls = []
   const moved = []
   const rebindCalls = []
-  const fetchCalls = []
+  const retainCalls = []
+  const releaseCalls = []
   const draftSnapshot = {
     text: 'hello',
     references: [{ source: 'file', ref: 'r1', offset: 0, length: 5 }],
@@ -9166,14 +9216,19 @@ await test('Client new-session host picker selects host workspaces, moves the dr
       rebindCalls.push({ toSessionId, ids, ordinary })
     },
   }
-  const workspaceItems = [
-    { workspaceId: 'w-local', defaultEnvironmentId: 'e-local', path: '/local/project', title: 'Local project', sessionIds: ['s-local'], createdAt: '', updatedAt: '' },
-    { workspaceId: 'mhh:host-1:w1', defaultEnvironmentId: 'mhh:host-1:e1', path: '/remote/one', title: 'Remote one', sessionIds: [], createdAt: '', updatedAt: '' },
-    { workspaceId: 'mhh:host-1:w2', defaultEnvironmentId: 'mhh:host-1:e2', path: '/remote/two', title: 'Remote two', sessionIds: [], createdAt: '', updatedAt: '' },
-    { workspaceId: 'mhh:host-2:w3', defaultEnvironmentId: 'mhh:host-2:e3', path: '/home/three', title: 'Home three', sessionIds: [], createdAt: '', updatedAt: '' },
-  ]
+  const workspaceItems = options.workspaceItems ?? []
+  const archivedSessionIds = options.archivedSessionIds ?? []
+  const sessionId = options.sessionId ?? 's-blank'
+  const sessionsById = options.sessionsById ?? {}
+  const toScopeIds = options.toScopeIds ?? ['s-target']
+  const sessionList = { ids: Object.keys(sessionsById), byId: { ...sessionsById } }
+  const baselineList = { ids: [...sessionList.ids], byId: { ...sessionList.byId } }
+  let sourceHolds = 1
+  let mainReleased = false
+  let createError = options.createError ?? null
+  let navigationCalls = 0
   const workspaceList = {
-    getSnapshot: () => ({ items: workspaceItems, archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null }),
+    getSnapshot: () => ({ items: workspaceItems, archivedSessionIds, pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null }),
     subscribe: () => () => {},
   }
   const ctx = {
@@ -9210,6 +9265,11 @@ await test('Client new-session host picker selects host workspaces, moves the dr
     layout: {
       panelInfo: { getSnapshot: () => ({ activePanelId: null }) },
       selectPanel() {},
+      beginNavigation() {
+        navigationCalls += 1
+        if (typeof options.beginNavigation === 'function') return options.beginNavigation()
+        return new AbortController().signal
+      },
     },
     uiWorkspace: {
       openWorkspace(workspaceId, beforeOpen) {
@@ -9217,67 +9277,170 @@ await test('Client new-session host picker selects host workspaces, moves the dr
         if (typeof beforeOpen === 'function') beforeOpen('s-target')
         return Promise.resolve()
       },
+      openSession(toSessionId) {
+        if (!sessionList.ids.includes(toSessionId)) throw new Error(`sessions.retain: unknown session ${toSessionId}`)
+        openedSessions.push(toSessionId)
+        // The built-in replaceMain releases the previous main reference after switching.
+        if (!mainReleased) {
+          mainReleased = true
+          sourceHolds -= 1
+        }
+      },
     },
     workspaces: {
       list: workspaceList,
       initializeDefault: async () => ({ workspaceId: 'w-local-default' }),
     },
     sessions: {
+      list: { getSnapshot: () => ({ ids: sessionList.ids, byId: sessionList.byId }) },
       scope(id) {
-        if (id === 's-local') return 'scope:from'
-        if (id === 's-target') return 'scope:to'
+        if (id === sessionId) return sourceHolds > 0 ? 'scope:from' : undefined
+        if (toScopeIds.includes(id)) return 'scope:to'
         return undefined
+      },
+      retain(target, retainOptions) {
+        retainCalls.push({
+          target,
+          source: retainOptions === undefined ? undefined : retainOptions.source,
+          connection: retainOptions === undefined ? undefined : retainOptions.connection,
+        })
+        const held = target === sessionId
+        if (held) sourceHolds += 1
+        let released = false
+        return {
+          sessionId: target,
+          release() {
+            if (released) return
+            released = true
+            releaseCalls.push(target)
+            if (held) sourceHolds -= 1
+          },
+        }
       },
       binding(id) {
         return id === 's-target' ? { session: { getSnapshot: () => ({ subagent: null }) } } : undefined
       },
       async refresh() {
+        refreshCalls.push(true)
+        // The hub baseline does not include a session created after it was fetched.
+        sessionList.ids = [...baselineList.ids]
+        sessionList.byId = { ...baselineList.byId }
         return true
+      },
+      async create(request) {
+        createdSessions.push(request)
+        if (createError !== null) throw createError
+        const created = typeof request.sessionId === 'string' && request.sessionId !== ''
+          ? request.sessionId
+          : options.createdSessionId ?? 'mhh:host-1:created'
+        // sessions.create publishes the created placeholder row before resolving.
+        if (!sessionList.ids.includes(created)) {
+          sessionList.ids = [...sessionList.ids, created]
+          sessionList.byId = {
+            ...sessionList.byId,
+            [created]: { sessionId: created, blank: true, cwd: options.createdCwd ?? '/proj', running: false, updatedAt: 5 },
+          }
+        }
+        return created
       },
     },
     get(name) {
       return name === 'conversation' ? conversation : undefined
     },
   }
-  try {
-    globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
-    plugin.apply(ctx)
-    const hostRegistration = registrations.find(registration => registration.options.name === 'conversation.hero.options' && registration.options.id === 'multi-host-hub.host')
-    assert.ok(hostRegistration, 'host picker is registered in the new-session options row')
-    assert.equal(hostRegistration.options.locale, 'multi-host-hub')
-    assert.equal(hostRegistration.options.order, 100)
-    assert.ok(hostRegistration.options.children === undefined, 'host picker declares no children')
-    const injected = hostRegistration.options.inject()
-    assert.equal(typeof injected.openWorkspaceOnHost, 'function', 'host picker can open a host workspace')
-    assert.equal(typeof injected.initializeHostWorkspace, 'function', 'host picker can initialize a default workspace')
-    const hubSnapshot = {
-      hosts: [
-        { id: 'host-1', name: 'Work desktop', url: 'https://work.example', oauth: { connected: false, expiresAt: null } },
-        { id: 'host-2', name: 'Home server', url: 'https://home.example', oauth: { connected: false, expiresAt: null } },
-        { id: 'host-3', name: 'Empty host', url: 'https://empty.example', oauth: { connected: false, expiresAt: null } },
-      ],
-      hostsLoaded: true,
-      aggregate: null,
-      loading: false,
-      refreshing: false,
-      loadError: null,
-      remoteSession: null,
-      transportStale: false,
-    }
-    const hubStore = {
-      getSnapshot: () => hubSnapshot,
-      subscribe: () => () => {},
-      refresh: async () => true,
-    }
-    const render = (overrides = {}) => hostRegistration.component({
+  const react = createHostPickerReact()
+  const plugin = loadClientPluginWithReact(react.React)
+  globalThis.__DSH_MULTI_HOST_TRANSPORT__ = true
+  plugin.apply(ctx)
+  const hostRegistration = registrations.find(registration => registration.options.name === 'conversation.hero.options' && registration.options.id === 'multi-host-hub.host')
+  assert.ok(hostRegistration, 'host picker is registered in the new-session options row')
+  const injected = hostRegistration.options.inject()
+  const hubSnapshot = {
+    hosts: [
+      { id: 'host-1', name: 'Work desktop', url: 'https://work.example', oauth: { connected: false, expiresAt: null } },
+      { id: 'host-2', name: 'Home server', url: 'https://home.example', oauth: { connected: false, expiresAt: null } },
+      { id: 'host-3', name: 'Empty host', url: 'https://empty.example', oauth: { connected: false, expiresAt: null } },
+    ],
+    hostsLoaded: true,
+    aggregate: null,
+    loading: false,
+    refreshing: false,
+    loadError: null,
+    remoteSession: null,
+    transportStale: false,
+  }
+  const hubStore = {
+    getSnapshot: () => hubSnapshot,
+    subscribe: () => () => {},
+    refresh: async () => true,
+  }
+  let lastProps = null
+  const render = (overrides = {}) => {
+    react.beginRender()
+    lastProps = {
       t: makeT(dicts[0].en),
-      sessionId: 's-local',
+      sessionId,
       useSessionRetainInfo: selector => selector({ retainedBy: { mainView: 1 } }),
       useWorkspaces: selector => selector({ items: workspaceItems }),
       ...injected,
       hubStore,
       ...overrides,
-    })
+    }
+    return hostRegistration.component(lastProps)
+  }
+  const rerender = (overrides = {}) => {
+    lastProps = { ...lastProps, ...overrides }
+    react.rerender()
+    return hostRegistration.component(lastProps)
+  }
+  return {
+    hostRegistration,
+    injected,
+    hubSnapshot,
+    hubStore,
+    workspaceItems,
+    sessionsById,
+    archivedSessionIds,
+    openCalls,
+    openedSessions,
+    createdSessions,
+    refreshCalls,
+    fetchCalls,
+    moved,
+    rebindCalls,
+    retainCalls,
+    releaseCalls,
+    render,
+    rerender,
+    setCreateError(error) { createError = error },
+    navigationCalls: () => navigationCalls,
+    sourceHolds: () => sourceHolds,
+    dispose() {
+      if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
+      else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
+    },
+  }
+}
+
+await test('Client new-session host picker selects host workspaces, moves the draft, and creates a default workspace', async () => {
+  const plugin = loadedClientPlugin
+  assert.ok(plugin, 'client plugin is loaded')
+  const savedFetch = globalThis.fetch
+  const workspaceItems = [
+    { workspaceId: 'w-blank', defaultEnvironmentId: 'e-blank', path: '', title: 'default-workspace', sessionIds: ['s-blank'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'w-local', defaultEnvironmentId: 'e-local', path: '/local/project', title: 'Local project', sessionIds: ['s-local'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-1:w1', defaultEnvironmentId: 'mhh:host-1:e1', path: '/remote/one', title: 'Remote one', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-1:w2', defaultEnvironmentId: 'mhh:host-1:e2', path: '/remote/two', title: 'Remote two', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-2:w3', defaultEnvironmentId: 'mhh:host-2:e3', path: '/home/three', title: 'Home three', sessionIds: [], createdAt: '', updatedAt: '' },
+  ]
+  const harness = createHostPickerHarness({ workspaceItems, sessionId: 's-blank' })
+  const { hostRegistration, injected, hubSnapshot, hubStore, render, openCalls, moved, rebindCalls, fetchCalls } = harness
+  try {
+    assert.equal(hostRegistration.options.locale, 'multi-host-hub')
+    assert.equal(hostRegistration.options.order, 100)
+    assert.ok(hostRegistration.options.children === undefined, 'host picker declares no children')
+    assert.equal(typeof injected.openWorkspaceOnHost, 'function', 'host picker can open a host workspace')
+    assert.equal(typeof injected.initializeHostWorkspace, 'function', 'host picker can initialize a default workspace')
     const tree = expandTree(render())
     const trigger = findOne(tree, node => hasClass(node, 'mhp-trigger'))
     assert.ok(trigger, 'host picker renders a trigger chip')
@@ -9288,7 +9451,7 @@ await test('Client new-session host picker selects host workspaces, moves the dr
     const hostName = row => treeText(findOne([row], node => hasClass(node, 'mhp-host-name')))
     assert.deepEqual(hostRows.map(hostName), ['Local', 'Work desktop', 'Home server', 'Empty host'], 'the menu lists the local host and every registered remote host')
     const workspaceRows = findAll(tree, node => hasClass(node, 'mhp-workspace-row'))
-    assert.equal(workspaceRows.length, 4, 'each workspace is listed under its host')
+    assert.equal(workspaceRows.length, 5, 'each workspace is listed under its host')
     const remoteTwo = workspaceRows.find(row => treeText(row).includes('Remote two'))
     assert.ok(remoteTwo, 'remote workspaces are listed')
     remoteTwo.props.onClick()
@@ -9296,7 +9459,7 @@ await test('Client new-session host picker selects host workspaces, moves the dr
     assert.equal(openCalls[0], 'mhh:host-1:w2')
     assert.deepEqual(moved, [
       ['to.addAttachments', ['a1']],
-      ['to.setDraft', draftSnapshot],
+      ['to.setDraft', { text: 'hello', references: [{ source: 'file', ref: 'r1', offset: 0, length: 5 }], quotes: [] }],
       ['from.setDraft', ''],
       ['from.removeAttachment', 'a1'],
     ], 'the semantic draft and attachments move to the selected host session')
@@ -9348,10 +9511,10 @@ await test('Client new-session host picker selects host workspaces, moves the dr
     assert.ok(treeText(pendingTree).includes('Loading…'), 'hosts show a loading state while workspaces are pending')
     assert.ok(!treeText(pendingTree).includes('Create default workspace'), 'pending workspaces do not offer default workspace creation')
     const remoteSessionItems = workspaceItems.map(workspace => workspace.workspaceId === 'mhh:host-2:w3'
-      ? { ...workspace, sessionIds: ['s-remote'] }
+      ? { ...workspace, sessionIds: ['mhh:host-2:s-remote'] }
       : workspace)
     const remoteTree = expandTree(render({
-      sessionId: 's-remote',
+      sessionId: 'mhh:host-2:s-remote',
       useWorkspaces: selector => selector({ items: remoteSessionItems, phase: 'ready' }),
     }))
     const remoteTrigger = findOne(remoteTree, node => hasClass(node, 'mhp-trigger'))
@@ -9368,8 +9531,255 @@ await test('Client new-session host picker selects host workspaces, moves the dr
     assert.equal(render({ hubStore: staleHub }), null, 'the host picker hides itself when the transport is stale')
   } finally {
     globalThis.fetch = savedFetch
-    if (savedTransportMarker === undefined) delete globalThis.__DSH_MULTI_HOST_TRANSPORT__
-    else globalThis.__DSH_MULTI_HOST_TRANSPORT__ = savedTransportMarker
+    harness.dispose()
+  }
+})
+
+await test('Client new-session host picker lists hosts for the selected project and opens a merged member workspace', async () => {
+  const mergedWorkspace = {
+    workspaceId: 'w-local',
+    defaultEnvironmentId: 'e-local',
+    path: '/proj',
+    title: 'Project',
+    sessionIds: ['s-local'],
+    createdAt: '',
+    updatedAt: '',
+    multiHostHubHostCount: 2,
+    multiHostHubWorkspaceIds: ['w-local', 'mhh:host-1:p1'],
+  }
+  const sessionsById = {
+    'mhh:host-1:s-blank': { sessionId: 'mhh:host-1:s-blank', blank: true, cwd: '/proj', running: false, updatedAt: 1 },
+    'mhh:host-1:s-used': { sessionId: 'mhh:host-1:s-used', blank: false, cwd: '/proj', running: false, updatedAt: 2 },
+    'mhh:host-2:s-blank': { sessionId: 'mhh:host-2:s-blank', blank: true, cwd: '/proj', running: false, updatedAt: 3 },
+    'mhh:host-1:s-other': { sessionId: 'mhh:host-1:s-other', blank: true, cwd: '/elsewhere', running: false, updatedAt: 4 },
+  }
+  const harness = createHostPickerHarness({
+    workspaceItems: [mergedWorkspace],
+    sessionId: 's-local',
+    sessionsById,
+    toScopeIds: ['mhh:host-1:s-blank', 'mhh:host-1:created'],
+  })
+  const { render, openCalls, openedSessions, createdSessions, refreshCalls, moved, rebindCalls, retainCalls, releaseCalls, sourceHolds, archivedSessionIds } = harness
+  try {
+    const tree = expandTree(render())
+    const hostRows = findAll(tree, node => hasClass(node, 'mhp-host-row'))
+    const hostName = row => treeText(findOne([row], node => hasClass(node, 'mhp-host-name')))
+    const byName = name => hostRows.find(row => hostName(row) === name)
+    assert.deepEqual(hostRows.map(hostName), ['Local', 'Work desktop', 'Home server', 'Empty host'], 'the menu lists every host for the selected project')
+    assert.equal(findAll(tree, node => hasClass(node, 'mhp-host-count')).length, 0, 'project mode lists no workspace counts')
+    assert.equal(findAll(tree, node => hasClass(node, 'mhp-action')).length, 0, 'project mode offers no default workspace creation')
+    assert.equal(findAll(tree, node => hasClass(node, 'mhp-workspace-row')).length, 0, 'project mode lists no workspace rows for a host with a single match')
+    assert.equal(byName('Local').props.disabled, true, 'the current host row is disabled')
+    assert.ok(hasClass(byName('Local'), 'mhp-current'), 'the current host row stays marked')
+    assert.equal(byName('Work desktop').props.disabled, false, 'the host holding the project is enabled')
+    assert.equal(byName('Work desktop').props.title, undefined, 'an enabled host carries no explanation')
+    assert.equal(byName('Home server').props.disabled, true, 'a host without the project is disabled')
+    assert.equal(byName('Home server').props.title, 'This project is not on this host', 'a host without the project explains why')
+    assert.equal(byName('Empty host').props.disabled, true, 'every host without the project is disabled')
+    byName('Home server').props.onClick()
+    byName('Empty host').props.onClick()
+    byName('Local').props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(openCalls.length, 0, 'a host without the project opens nothing through the workspace list')
+    assert.equal(openedSessions.length, 0, 'a host without the project opens no session')
+    assert.equal(createdSessions.length, 0, 'a host without the project creates no session')
+    byName('Work desktop').props.onClick()
+    await waitFor(() => openedSessions.length === 1, 'the member workspace opens on its host')
+    assert.deepEqual(createdSessions, [{ workspaceId: 'mhh:host-1:p1', sessionId: 'mhh:host-1:s-blank' }], 'the listed blank session on that host is reused')
+    assert.equal(openCalls.length, 0, 'a merged member workspace is not opened through the workspace list')
+    assert.equal(refreshCalls.length, 0, 'opening the created session does not refresh the session list')
+    assert.equal(openedSessions[0], 'mhh:host-1:s-blank', 'the reused blank session is opened')
+    assert.deepEqual(retainCalls, [{ target: 's-local', source: 'multiHostHubTransfer', connection: false }], 'the source session is retained across the switch')
+    assert.deepEqual(moved, [
+      ['to.addAttachments', ['a1']],
+      ['to.setDraft', { text: 'hello', references: [{ source: 'file', ref: 'r1', offset: 0, length: 5 }], quotes: [] }],
+      ['from.setDraft', ''],
+      ['from.removeAttachment', 'a1'],
+    ], 'the draft and attachments move while the source scope is still alive')
+    assert.deepEqual(rebindCalls, [{ toSessionId: 'mhh:host-1:s-blank', ids: ['a1'], ordinary: true }], 'draft attachments rebind to the member host session')
+    assert.deepEqual(releaseCalls, ['s-local'], 'the retained source reference is released after the switch')
+    assert.equal(sourceHolds(), 0, 'the picker no longer retains the source session after the switch')
+    archivedSessionIds.push('mhh:host-1:s-blank')
+    createdSessions.length = 0
+    openedSessions.length = 0
+    moved.length = 0
+    byName('Work desktop').props.onClick()
+    await waitFor(() => openedSessions.length === 1, 'a fresh session opens when no blank session is reusable')
+    assert.deepEqual(createdSessions, [{ workspaceId: 'mhh:host-1:p1' }], 'an archived or foreign blank session is not reused')
+    assert.equal(openedSessions[0], 'mhh:host-1:created', 'the newly created session is opened')
+    assert.equal(refreshCalls.length, 0, 'the created placeholder opens without a session-list refresh')
+    const pendingProjectTree = expandTree(render({
+      useWorkspaces: selector => selector({ items: [mergedWorkspace], phase: 'pending' }),
+    }))
+    const pendingProjectRows = findAll(pendingProjectTree, node => hasClass(node, 'mhp-host-row'))
+    const pendingProjectByName = name => pendingProjectRows.find(row => hostName(row) === name)
+    assert.equal(pendingProjectByName('Home server').props.disabled, true, 'hosts without the project stay disabled while the workspace list is pending')
+    assert.equal(pendingProjectByName('Home server').props.title, 'Loading…', 'a host without a match shows the loading text while the workspace list is pending')
+    const remoteOnlyItems = [
+      { workspaceId: 'mhh:host-1:p1', defaultEnvironmentId: 'mhh:host-1:e1', path: '/proj', title: 'Project', sessionIds: ['mhh:host-1:s-local'], createdAt: '', updatedAt: '' },
+      { workspaceId: 'mhh:host-2:p2', defaultEnvironmentId: 'mhh:host-2:e2', path: '/proj', title: 'Project', sessionIds: [], createdAt: '', updatedAt: '' },
+    ]
+    const remoteOnlyTree = expandTree(render({
+      sessionId: 'mhh:host-1:s-local',
+      useWorkspaces: selector => selector({ items: remoteOnlyItems }),
+    }))
+    const remoteOnlyRows = findAll(remoteOnlyTree, node => hasClass(node, 'mhp-host-row'))
+    const remoteOnlyByName = name => remoteOnlyRows.find(row => hostName(row) === name)
+    assert.equal(remoteOnlyByName('Local').props.disabled, true, 'the local host is disabled when it does not have the selected project')
+    assert.equal(remoteOnlyByName('Local').props.title, 'This project is not on this host', 'the local host without the project explains why')
+    assert.equal(remoteOnlyByName('Work desktop').props.disabled, true, 'the current remote host row is disabled')
+    assert.equal(remoteOnlyByName('Home server').props.disabled, false, 'a remote host holding the project stays enabled')
+    const remoteMergedItems = [{ ...mergedWorkspace, sessionIds: ['s-local', 'mhh:host-1:s-local'] }]
+    const remoteTree = expandTree(render({
+      sessionId: 'mhh:host-1:s-local',
+      useWorkspaces: selector => selector({ items: remoteMergedItems }),
+    }))
+    const remoteTrigger = findOne(remoteTree, node => hasClass(node, 'mhp-trigger'))
+    assert.equal(remoteTrigger.props['aria-label'], 'Host: Work desktop', 'the trigger names the session host, not the merged representative host')
+    const remoteRows = findAll(remoteTree, node => hasClass(node, 'mhp-host-row'))
+    const remoteByName = name => remoteRows.find(row => hostName(row) === name)
+    assert.equal(remoteByName('Work desktop').props.disabled, true, 'the remote current host row is disabled')
+    assert.ok(hasClass(remoteByName('Work desktop'), 'mhp-current'), 'the remote current host row is marked')
+    assert.equal(remoteByName('Local').props.disabled, false, 'the local host holding the project is enabled')
+    openCalls.length = 0
+    remoteByName('Local').props.onClick()
+    await waitFor(() => openCalls.length === 1, 'the local member workspace opens through the workspace list')
+    assert.equal(openCalls[0], 'w-local', 'a listed member workspace keeps using the workspace opener')
+  } finally {
+    harness.dispose()
+  }
+})
+
+await test('Client new-session host picker reports a failed member-host switch and keeps the menu usable', async () => {
+  const mergedWorkspace = {
+    workspaceId: 'w-local',
+    defaultEnvironmentId: 'e-local',
+    path: '/proj',
+    title: 'Project',
+    sessionIds: ['s-local'],
+    createdAt: '',
+    updatedAt: '',
+    multiHostHubHostCount: 2,
+    multiHostHubWorkspaceIds: ['w-local', 'mhh:host-1:p1'],
+  }
+  const harness = createHostPickerHarness({
+    workspaceItems: [mergedWorkspace],
+    sessionId: 's-local',
+    toScopeIds: ['mhh:host-1:created'],
+  })
+  const { render, rerender, setCreateError, openCalls, openedSessions, moved } = harness
+  const savedWarn = console.warn
+  console.warn = () => {}
+  try {
+    setCreateError(new Error('remote host refused'))
+    const tree = expandTree(render())
+    const trigger = findOne(tree, node => hasClass(node, 'mhp-trigger'))
+    trigger.props.onClick()
+    const openedTree = expandTree(rerender())
+    assert.equal(findOne(openedTree, node => hasClass(node, 'mhp-menu')).props.hidden, false, 'the menu opens before the switch')
+    const workRow = findOne(openedTree, node => hasClass(node, 'mhp-host-row') && treeText(node).includes('Work desktop'))
+    assert.ok(workRow, 'the host holding the project is listed')
+    workRow.props.onClick()
+    await waitFor(() => findOne(expandTree(rerender()), node => hasClass(node, 'mhp-error')) !== undefined, 'the picker surfaces the failed switch')
+    const failedTree = expandTree(rerender())
+    const errorNode = findOne(failedTree, node => hasClass(node, 'mhp-error'))
+    assert.equal(errorNode.props.role, 'alert')
+    assert.equal(treeText(errorNode), 'Could not switch to this host.', 'the picker shows its localized switch error')
+    assert.equal(findOne(failedTree, node => hasClass(node, 'mhp-menu')).props.hidden, false, 'the menu stays open after a failed switch')
+    assert.equal(openCalls.length, 0, 'a failed switch does not fall back to the workspace list')
+    assert.equal(openedSessions.length, 0, 'a failed switch opens no session')
+    assert.deepEqual(moved, [], 'a failed switch moves no draft')
+    const retryRow = findOne(failedTree, node => hasClass(node, 'mhp-host-row') && treeText(node).includes('Work desktop'))
+    assert.equal(retryRow.props.disabled, false, 'the host row is usable again after the failure')
+    setCreateError(null)
+    retryRow.props.onClick()
+    await waitFor(() => openedSessions.length === 1, 'the picker can retry the switch')
+    assert.equal(openedSessions[0], 'mhh:host-1:created', 'the retried switch opens the created member session')
+    const recoveredTree = expandTree(rerender())
+    assert.equal(findOne(recoveredTree, node => hasClass(node, 'mhp-error')), undefined, 'a successful retry clears the error')
+    assert.equal(findOne(recoveredTree, node => hasClass(node, 'mhp-menu')).props.hidden, true, 'a successful switch closes the menu')
+  } finally {
+    console.warn = savedWarn
+    harness.dispose()
+  }
+})
+
+await test('Client new-session host picker skips a member-host switch superseded by another navigation', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const mergedWorkspace = {
+    workspaceId: 'w-local',
+    defaultEnvironmentId: 'e-local',
+    path: '/proj',
+    title: 'Project',
+    sessionIds: ['s-local'],
+    createdAt: '',
+    updatedAt: '',
+    multiHostHubHostCount: 2,
+    multiHostHubWorkspaceIds: ['w-local', 'mhh:host-1:p1'],
+  }
+  const harness = createHostPickerHarness({
+    workspaceItems: [mergedWorkspace],
+    sessionId: 's-local',
+    toScopeIds: ['mhh:host-1:created'],
+    beginNavigation: () => controller.signal,
+  })
+  const { render, openedSessions, createdSessions, moved, retainCalls, releaseCalls, sourceHolds, navigationCalls } = harness
+  try {
+    const tree = expandTree(render())
+    const workRow = findOne(tree, node => hasClass(node, 'mhp-host-row') && treeText(node).includes('Work desktop'))
+    workRow.props.onClick()
+    await waitFor(() => createdSessions.length === 1, 'the member host session is created before the switch')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(navigationCalls(), 1, 'the switch starts a navigation before creating the session')
+    assert.equal(openedSessions.length, 0, 'a superseded navigation does not open the created session')
+    assert.deepEqual(moved, [], 'a superseded navigation does not move the draft')
+    assert.deepEqual(retainCalls.map(call => call.target), ['s-local'], 'the source session is retained before the switch')
+    assert.deepEqual(releaseCalls, ['s-local'], 'the retained source reference is released after the superseded switch')
+    assert.equal(sourceHolds(), 1, 'the picker no longer retains the source session after the superseded switch')
+  } finally {
+    harness.dispose()
+  }
+})
+
+await test('Client new-session host picker matches the selected project by path when workspaces are not merged', async () => {
+  const workspaceItems = [
+    { workspaceId: 'w-local', defaultEnvironmentId: 'e-local', path: '/proj', title: 'Project', sessionIds: ['s-local'], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-1:p1', defaultEnvironmentId: 'mhh:host-1:e1', path: '/proj', title: 'Project', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-2:p1', defaultEnvironmentId: 'mhh:host-2:e1', path: '/proj', title: 'Project one', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-2:p2', defaultEnvironmentId: 'mhh:host-2:e2', path: '/proj', title: 'Project two', sessionIds: [], createdAt: '', updatedAt: '' },
+    { workspaceId: 'mhh:host-3:other', defaultEnvironmentId: 'mhh:host-3:e1', path: '/other', title: 'Other', sessionIds: [], createdAt: '', updatedAt: '' },
+  ]
+  const harness = createHostPickerHarness({ workspaceItems, sessionId: 's-local' })
+  const { render, openCalls, moved } = harness
+  try {
+    const tree = expandTree(render())
+    const hostRows = findAll(tree, node => hasClass(node, 'mhp-host-row'))
+    const hostName = row => treeText(findOne([row], node => hasClass(node, 'mhp-host-name')))
+    const byName = name => hostRows.find(row => hostName(row) === name)
+    assert.equal(byName('Local').props.disabled, true, 'the current host row is disabled')
+    assert.equal(byName('Work desktop').props.disabled, false, 'a host with one same-path workspace is enabled')
+    assert.equal(byName('Home server').props.disabled, false, 'a host with several same-path workspaces is enabled')
+    assert.equal(byName('Empty host').props.disabled, true, 'a host without the path is disabled')
+    assert.equal(byName('Empty host').props.title, 'This project is not on this host', 'a host without the path explains why')
+    assert.equal(findAll(tree, node => hasClass(node, 'mhp-host-count')).length, 0, 'project mode lists no workspace counts')
+    assert.equal(findAll(tree, node => hasClass(node, 'mhp-action')).length, 0, 'project mode offers no default workspace creation')
+    byName('Home server').props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(openCalls.length, 0, 'a host with several same-path workspaces expands instead of guessing')
+    const workspaceRows = findAll(tree, node => hasClass(node, 'mhp-workspace-row'))
+    const workspaceTitle = row => treeText(findOne([row], node => hasClass(node, 'mhp-workspace-title')))
+    assert.deepEqual(workspaceRows.map(workspaceTitle), ['Project one', 'Project two'], 'only the host with several matches lists its matching workspaces')
+    byName('Work desktop').props.onClick()
+    await waitFor(() => openCalls.length === 1, 'a host with a single matching workspace opens it directly')
+    assert.equal(openCalls[0], 'mhh:host-1:p1')
+    assert.ok(moved.some(entry => entry[0] === 'to.setDraft'), 'switching hosts carries the draft')
+    openCalls.length = 0
+    workspaceRows[0].props.onClick()
+    await waitFor(() => openCalls.length === 1, 'an expanded same-path workspace opens on its host')
+    assert.equal(openCalls[0], 'mhh:host-2:p1')
+  } finally {
+    harness.dispose()
   }
 })
 
@@ -10059,6 +10469,14 @@ await test('Merged workspace badge CSS shows only the host count and escapes row
   assert.equal(workspaceMerge.workspaceHostCount({}), 1, 'views without a count are treated as one host')
   assert.equal(workspaceMerge.workspaceHostCount({ [workspaceMerge.WORKSPACE_HOST_COUNT_FIELD]: 1 }), 1, 'a count of one is not a badge')
   assert.equal(workspaceMerge.workspaceHostCount({ [workspaceMerge.WORKSPACE_HOST_COUNT_FIELD]: 3 }), 3, 'a host count above one is returned')
+  assert.deepEqual(workspaceMerge.workspaceMemberIds({}), [], 'views without member ids have no members')
+  assert.deepEqual(workspaceMerge.workspaceMemberIds(null), [], 'missing views have no members')
+  assert.deepEqual(workspaceMerge.workspaceMemberIds({ [workspaceMerge.WORKSPACE_MEMBER_IDS_FIELD]: 'nope' }), [], 'a non-array member field has no members')
+  assert.deepEqual(
+    workspaceMerge.workspaceMemberIds({ [workspaceMerge.WORKSPACE_MEMBER_IDS_FIELD]: ['a', 'b', 'a', '', 3, null] }),
+    ['a', 'b'],
+    'member ids keep unique non-empty strings',
+  )
   const plugin = loadedClientPlugin
   assert.equal(typeof plugin.mergedWorkspaceBadgeCss, 'function', 'client exports the badge CSS builder')
   assert.equal(typeof plugin.installMergedWorkspaceBadges, 'function', 'client exports the badge style installer')
