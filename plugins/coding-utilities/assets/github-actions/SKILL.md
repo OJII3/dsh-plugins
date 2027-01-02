@@ -9,7 +9,7 @@ When writing or updating GitHub Actions workflows, check that every `uses:` acti
 
 Manage GitHub Actions dependencies with `gh actions-lock`:
 
-- Install the extension if needed: `gh extension install github/gh-actions-lock`
 - After adding workflows or changing `uses:` dependencies, run `gh actions-lock` and commit `.github/workflows/actions.lock`.
 - Run `gh actions-lock --relock` to update existing pins to current upstream commits.
 - Do not hand-edit `actions.lock`.
+- If `gh actions-lock` is not available, follow [references/missing-gh-actions-lock.md](references/missing-gh-actions-lock.md).
