@@ -10,8 +10,8 @@
         "en": "Coding utilities"
       },
       "description": {
-        "en": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code, and github-actions, the skill for writing and maintaining GitHub Actions workflows.",
-        "ja": "prune-comments-and-docs や github-actions など、コーディングユーティリティコンポーネントを追加します。prune-comments-and-docs はコードを言い換えるだけのコメントやドキュメントのみを削除するスキルで、github-actions は GitHub Actions ワークフローを作成・保守するスキルです。"
+        "en": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code, github-actions, the skill for writing and maintaining GitHub Actions workflows, and completion-report, the skill for writing a completion report when a task changes code or repository state.",
+        "ja": "prune-comments-and-docs や github-actions、completion-report など、コーディングユーティリティコンポーネントを追加します。prune-comments-and-docs はコードを言い換えるだけのコメントやドキュメントのみを削除するスキルで、github-actions は GitHub Actions ワークフローを作成・保守するスキル、completion-report はコードやリポジトリの状態を変更したタスクの完了レポートを書くスキルです。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNMTMgNy41IDUuNSAxOCAxMyAyOC41IiBzdHJva2U9IiMwRUE1RTkiIHN0cm9rZS13aWR0aD0iMi4yIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNMjMgNy41IDMwLjUgMTggMjMgMjguNSIgc3Ryb2tlPSIjMEVBNUU5IiBzdHJva2Utd2lkdGg9IjIuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPHBhdGggZD0iTTIwIDEwLjUgMTYgMjUuNSIgc3Ryb2tlPSIjRjU5RTBCIiBzdHJva2Utd2lkdGg9IjIuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo=",
       "author": "OJII3",
@@ -27,9 +27,12 @@
           "coding-utilities",
           "prune-comments-and-docs",
           "github-actions",
+          "completion-report",
           "github",
           "actions",
           "ci",
+          "report",
+          "completion",
           "comments",
           "documentation",
           "docs",
@@ -42,11 +45,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798880074,
+          "publishTimestamp": 1798880320,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "66867b43c45070e9660085913953c21b92a4d454",
+            "commit": "39d4989428c21f19e78dc2af0da6fb93637dd211",
             "path": "plugins/coding-utilities"
           },
           "engines": {
