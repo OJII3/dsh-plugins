@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "completion-report スキルを追加します。セッションで /completion-report と入力して呼び出します。コードやリポジトリの状態を変更した返信の末尾に完了レポートのブロックを付けます。"
+  }
+}

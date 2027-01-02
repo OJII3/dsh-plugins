@@ -1,16 +1,19 @@
 {
   "name": "@ojii3/dsh-plugin-coding-utilities",
   "version": "0.1.0",
-  "description": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code, and github-actions, the skill for writing and maintaining GitHub Actions workflows.",
+  "description": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code, github-actions, the skill for writing and maintaining GitHub Actions workflows, and completion-report, the skill for writing a completion report when a task changes code or repository state.",
   "keywords": [
     "coding",
     "utilities",
     "coding-utilities",
     "prune-comments-and-docs",
     "github-actions",
+    "completion-report",
     "github",
     "actions",
     "ci",
+    "report",
+    "completion",
     "comments",
     "documentation",
     "docs",
@@ -23,6 +26,7 @@
   "exports": {
     "./prune-comments-and-docs": "./lib/prune-comments-and-docs.js",
     "./github-actions": "./lib/github-actions.js",
+    "./completion-report": "./lib/completion-report.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -30,6 +34,8 @@
     "./prune-comments-and-docs/icon": "./prune-comments-and-docs-icon.svg",
     "./github-actions/locale/*.json": "./locale/github-actions/*.json",
     "./github-actions/icon": "./github-actions-icon.svg",
+    "./completion-report/locale/*.json": "./locale/completion-report/*.json",
+    "./completion-report/icon": "./completion-report-icon.svg",
     "./package.json": "./package.json"
   },
   "icon": "./icon.svg",
@@ -43,9 +49,11 @@
     "locale/*.json",
     "locale/prune-comments-and-docs/*.json",
     "locale/github-actions/*.json",
+    "locale/completion-report/*.json",
     "icon.svg",
     "prune-comments-and-docs-icon.svg",
     "github-actions-icon.svg",
+    "completion-report-icon.svg",
     "README.md"
   ],
   "dsh": {
