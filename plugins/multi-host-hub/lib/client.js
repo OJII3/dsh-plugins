@@ -97,6 +97,124 @@ function parseVirtualSessionId(id) {
 }
 
 // src/ui/api.ts
+const HOST_PROJECT_LOOKUP_TIMEOUT_MS = 5e3;
+function projectWorkspaceIdsFromBaseline(hostId, projectPath, frame) {
+	if (frame === null || typeof frame !== "object" || frame.type !== "item") return null;
+	const value = frame.value;
+	if (value === null || typeof value !== "object" || value.type !== "baseline") return null;
+	const baseline = value.value;
+	if (baseline === null || typeof baseline !== "object" || !Array.isArray(baseline.items)) return null;
+	const ids = [];
+	for (const item of baseline.items) {
+		if (item === null || typeof item !== "object") continue;
+		if (typeof item.path !== "string" || item.path !== projectPath) continue;
+		if (typeof item.workspaceId !== "string" || item.workspaceId === "") continue;
+		const id = virtualSessionId(hostId, item.workspaceId);
+		if (id === "" || ids.includes(id)) continue;
+		ids.push(id);
+	}
+	return ids;
+}
+async function fetchHostProjectWorkspaceIds(hostId, projectPath, signal) {
+	if (typeof hostId !== "string" || hostId === "" || typeof projectPath !== "string" || projectPath === "") return [];
+	if (typeof fetch !== "function") return [];
+	let controller = null;
+	try {
+		if (typeof AbortController === "function") controller = new AbortController();
+	} catch {
+		controller = null;
+	}
+	const combinedSignal = controller !== null ? controller.signal : signal;
+	let timer = null;
+	let onAbort = null;
+	let reader = null;
+	try {
+		if (controller !== null) timer = setTimeout(() => {
+			try {
+				controller?.abort();
+			} catch {}
+		}, HOST_PROJECT_LOOKUP_TIMEOUT_MS);
+		if (signal !== void 0 && signal !== null) {
+			if (signal.aborted) try {
+				controller?.abort();
+			} catch {}
+			else if (typeof signal.addEventListener === "function") {
+				onAbort = () => {
+					try {
+						controller?.abort();
+					} catch {}
+				};
+				signal.addEventListener("abort", onAbort, { once: true });
+			}
+		}
+		const response = await fetch(`${API_ROOT}${ROUTE_PATHS.transportStream}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				accept: "application/json"
+			},
+			body: JSON.stringify({
+				hostId,
+				endpoint: "workspace/follow",
+				args: {}
+			}),
+			cache: "no-store",
+			signal: combinedSignal
+		});
+		if (response === null || response === void 0 || !response.ok) return [];
+		const body = response.body;
+		if (body === null || body === void 0 || typeof body.getReader !== "function") return [];
+		reader = body.getReader();
+		const decoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
+		let buffer = "";
+		const consume = (line) => {
+			const trimmed = line.trim();
+			if (trimmed === "") return null;
+			let frame;
+			try {
+				frame = JSON.parse(trimmed);
+			} catch {
+				return null;
+			}
+			return projectWorkspaceIdsFromBaseline(hostId, projectPath, frame);
+		};
+		while (true) {
+			const chunk = await reader.read();
+			if (chunk === null || chunk === void 0) break;
+			if (chunk.done === true) break;
+			const value = chunk.value;
+			if (decoder !== null) buffer += typeof value === "string" ? value : decoder.decode(value, { stream: true });
+			else if (typeof value === "string") buffer += value;
+			else return [];
+			let newline = buffer.indexOf("\n");
+			while (newline !== -1) {
+				const line = buffer.slice(0, newline);
+				buffer = buffer.slice(newline + 1);
+				const ids = consume(line);
+				if (ids !== null) return ids;
+				newline = buffer.indexOf("\n");
+			}
+		}
+		if (buffer !== "") {
+			const ids = consume(buffer);
+			if (ids !== null) return ids;
+		}
+		return [];
+	} catch {
+		return [];
+	} finally {
+		if (timer !== null) clearTimeout(timer);
+		if (onAbort !== null && signal !== void 0 && signal !== null && typeof signal.removeEventListener === "function") try {
+			signal.removeEventListener("abort", onAbort);
+		} catch {}
+		if (controller !== null) try {
+			controller.abort();
+		} catch {}
+		if (reader !== null) try {
+			await reader.cancel();
+		} catch {}
+	}
+}
 async function requestJson(path, init) {
 	const options = init === void 0 ? {} : init;
 	const headers = Object.assign({ accept: "application/json" }, options.headers === void 0 ? {} : options.headers);
@@ -1869,6 +1987,13 @@ const HOST_PICKER_CSS = String.raw`
 
 // src/ui/host-picker.ts
 const EMPTY_WORKSPACES = [];
+const EMPTY_MATCHES = {};
+const EMPTY_RESOLUTION = {
+	projectPath: "",
+	hostIdsKey: "",
+	matches: {},
+	pending: 0
+};
 function buildHostGroups(hosts, workspaces, t) {
 	const local = {
 		key: "local",
@@ -1911,11 +2036,21 @@ function HostPicker(props) {
 	const workspacePhase = typeof useWorkspaces === "function" ? useWorkspaces((state) => state !== null && state !== void 0 && state.phase === "pending" ? "pending" : "ready") : "ready";
 	const hub = useHubData(hubStore);
 	const hosts = Array.isArray(hub.hosts) ? hub.hosts : [];
+	const currentWorkspace = workspaceItems.find((workspace) => workspace !== null && workspace !== void 0 && typeof workspace.workspaceId === "string" && Array.isArray(workspace.sessionIds) && sessionId !== void 0 && workspace.sessionIds.includes(sessionId));
+	const projectPath = currentWorkspace !== void 0 && typeof currentWorkspace.path === "string" && currentWorkspace.path !== "" ? currentWorkspace.path : null;
+	const memberIds = workspaceMemberIds(currentWorkspace);
+	const projectMode = projectPath !== null || memberIds.length > 0;
+	const needsMemberLookup = projectMode && projectPath !== null && memberIds.length === 0 && workspaceHostCount(currentWorkspace) > 1;
+	const hostIdsKey = hosts.map((host) => host !== null && host !== void 0 && typeof host.id === "string" && host.id !== "" ? host.id : "").filter((id) => id !== "").join("\n");
 	const [open, setOpen] = useState(false);
 	const [expanded, setExpanded] = useState(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState(null);
 	const rootRef = useRef(null);
+	const [resolution, setResolution] = useState(EMPTY_RESOLUTION);
+	const resolutionCurrent = needsMemberLookup && projectPath !== null && resolution.projectPath === projectPath && resolution.hostIdsKey === hostIdsKey;
+	const resolvedMatches = resolutionCurrent ? resolution.matches : EMPTY_MATCHES;
+	const resolving = needsMemberLookup && (!resolutionCurrent || resolution.pending > 0);
 	useEffect(() => {
 		if (!open) return void 0;
 		if (typeof document === "undefined" || typeof document.addEventListener !== "function") return void 0;
@@ -1938,17 +2073,76 @@ function HostPicker(props) {
 			document.removeEventListener("keydown", onKeyDown);
 		};
 	}, [open]);
+	useEffect(() => {
+		if (!needsMemberLookup || projectPath === null) {
+			setResolution((previous) => previous.projectPath === "" && previous.hostIdsKey === "" && previous.pending === 0 && Object.keys(previous.matches).length === 0 ? previous : EMPTY_RESOLUTION);
+			return;
+		}
+		const lookupHostIds = [];
+		for (const id of hostIdsKey === "" ? [] : hostIdsKey.split("\n")) if (id !== "" && !lookupHostIds.includes(id)) lookupHostIds.push(id);
+		if (lookupHostIds.length === 0) {
+			setResolution({
+				projectPath,
+				hostIdsKey,
+				matches: {},
+				pending: 0
+			});
+			return;
+		}
+		let cancelled = false;
+		let controller = null;
+		try {
+			if (typeof AbortController === "function") controller = new AbortController();
+		} catch {
+			controller = null;
+		}
+		const signal = controller === null ? void 0 : controller.signal;
+		setResolution({
+			projectPath,
+			hostIdsKey,
+			matches: {},
+			pending: lookupHostIds.length
+		});
+		for (const hostId of lookupHostIds) (async () => {
+			let ids = [];
+			try {
+				const resolved = await fetchHostProjectWorkspaceIds(hostId, projectPath, signal);
+				if (Array.isArray(resolved)) ids = resolved;
+			} catch {
+				ids = [];
+			}
+			if (cancelled) return;
+			setResolution((previous) => {
+				if (previous.projectPath !== projectPath || previous.hostIdsKey !== hostIdsKey) return previous;
+				return {
+					projectPath,
+					hostIdsKey,
+					matches: {
+						...previous.matches,
+						[hostId]: ids
+					},
+					pending: previous.pending > 0 ? previous.pending - 1 : 0
+				};
+			});
+		})();
+		return () => {
+			cancelled = true;
+			if (controller !== null) try {
+				controller.abort();
+			} catch {}
+		};
+	}, [
+		hostIdsKey,
+		projectPath,
+		needsMemberLookup
+	]);
 	if (!main) return null;
 	if (hosts.length === 0) return null;
 	if (hub.transportStale === true) return null;
 	const groups = buildHostGroups(hosts, workspaceItems, t);
-	const currentWorkspace = workspaceItems.find((workspace) => workspace !== null && workspace !== void 0 && typeof workspace.workspaceId === "string" && Array.isArray(workspace.sessionIds) && sessionId !== void 0 && workspace.sessionIds.includes(sessionId));
 	const currentHostId = sessionId === void 0 ? hostOfId(currentWorkspace?.workspaceId) : hostOfId(sessionId);
 	const currentGroup = groups.find((group) => group.hostId === currentHostId);
 	const currentName = currentGroup !== void 0 ? currentGroup.name : currentHostId !== null ? currentHostId : t("hostPicker.local");
-	const projectPath = currentWorkspace !== void 0 && typeof currentWorkspace.path === "string" && currentWorkspace.path !== "" ? currentWorkspace.path : null;
-	const memberIds = workspaceMemberIds(currentWorkspace);
-	const projectMode = projectPath !== null || memberIds.length > 0;
 	const workspaceById = /* @__PURE__ */ new Map();
 	for (const workspace of workspaceItems) {
 		if (workspace === null || workspace === void 0 || typeof workspace.workspaceId !== "string") continue;
@@ -1996,6 +2190,13 @@ function HostPicker(props) {
 			if (workspace === null || workspace === void 0 || typeof workspace.workspaceId !== "string") continue;
 			if (typeof workspace.path !== "string" || workspace.path !== projectPath) continue;
 			if (!ids.includes(workspace.workspaceId)) ids.push(workspace.workspaceId);
+		}
+		if (group.hostId !== null) {
+			const resolved = resolvedMatches[group.hostId];
+			if (Array.isArray(resolved)) for (const id of resolved) {
+				if (typeof id !== "string" || id === "") continue;
+				if (!ids.includes(id)) ids.push(id);
+			}
 		}
 		return ids;
 	};
@@ -2060,7 +2261,7 @@ function HostPicker(props) {
 				className: `mhp-host-row${isCurrent ? " mhp-current" : ""}`,
 				"aria-expanded": matches.length > 1 ? expanded === group.key : void 0,
 				disabled,
-				title: matches.length === 0 ? workspacePhase !== "ready" ? t("loading") : t("hostPicker.noProject") : void 0,
+				title: matches.length === 0 ? workspacePhase !== "ready" || needsMemberLookup && resolving ? t("loading") : t("hostPicker.noProject") : void 0,
 				onClick: () => {
 					selectProjectHost(group, matches);
 				}
