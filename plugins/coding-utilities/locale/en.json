@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Coding utilities",
-    "description": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code, and github-actions, the skill for writing and maintaining GitHub Actions workflows."
+    "description": "Adds coding utilities components such as prune-comments-and-docs, the skill that removes only comments and docs that restate the code, github-actions, the skill for writing and maintaining GitHub Actions workflows, and completion-report, the skill for writing a completion report when a task changes code or repository state."
   }
 }

@@ -1,5 +1,5 @@
 {
   "meta": {
-    "description": "prune-comments-and-docs や github-actions など、コーディングユーティリティコンポーネントを追加します。prune-comments-and-docs はコードを言い換えるだけのコメントやドキュメントのみを削除するスキルで、github-actions は GitHub Actions ワークフローを作成・保守するスキルです。"
+    "description": "prune-comments-and-docs や github-actions、completion-report など、コーディングユーティリティコンポーネントを追加します。prune-comments-and-docs はコードを言い換えるだけのコメントやドキュメントのみを削除するスキルで、github-actions は GitHub Actions ワークフローを作成・保守するスキル、completion-report はコードやリポジトリの状態を変更したタスクの完了レポートを書くスキルです。"
   }
 }

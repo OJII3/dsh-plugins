@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Completion report",
+    "description": "Adds the completion-report skill, invoked with /completion-report in a session. It ends replies that change code or repository state with a completion report block."
+  }
+}

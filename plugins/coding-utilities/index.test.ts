@@ -64,6 +64,11 @@ const components: Component[] = [
     libFile: 'lib/github-actions.js',
     iconFile: 'github-actions-icon.svg',
   },
+  {
+    name: 'completion-report',
+    libFile: 'lib/completion-report.js',
+    iconFile: 'completion-report-icon.svg',
+  },
 ]
 
 async function readJson<T>(relativePath: string): Promise<T> {
@@ -105,13 +110,17 @@ describe('Coding utilities bundle', () => {
     expect(manifest.description).toContain('coding utilities')
     expect(manifest.description).toContain('prune-comments-and-docs')
     expect(manifest.description).toContain('github-actions')
+    expect(manifest.description).toContain('completion-report')
     expect(manifest.keywords).toContain('coding')
     expect(manifest.keywords).toContain('utilities')
     expect(manifest.keywords).toContain('prune-comments-and-docs')
     expect(manifest.keywords).toContain('github-actions')
+    expect(manifest.keywords).toContain('completion-report')
     expect(manifest.keywords).toContain('github')
     expect(manifest.keywords).toContain('actions')
     expect(manifest.keywords).toContain('ci')
+    expect(manifest.keywords).toContain('report')
+    expect(manifest.keywords).toContain('completion')
     expect(manifest.dsh?.bundle?.patch).toBe('./cordis.patch.yml')
     expect(manifest.engines?.dsh).toBe('^0.4.1-alpha.1')
     expect(manifest.icon).toBe('./icon.svg')
@@ -137,7 +146,7 @@ describe('Coding utilities bundle', () => {
     expect(manifest.peerDependencies).toBeUndefined()
   })
 
-  test('patch inserts both component rows', async () => {
+  test('patch inserts all component rows', async () => {
     const text = await readFile(join(pluginDirectory, 'cordis.patch.yml'), 'utf8')
     const parsed = Bun.YAML.parse(text) as { insert?: PatchRow[] }[]
     expect(parsed).toHaveLength(1)
@@ -171,6 +180,7 @@ describe('Coding utilities bundle', () => {
     expect(bundleLocale.meta?.title).toContain('Coding utilities')
     expect(bundleLocale.meta?.description).toContain('prune-comments-and-docs')
     expect(bundleLocale.meta?.description).toContain('github-actions')
+    expect(bundleLocale.meta?.description).toContain('completion-report')
     expect(existsSync(join(pluginDirectory, 'locale/zh.json'))).toBe(false)
     for (const component of components) {
       expect(existsSync(join(pluginDirectory, `locale/${component.name}/zh.json`))).toBe(false)
@@ -210,6 +220,7 @@ describe('Coding utilities bundle', () => {
     expect(readme).toContain('Coding utilities')
     expect(readme).toContain('prune-comments-and-docs')
     expect(readme).toContain('github-actions')
+    expect(readme).toContain('completion-report')
     expect(readme).toContain('same `prune-comments-and-docs` skill provider')
     expect(readme).toContain('@ojii3/dsh-plugin-prune-comments-and-docs')
     expect(readme).toContain('Disable and remove the old plugin')

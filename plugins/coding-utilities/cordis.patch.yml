@@ -3,3 +3,5 @@
       name: '@ojii3/dsh-plugin-coding-utilities/prune-comments-and-docs'
     - id: github-actions
       name: '@ojii3/dsh-plugin-coding-utilities/github-actions'
+    - id: completion-report
+      name: '@ojii3/dsh-plugin-coding-utilities/completion-report'
