@@ -405,8 +405,12 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
   const detailFiles = new Set()
   for (const locale of ['en', 'ja']) {
     const meta = JSON.parse(readFileSync(join(pkgDir, 'locale', `${locale}.json`), 'utf8')).meta
-    assert.equal(typeof meta.title, 'string')
-    assert.ok(meta.title.length > 0)
+    if (locale === 'en') {
+      assert.equal(typeof meta.title, 'string')
+      assert.ok(meta.title.length > 0)
+    } else {
+      assert.equal(meta.title, undefined, `title omitted for ${locale}`)
+    }
     assert.equal(typeof meta.description, 'string')
     assert.ok(meta.description.length > 0)
     assert.ok(meta.detail, `detail declared for ${locale}`)
@@ -421,15 +425,23 @@ await test('package metadata, patch, assets, and no symlinks', async () => {
   }
   for (const locale of ['en', 'ja']) {
     const meta = JSON.parse(readFileSync(join(pkgDir, 'locale', 'transport', `${locale}.json`), 'utf8')).meta
-    assert.equal(typeof meta.title, 'string')
-    assert.ok(meta.title.length > 0, `transport title declared for ${locale}`)
+    if (locale === 'en') {
+      assert.equal(typeof meta.title, 'string')
+      assert.ok(meta.title.length > 0, `transport title declared for ${locale}`)
+    } else {
+      assert.equal(meta.title, undefined, `transport title omitted for ${locale}`)
+    }
     assert.equal(typeof meta.description, 'string')
     assert.ok(meta.description.length > 0, `transport description declared for ${locale}`)
   }
   for (const locale of ['en', 'ja']) {
     const meta = JSON.parse(readFileSync(join(pkgDir, 'locale', 'project-merge', `${locale}.json`), 'utf8')).meta
-    assert.equal(typeof meta.title, 'string')
-    assert.ok(meta.title.length > 0, `project-merge title declared for ${locale}`)
+    if (locale === 'en') {
+      assert.equal(typeof meta.title, 'string')
+      assert.ok(meta.title.length > 0, `project-merge title declared for ${locale}`)
+    } else {
+      assert.equal(meta.title, undefined, `project-merge title omitted for ${locale}`)
+    }
     assert.equal(typeof meta.description, 'string')
     assert.ok(meta.description.length > 0, `project-merge description declared for ${locale}`)
   }

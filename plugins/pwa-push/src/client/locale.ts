@@ -24,7 +24,7 @@ export const en = {
 
 export const ja = {
   'settings.title': 'セッション通知',
-  'settings.description': 'アプリを閉じていても、メインエージェントのターン完了や入力要求を通知します。サブエージェントは除外されます。マルチホストハブのリモートホストも対象です。',
+  'settings.description': 'アプリを閉じていても、メインエージェントのターン完了や入力要求を通知します。サブエージェントは除外されます。Multi-host hubのリモートホストも対象です。',
   'settings.blocked': 'ブラウザの設定で通知がブロックされています。',
   'settings.unsupported': 'このブラウザはプッシュ通知に対応していません。',
   'settings.inactive': 'アプリを閉じていても通知を受け取るにはオンにしてください。',

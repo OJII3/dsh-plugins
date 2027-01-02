@@ -1,6 +1,5 @@
 {
   "meta": {
-    "title": "ChatGPT プロバイダー",
     "description": "設定 → Models に ChatGPT モデルと組み込みの Sign in with ChatGPT を設定済みの ChatGPT プロバイダーカードを追加します。プランの対象は OpenAI が決め、OpenAI の Sign in with ChatGPT 規約が適用されます。"
   }
 }

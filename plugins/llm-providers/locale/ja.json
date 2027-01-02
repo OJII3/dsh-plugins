@@ -1,6 +1,5 @@
 {
   "meta": {
-    "title": "LLM プロバイダー",
     "description": "ChatGPT プロバイダーコンポーネントを追加します。組み込みの Sign in with ChatGPT を使う ChatGPT プロバイダーカードを提供します。"
   }
 }

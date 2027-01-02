@@ -85,17 +85,21 @@ describe('LLM providers bundle', () => {
     }
   })
 
-  test('locales provide titles and descriptions for the bundle and each component', async () => {
+  test('locales provide English titles and descriptions for the bundle and each component', async () => {
     for (const language of ['en', 'ja']) {
       for (const relativePath of [
         `locale/${language}.json`,
         `locale/chatgpt/${language}.json`,
       ]) {
         const locale = await readJson<LocaleFile>(relativePath)
-        expect(locale.meta?.title?.trim().length).toBeGreaterThan(0)
         expect(locale.meta?.description?.trim().length).toBeGreaterThan(0)
-        expect(locale.meta?.title).not.toMatch(/<|https?:\/\//)
         expect(locale.meta?.description).not.toMatch(/<|https?:\/\//)
+        if (language === 'en') {
+          expect(locale.meta?.title?.trim().length).toBeGreaterThan(0)
+          expect(locale.meta?.title).not.toMatch(/<|https?:\/\//)
+        } else {
+          expect(locale.meta?.title).toBeUndefined()
+        }
       }
     }
   })
@@ -144,7 +148,7 @@ describe('LLM providers bundle', () => {
     expect(typeof chatgpt.apply).toBe('function')
     expect(chatgpt.inject).toEqual(['piAiProviders'])
     expect(chatgpt.Config).toBeDefined()
-    expect(chatgpt.name).toBe('chatgpt-provider')
+    expect(chatgpt.name).toBe('chatgpt')
     const piAi = (await import('@deepseek-ai/dsh-llm-pi-ai')) as any
     const profileKeys = Object.keys(piAi.Config.dict.providers.inner.dict).sort()
     const rowKeys = Object.keys((chatgpt.Config as any).dict).sort()
