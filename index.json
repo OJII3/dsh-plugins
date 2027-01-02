@@ -36,11 +36,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798819351,
+          "publishTimestamp": 1798877655,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "b47f459d2432d56ae813de3c66dd65c44cde0dbc",
+            "commit": "3b727aace191ad9a872fd783cfb14713a70b1b70",
             "path": "plugins/llm-providers"
           },
           "engines": {
@@ -78,11 +78,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798818040,
+          "publishTimestamp": 1798877655,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "e8ee7b8de308d33444b3f4c0d7cc1bc1f22aacb6",
+            "commit": "3b727aace191ad9a872fd783cfb14713a70b1b70",
             "path": "plugins/mobile-sidebar"
           },
           "engines": {
@@ -122,11 +122,11 @@
       "versions": [
         {
           "version": "0.8.1",
-          "publishTimestamp": 1798866834,
+          "publishTimestamp": 1798877655,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "722e22cab9b658c98ae37766378d220e9dc48a4d",
+            "commit": "3b727aace191ad9a872fd783cfb14713a70b1b70",
             "path": "plugins/multi-host-hub"
           },
           "engines": {
@@ -248,11 +248,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1798845087,
+          "publishTimestamp": 1798877655,
           "source": {
             "type": "git",
             "url": "https://github.com/ojii3/dsh-plugins",
-            "commit": "d0947a3a80cf99c817f9f34b61f2c0047d04b5c0",
+            "commit": "3b727aace191ad9a872fd783cfb14713a70b1b70",
             "path": "plugins/pwa-push"
           },
           "engines": {
