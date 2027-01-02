@@ -1,10 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { ROUTE_PATHS } from '../protocol/routes.js'
-import { virtualSessionId } from '../protocol/ids.js'
+import { parseVirtualSessionId, virtualSessionId } from '../protocol/ids.js'
 import { postSessionAction, requestJson } from './api.js'
 import { HostPicker } from './host-picker.js'
 import { HubIcon } from './icons.js'
@@ -21,6 +22,13 @@ export { applyTranscriptEvent, applyTranscriptFrame, panelErrorMessage } from '.
 export { escapeCssAttributeValue, installMergedWorkspaceBadges, mergedWorkspaceBadgeCss, mergedWorkspaceBadgeEntries } from './merged-badge.js'
 
 export const inject = ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces', 'uiSession', 'uiSession:sessionStatus', 'sessions']
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap {
+    /** A new-session host switch keeping the source draft alive until the target main view takes over. */
+    multiHostHubTransfer: unknown
+  }
+}
 
 export function apply(ctx: Context): void {
   ctx.effect(() => {
@@ -215,11 +223,116 @@ export function apply(ctx: Context): void {
       } catch {}
     }
   }
-  const openWorkspaceOnHost = async (workspaceId: string, fromSessionId?: string): Promise<void> => {
+  const workspaceSnapshot = (): any => {
+    if (workspaces === undefined || workspaces === null) return null
+    const list = workspaces.list
+    if (list === undefined || list === null || typeof list.getSnapshot !== 'function') return null
+    try {
+      return list.getSnapshot()
+    } catch {
+      return null
+    }
+  }
+  const workspaceIsListed = (workspaceId: string): boolean => {
+    const snapshot = workspaceSnapshot()
+    return snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.items)
+      && snapshot.items.some((item: any) => item !== null && item !== undefined && item.workspaceId === workspaceId)
+  }
+  const archivedSessionIds = (): Set<string> => {
+    const snapshot = workspaceSnapshot()
+    return new Set<string>(snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.archivedSessionIds)
+      ? snapshot.archivedSessionIds.filter((id: any) => typeof id === 'string')
+      : [])
+  }
+  const reusableBlankSession = (hostId: string, path: string | undefined, archived: Set<string>): string | undefined => {
+    if (path === undefined || path === '') return undefined
+    if (sessions === undefined || sessions === null || sessions.list === undefined || sessions.list === null) return undefined
+    if (typeof sessions.list.getSnapshot !== 'function') return undefined
+    let snapshot: any = null
+    try {
+      snapshot = sessions.list.getSnapshot()
+    } catch {
+      return undefined
+    }
+    if (!isObject(snapshot) || !isObject(snapshot.byId)) return undefined
+    const ids = Array.isArray(snapshot.ids) ? snapshot.ids : Object.keys(snapshot.byId)
+    for (const id of ids) {
+      if (typeof id !== 'string' || id === '' || archived.has(id)) continue
+      const summary = snapshot.byId[id]
+      if (!isObject(summary) || summary.blank !== true) continue
+      if (typeof summary.cwd !== 'string' || summary.cwd !== path) continue
+      const parsed = parseVirtualSessionId(id)
+      if ((parsed === null ? null : parsed.hostId) !== hostId) continue
+      return id
+    }
+    return undefined
+  }
+  const beginNavigation = (): AbortSignal | undefined => {
+    const layout: any = (ctx as any).layout
+    if (layout === undefined || layout === null || typeof layout.beginNavigation !== 'function') return undefined
+    try {
+      const signal = layout.beginNavigation()
+      return signal !== undefined && signal !== null && typeof signal.aborted === 'boolean' ? signal : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const retainSourceSession = (fromSessionId: string | undefined): { release(): void } | undefined => {
+    if (fromSessionId === undefined || fromSessionId === '') return undefined
+    if (sessions === undefined || sessions === null || typeof sessions.retain !== 'function') return undefined
+    try {
+      const reference = sessions.retain(fromSessionId, { source: 'multiHostHubTransfer', connection: false })
+      return reference !== undefined && reference !== null && typeof reference.release === 'function' ? reference : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const releaseReference = (reference: { release(): void } | undefined): void => {
+    if (reference === undefined) return
+    try {
+      reference.release()
+    } catch {}
+  }
+  const openMemberWorkspace = async (
+    workspaceId: string,
+    hostId: string,
+    path: string | undefined,
+    fromSessionId: string | undefined,
+    moveDraftTo: (toSessionId: string) => void,
+  ): Promise<boolean> => {
+    if (sessions === undefined || sessions === null || typeof sessions.create !== 'function') return false
+    if (uiWorkspace === undefined || uiWorkspace === null || typeof uiWorkspace.openSession !== 'function') return false
+    const navigation = beginNavigation()
+    const source = retainSourceSession(fromSessionId)
+    try {
+      const reuse = reusableBlankSession(hostId, path, archivedSessionIds())
+      const created = await sessions.create(reuse === undefined ? { workspaceId } : { workspaceId, sessionId: reuse })
+      const toSessionId = typeof created === 'string' ? created : ''
+      if (toSessionId === '') return false
+      if (navigation !== undefined && navigation.aborted === true) return true
+      uiWorkspace.openSession(toSessionId)
+      moveDraftTo(toSessionId)
+      return true
+    } finally {
+      releaseReference(source)
+    }
+  }
+  const openWorkspaceOnHost = async (workspaceId: string, fromSessionId?: string, path?: string): Promise<void> => {
     if (uiWorkspace === undefined || uiWorkspace === null || typeof uiWorkspace.openWorkspace !== 'function') {
       throw new Error('uiWorkspace is unavailable')
     }
-    await uiWorkspace.openWorkspace(workspaceId, (toSessionId: string) => { moveDraft(fromSessionId, toSessionId) })
+    const moveDraftTo = (toSessionId: string) => { moveDraft(fromSessionId, toSessionId) }
+    const parsed = parseVirtualSessionId(workspaceId)
+    if (parsed !== null && !workspaceIsListed(workspaceId)) {
+      try {
+        if (await openMemberWorkspace(workspaceId, parsed.hostId, path, fromSessionId, moveDraftTo)) return
+      } catch (error) {
+        try { console.warn('multi-host-hub: could not open the host workspace session:', error) } catch {}
+        throw error
+      }
+      throw new Error(`multi-host-hub: could not open the merged member workspace ${workspaceId}`)
+    }
+    await uiWorkspace.openWorkspace(workspaceId, moveDraftTo)
   }
   const markRemoteRead = (hostId: string, sessionId: string, refresh = false, attemptKey?: string): void => {
     if (typeof hostId !== 'string' || hostId === '' || typeof sessionId !== 'string' || sessionId === '') return

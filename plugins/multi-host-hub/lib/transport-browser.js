@@ -1269,6 +1269,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 
 // src/protocol/workspace-merge.ts
 	const WORKSPACE_HOST_COUNT_FIELD = "multiHostHubHostCount";
+	const WORKSPACE_MEMBER_IDS_FIELD = "multiHostHubWorkspaceIds";
 
 // src/transport/browser/mux.ts
 	const MAX_REMOTE_EVENT_PENDING = 1e3;
@@ -2055,11 +2056,17 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 				createdAt = earlierIso(createdAt, member.createdAt);
 				updatedAt = laterIso(updatedAt, member.updatedAt);
 			}
+			const memberIds = [];
+			for (const member of members) {
+				if (typeof member.workspaceId !== "string" || member.workspaceId === "") continue;
+				if (!memberIds.includes(member.workspaceId)) memberIds.push(member.workspaceId);
+			}
 			const merged = {
 				...representative,
 				sessionIds
 			};
 			if (hostCount > 1) merged[WORKSPACE_HOST_COUNT_FIELD] = hostCount;
+			if (memberIds.length > 1) merged[WORKSPACE_MEMBER_IDS_FIELD] = memberIds;
 			if (createdAt !== void 0) merged.createdAt = createdAt;
 			if (updatedAt !== void 0) merged.updatedAt = updatedAt;
 			return merged;
