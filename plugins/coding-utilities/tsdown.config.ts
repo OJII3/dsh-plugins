@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsdown'
 
 export default defineConfig({
-  entry: 'src/index.ts',
+  entry: { 'prune-comments-and-docs': 'src/prune-comments-and-docs.ts' },
   format: 'esm',
   platform: 'node',
   outDir: 'lib',

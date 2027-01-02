@@ -38,6 +38,10 @@
         "typescript": "^7",
       },
     },
+    "plugins/coding-utilities": {
+      "name": "@ojii3/dsh-plugin-coding-utilities",
+      "version": "0.1.0",
+    },
     "plugins/llm-providers": {
       "name": "@ojii3/dsh-plugin-llm-providers",
       "version": "0.1.0",
@@ -58,10 +62,6 @@
     },
     "plugins/project-model-memory": {
       "name": "@ojii3/dsh-plugin-project-model-memory",
-      "version": "0.1.0",
-    },
-    "plugins/prune-comments-and-docs": {
-      "name": "@ojii3/dsh-plugin-prune-comments-and-docs",
       "version": "0.1.0",
     },
     "plugins/pwa-push": {
@@ -292,6 +292,8 @@
 
     "@js-temporal/polyfill": ["@js-temporal/polyfill@0.5.1", "", { "dependencies": { "jsbi": "^4.3.0" } }, "sha512-hloP58zRVCRSpgDxmqCWJNlizAlUgJFqG2ypq79DCvyv9tHjRYMDOcPFjzfl/A1/YxDvRCZz8wvZvmapQnKwFQ=="],
 
+    "@ojii3/dsh-plugin-coding-utilities": ["@ojii3/dsh-plugin-coding-utilities@workspace:plugins/coding-utilities"],
+
     "@ojii3/dsh-plugin-llm-providers": ["@ojii3/dsh-plugin-llm-providers@workspace:plugins/llm-providers"],
 
     "@ojii3/dsh-plugin-mobile-sidebar": ["@ojii3/dsh-plugin-mobile-sidebar@workspace:plugins/mobile-sidebar"],
@@ -299,8 +301,6 @@
     "@ojii3/dsh-plugin-multi-host-hub": ["@ojii3/dsh-plugin-multi-host-hub@workspace:plugins/multi-host-hub"],
 
     "@ojii3/dsh-plugin-project-model-memory": ["@ojii3/dsh-plugin-project-model-memory@workspace:plugins/project-model-memory"],
-
-    "@ojii3/dsh-plugin-prune-comments-and-docs": ["@ojii3/dsh-plugin-prune-comments-and-docs@workspace:plugins/prune-comments-and-docs"],
 
     "@ojii3/dsh-plugin-pwa-push": ["@ojii3/dsh-plugin-pwa-push@workspace:plugins/pwa-push"],
 
